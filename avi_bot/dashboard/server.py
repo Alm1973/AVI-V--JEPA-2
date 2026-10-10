@@ -64,6 +64,8 @@ from avi_bot.dashboard import settings as settings_mod            # noqa: E402
 from avi_bot.dashboard import brain_host as brain_host_mod        # noqa: E402
 from avi_bot.dashboard import health as health_mod                # noqa: E402
 from avi_bot.voice import output as output_mod                    # noqa: E402
+from avi_bot.hearing import ear as ear_mod                        # noqa: E402
+from avi_bot.hearing import listener as listener_mod              # noqa: E402
 from avi_bot.voice import tts as tts_mod                          # noqa: E402
 from avi_bot.perception import look_check as look_check_mod       # noqa: E402
 from avi_bot.motion import body as body_mod                      # noqa: E402
@@ -941,6 +943,130 @@ class Arm:
         return float(self.config.raw.get("horizon", {}).get(
             "lens_height_m", 0.0) or 0.0)
 
+    # --- hearing (the ReSpeaker Lite, hearing/ear.py) ----------------------
+    listener = None
+    hearing = {"state": "off", "why": "not started"}
+
+    def _speaker_play(self):
+        """Out through the ReSpeaker when it is plugged in, so its echo
+        canceller knows what AVI said; Windows' default device otherwise."""
+        try:
+            import sounddevice as sd
+            spk = ear_mod.pick_device(sd, "output")
+        except Exception:
+            spk = None
+        if spk is None:
+            return output_mod.winsound_play
+        self.note(f"speaker: ReSpeaker (device {spk})")
+        return output_mod.device_play(sd, spk)
+
+    def _sound(self, on):
+        if self.listener is not None:
+            self.listener.speaking(on)
+
+    def listen_on(self):
+        return bool(settings_mod.load(settings_mod.path()).get("listen", True))
+
+    def hear_loop(self, deadline):
+        """Mic -> wake word -> one command -> the brain, as if typed.
+
+        Every command goes through brain_host.ask, the same path as the
+        page's text box: same rules, same model, same camera check on every
+        move. Audio stays in memory; only the transcript is logged.
+        """
+        try:
+            import queue
+
+            import sounddevice as sd
+            mic = ear_mod.pick_device(sd, "input")
+            if mic is None:
+                self.hearing = {"state": "off", "why": "no ReSpeaker"}
+                return
+            wake = ear_mod.load_wake()
+            transcribe = ear_mod.load_asr()
+        except Exception as exc:
+            self.hearing = {"state": "broken", "why": repr(exc)[:160]}
+            self.note(f"hearing: {exc!r}")
+            return
+        self.listener = listener_mod.Listener(detect_wake=wake,
+                                              transcribe=transcribe)
+        ear = ear_mod.Ear(self.listener, on_wake=self._woke,
+                          reset_wake=wake.reset)
+        channel = int(os.environ.get("AVI_MIC_CHANNEL", "0"))
+        frames = queue.Queue(maxsize=250)       # 20 s of slack
+
+        def got(indata, n, t, status):
+            try:
+                frames.put_nowait(indata[:, channel].copy())
+            except queue.Full:
+                pass
+
+        stats = {"state": "ok", "heard": 0, "woke": 0, "ignored": 0,
+                 "last_s": None, "level": 0, "floor": 0}
+        last_heard = None
+        ch = sd.query_devices(mic)["max_input_channels"]
+        try:
+            with sd.InputStream(device=mic, samplerate=ear_mod.RATE,
+                                channels=ch, dtype="int16",
+                                blocksize=ear_mod.FRAME, callback=got):
+                self.note(f"hearing: ReSpeaker (device {mic}), "
+                          f"say \"hey jarvis\"")
+                peak, seen = 0, 0
+                while time.time() < deadline:
+                    try:
+                        frame = frames.get(timeout=1.0)
+                    except queue.Empty:
+                        continue
+                    seen += 1
+                    if seen % 125 == 0:
+                        peak = 0                     # the loudest in ~10 s
+                    peak = max(peak, int(abs(frame).max()))
+                    stats.update(woke=ear.woke, ignored=ear.ignored,
+                                 level=peak, floor=round(ear.floor or 0))
+                    if self.hearing_heard:
+                        last_heard = self.hearing_heard[-1]
+                    stats["heard"] = len(self.hearing_heard)
+                    stats["last_s"] = (None if last_heard is None
+                                       else round(time.time() - last_heard))
+                    self.hearing = dict(stats,
+                                        state="ok" if self.listen_on()
+                                        else "off")
+                    if not self.listen_on():
+                        continue
+                    said = ear.feed(frame)
+                    if said is not None:
+                        threading.Thread(target=self._heard,
+                                         args=(said, transcribe),
+                                         daemon=True).start()
+        except Exception as exc:
+            self.hearing = {"state": "broken", "why": repr(exc)[:160]}
+            self.note(f"hearing stopped: {exc!r}")
+
+    hearing_heard = []
+
+    def _woke(self):
+        host = self.brain_host
+        if host is not None and host.speaker is not None:
+            host.speaker.chirp_later("curious")
+
+    def _heard(self, samples, transcribe):
+        t0 = time.time()
+        try:
+            text = listener_mod.strip_wake_word(
+                transcribe(samples, ear_mod.RATE))
+        except Exception as exc:
+            self.note(f"hearing: transcription failed: {exc!r}")
+            return
+        took = time.time() - t0
+        self.hearing_heard = self.hearing_heard[-50:] + [time.time()]
+        if not text:
+            self.note(f"heard the wake word, then nothing ({took:.1f}s)")
+            return
+        self.note(f"heard {text!r} ({took:.1f}s to transcribe)")
+        host = self.brain_host
+        if host is not None:
+            host.ask(text)
+
     def make_brain_host(self, latest):
         """The voice brain, built when its loop starts (brain_host.py)."""
         def voice_model():
@@ -980,7 +1106,8 @@ class Arm:
                                           tts_mod.Silent()]),
             enabled=lambda: bool(settings_mod.load(settings_mod.path()).get(
                 "speak", False)),
-            note=self.note)
+            note=self.note, play=self._speaker_play(),
+            on_sound=self._sound)
         host = self.brain_host = brain_host_mod.Host(
             make, present=lambda: bool(self.presence.here), note=self.note,
             speaker=speaker,
@@ -1496,6 +1623,7 @@ PAGE = b"""<!doctype html>
     <div class="sec">avi <span id="health" style="text-transform:none;letter-spacing:0"></span></div>
     <div class="g">
       <button id="spk" onclick="toggleSpeak()">speak: off</button>
+      <button id="lsn" onclick="toggleListen()">listen: on</button>
       <button id="scn" onclick="cycleScans()">desk scans: off</button>
     </div>
     <div class="sec">recent</div>
@@ -1960,6 +2088,8 @@ let SET = {};
 function paintSettings(){
   document.getElementById("spk").textContent =
     "speak: " + (SET.speak ? "on" : "off");
+  document.getElementById("lsn").textContent =
+    "listen: " + (SET.listen === false ? "off" : "on");
   const e = SET.desk_scan_every_min || 0;
   document.getElementById("scn").textContent =
     "desk scans: " + (e ? "every " + e + " min" : "off");
@@ -1970,6 +2100,10 @@ async function loadSettings(){
 }
 async function toggleSpeak(){
   SET = await api("/settings", {speak: !SET.speak});
+  paintSettings();
+}
+async function toggleListen(){
+  SET = await api("/settings", {listen: SET.listen === false});
   paintSettings();
 }
 async function cycleScans(){
@@ -2241,6 +2375,7 @@ def make_handler(st):
                     voice=(host.speaker.status()
                            if host is not None and host.speaker is not None
                            else None),
+                    hearing=arm.hearing,
                     arm_link=arm.link_status()))
             elif self.path == "/settings":
                 path = settings_mod.path()
@@ -2260,6 +2395,10 @@ def make_handler(st):
                 if "speak" in body:
                     settings_mod.save(path, "speak", bool(body["speak"]))
                     arm.note("speaking: " + ("on" if body["speak"] else "off"))
+                if "listen" in body:
+                    settings_mod.save(path, "listen", bool(body["listen"]))
+                    arm.note("listening: "
+                             + ("on" if body["listen"] else "off"))
                 every = body.get("desk_scan_every_min")
                 if every is not None:
                     try:
@@ -4679,6 +4818,8 @@ def main():
     arm.latest = latest
     brain = arm.make_brain_host(latest)
     threading.Thread(target=brain.loop, args=(deadline,),
+                     daemon=True).start()
+    threading.Thread(target=arm.hear_loop, args=(deadline,),
                      daemon=True).start()
     # The detector now, not on the first look or ask that needs it.
     threading.Thread(target=lambda: _quietly(arm, arm.get_detector,

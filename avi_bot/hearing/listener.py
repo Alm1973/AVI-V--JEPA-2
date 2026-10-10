@@ -20,12 +20,16 @@ tested now against stubs, and only the model calls are left to plug in. A
 design that could not be tested before the hardware existed would have waited
 a week for nothing.
 """
+import re
 import time
 import wave
 
 ECHO_TAIL_S = 0.3              # BUILD_SPEC 7.3
 WAKE_WORD = "hey jarvis"       # openWakeWord pretrained; "hey AVI" at M7
 SAMPLE_RATE = 16000            # what both faster-whisper and oWW want
+_HEY_JARVIS = re.compile(
+    r"^\W*(?:(?:hey|hi|hay|ok|okay)\W+)?(?:jarvis|javis|jervis|jarvas)\b\W*",
+    re.I)
 
 
 class Heard:
@@ -119,6 +123,12 @@ def strip_wake_word(text, wake_word=WAKE_WORD):
     """
     if not text:
         return ""
+    if wake_word == WAKE_WORD:
+        # What Whisper actually writes for it: "Hey, Jarvis.", "Hey Jarvis,",
+        # "Jarvis," on its own, and the odd "Hey Javis".
+        m = _HEY_JARVIS.match(text)
+        if m:
+            return text[m.end():].strip()
     cleaned = " ".join(text.split())
     lowered = cleaned.lower()
     head = wake_word.lower()

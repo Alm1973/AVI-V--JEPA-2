@@ -37,6 +37,30 @@ def winsound_play(wav_bytes):
     winsound.PlaySound(wav_bytes, winsound.SND_MEMORY)
 
 
+def from_wav(wav_bytes):
+    """16-bit WAV bytes -> (int16 array, rate)."""
+    with wave.open(io.BytesIO(wav_bytes), "rb") as w:
+        rate = w.getframerate()
+        a = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+        if w.getnchannels() > 1:
+            a = a.reshape(-1, w.getnchannels())
+    return a, rate
+
+
+def device_play(sd, device):
+    """Blocking playback to one named device, not Windows' default.
+
+    The voice must go out through the ReSpeaker: its echo canceller only
+    removes what it played itself, so a voice from the laptop speakers would
+    be heard as a command.
+    """
+    def play(wav_bytes):
+        a, rate = from_wav(wav_bytes)
+        sd.play(a, rate, device=device)
+        sd.wait()
+    return play
+
+
 class Speaker:
     def status(self):
         """For /health: on/off, which voice spoke last, how often, errors."""
@@ -44,12 +68,15 @@ class Speaker:
                 "said": self.said, "error": self.last_error}
 
     def __init__(self, voice=None, play=winsound_play, enabled=lambda: False,
-                 hour=lambda: time.localtime().tm_hour, note=print):
+                 hour=lambda: time.localtime().tm_hour, note=print,
+                 on_sound=None):
         self.voice = voice
         self.play = play
         self.enabled = enabled
         self.hour = hour
         self.note = note
+        # on_sound(True/False) around every sound: the listener's echo gate.
+        self.on_sound = on_sound
         # One sound at a time; a chirp must not talk over a sentence.
         self._lock = threading.Lock()
         # For /health: with speech on and nothing logged, a voice that had
@@ -67,7 +94,7 @@ class Speaker:
             for spoken in self.voice.stream(text):
                 self.last_backend = getattr(spoken, "backend", None)
                 if spoken.samples:
-                    self.play(to_wav(spoken.samples, spoken.rate))
+                    self._play(to_wav(spoken.samples, spoken.rate))
                     played = True
         if played:
             self.said += 1
@@ -82,8 +109,17 @@ class Speaker:
         if name is None or not beeps.should_play(name, self.hour(), urgent):
             return False
         with self._lock:
-            self.play(to_wav(beeps.render(name), beeps.SR))
+            self._play(to_wav(beeps.render(name), beeps.SR))
         return True
+
+    def _play(self, wav_bytes):
+        if self.on_sound is not None:
+            self.on_sound(True)
+        try:
+            self.play(wav_bytes)
+        finally:
+            if self.on_sound is not None:
+                self.on_sound(False)
 
     def say_later(self, text):
         """Speak without holding up the caller (an HTTP reply, a tick)."""
