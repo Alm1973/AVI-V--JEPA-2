@@ -2,7 +2,7 @@
 
     respeaker_probe.py              list devices, 3 s of mic levels per channel
     respeaker_probe.py --tone       also a quiet 0.6 s tone out of its speaker
-    respeaker_probe.py --models     also fetch the wake-word and ASR models
+    respeaker_probe.py --models     also fetch the two speech models
 
 Prints numbers only. No audio is written anywhere: the mic is in his room.
 """
@@ -71,14 +71,11 @@ def main(argv):
                   f"peak {np.abs(x).max():.0f}")
 
     if a.models:
-        t0 = time.time()
-        wake = ear.load_wake()
-        print(f"wake model ready in {time.time() - t0:.1f}s:",
-              wake(np.zeros(ear.FRAME, dtype=np.int16)))
-        t0 = time.time()
-        asr = ear.load_asr()
-        print(f"asr ready in {time.time() - t0:.1f}s:",
-              repr(asr(np.zeros(ear.RATE, dtype=np.int16), ear.RATE)))
+        for name in (ear.SPOT_MODEL, ear.ASR_MODEL):
+            t0 = time.time()
+            asr = ear.load_asr(name)
+            print(f"{name} ready in {time.time() - t0:.1f}s:",
+                  repr(asr(np.zeros(ear.RATE, dtype=np.int16), ear.RATE)))
     return 0
 
 

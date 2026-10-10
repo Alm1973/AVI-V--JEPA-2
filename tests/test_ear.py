@@ -1,8 +1,8 @@
-"""The live ear: wake word -> utterance endpointing, with a stub wake model.
+"""The live ear: utterance endpointing and "hey AVI", with scripted models.
 
-The real models (openWakeWord, faster-whisper) only run on the MSI
-(assistant/hearing_check.py runs them on the TTS fixtures); here the wake
-score is a marker in the frame, so every boundary is exact.
+The real models (faster-whisper tiny.en and small.en) only run on the MSI
+(assistant/hearing_check.py runs them on TTS speech); here the levels are
+synthetic and the transcripts scripted, so every boundary is exact.
 """
 import io
 import sys
@@ -21,18 +21,6 @@ except ImportError:                                           # pragma: no cover
 from avi_bot.hearing import listener as listener_mod          # noqa: E402
 from avi_bot.dashboard import health as health_mod            # noqa: E402
 
-WAKE = 7          # a frame starting with this value scores 1.0
-
-
-def frame(level=0, wake=False):
-    f = np.full(1280, level, dtype=np.int16)
-    if level:
-        f[1::2] = -level             # rms == level
-    if wake:
-        f[0] = WAKE
-    return f
-
-
 class Clock:
     def __init__(self):
         self.t = 0.0
@@ -41,18 +29,19 @@ class Clock:
         return self.t
 
 
+def frame(level=0):
+    f = np.full(1280, level, dtype=np.int16)
+    if level:
+        f[1::2] = -level             # rms == level
+    return f
+
+
 @unittest.skipIf(np is None, "needs numpy")
 class EarTest(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        self.listener = listener_mod.Listener(
-            detect_wake=lambda f, r: 1.0 if f[0] == WAKE else 0.0,
-            clock=self.clock)
-        self.woke = []
-        self.resets = []
-        self.ear = ear_mod.Ear(self.listener,
-                               on_wake=lambda: self.woke.append(1),
-                               reset_wake=lambda: self.resets.append(1))
+        self.listener = listener_mod.Listener(clock=self.clock)
+        self.ear = ear_mod.Ear(self.listener)
 
     def feed(self, frames):
         out = []
@@ -62,78 +51,130 @@ class EarTest(unittest.TestCase):
                 out.append(got)
         return out
 
-    def test_silence_never_wakes(self):
+    def test_silence_is_not_an_utterance(self):
         self.assertEqual(self.feed([frame(20)] * 200), [])
-        self.assertEqual(self.woke, [])
 
-    def test_command_after_wake_ends_on_silence(self):
-        quiet = [frame(20)] * 30
-        cmd = [frame(2000)] * 20                       # 1.6 s of speech
-        got = self.feed(quiet + [frame(20, wake=True)] + cmd
+    def test_speech_ends_on_silence_with_preroll(self):
+        got = self.feed([frame(20)] * 30 + [frame(2000)] * 20
                         + [frame(20)] * 30)
         self.assertEqual(len(got), 1)
-        self.assertEqual(self.woke, [1])
-        self.assertEqual(self.resets, [1])
         n = len(got[0]) // 1280
         pre = ear_mod._frames(ear_mod.PREROLL_S)
-        # pre-roll (ending in the wake frame) + speech + END_SILENCE_S
-        self.assertEqual(n, pre + 20 + ear_mod._frames(ear_mod.END_SILENCE_S))
+        # the pre-roll ends on the START_FRAMES loud frames that opened it
+        self.assertEqual(n, pre + 20 - ear_mod.START_FRAMES
+                         + ear_mod._frames(ear_mod.END_SILENCE_S))
+        quiet = [i for i, f in enumerate(got[0].reshape(-1, 1280))
+                 if ear_mod.rms(f) < 100]
+        self.assertEqual(quiet[0], 0)            # the "h" of "hey" is kept
 
-    def test_preroll_keeps_the_words_before_the_wake_frame(self):
-        said = [frame(1500)] * 10
-        got = self.feed([frame(20)] * 30 + said + [frame(20, wake=True)]
-                        + [frame(2000)] * 5 + [frame(20)] * 20)
-        x = got[0].reshape(-1, 1280)
-        loud = [i for i, f in enumerate(x) if ear_mod.rms(f) > 1000]
-        self.assertEqual(loud[:10], list(range(loud[0], loud[0] + 10)))
-        self.assertLess(loud[0], ear_mod._frames(ear_mod.PREROLL_S) - 10)
+    def test_a_click_is_dropped(self):
+        self.assertEqual(self.feed([frame(20)] * 30 + [frame(3000)] * 2
+                                   + [frame(20)] * 30), [])
+        self.assertEqual(self.ear.utterances, 0)
 
-    def test_nobody_speaks_after_wake(self):
-        got = self.feed([frame(20)] * 30 + [frame(20, wake=True)]
-                        + [frame(20)] * 80)
-        self.assertEqual(len(got), 1)
-        n = len(got[0]) // 1280
-        self.assertEqual(n, ear_mod._frames(ear_mod.PREROLL_S)
-                         + ear_mod._frames(ear_mod.START_TIMEOUT_S))
+    def test_one_loud_frame_does_not_start_speech(self):
+        self.feed([frame(20)] * 30 + [frame(3000)] + [frame(20)])
+        self.assertFalse(self.ear.listening)
 
     def test_endless_talk_is_cut_at_max(self):
-        got = self.feed([frame(20)] * 30 + [frame(20, wake=True)]
-                        + [frame(3000)] * 200)
+        got = self.feed([frame(20)] * 30 + [frame(3000)] * 200)
         n = len(got[0]) // 1280
         self.assertEqual(n, ear_mod._frames(ear_mod.PREROLL_S)
                          + ear_mod._frames(ear_mod.MAX_S))
 
-    def test_refractory_after_an_utterance(self):
-        first = self.feed([frame(20)] * 30 + [frame(20, wake=True)]
-                          + [frame(2000)] * 5 + [frame(20)] * 10)
-        self.assertEqual(len(first), 1)
-        # the wake model still high right after: ignored for REFRACTORY_S
-        self.feed([frame(20, wake=True)] * 3)
-        self.assertEqual(self.woke, [1])
-        self.feed([frame(20)] * ear_mod._frames(ear_mod.REFRACTORY_S))
-        self.feed([frame(20, wake=True)])
-        self.assertEqual(self.woke, [1, 1])
+    def test_two_commands_two_utterances(self):
+        one = [frame(2000)] * 10 + [frame(20)] * 15
+        self.assertEqual(len(self.feed([frame(20)] * 30 + one + one)), 2)
 
-    def test_echo_gate_blocks_wake_while_avi_speaks(self):
+    def test_echo_gate_blocks_speech_while_avi_speaks(self):
+        self.feed([frame(20)] * 30)
         self.listener.speaking(True)
-        self.feed([frame(20)] * 10 + [frame(20, wake=True)])
-        self.assertEqual(self.woke, [])
-        self.assertEqual(self.ear.ignored, 1)
-        self.assertEqual(self.listener.ignored, 1)
+        self.assertEqual(self.feed([frame(2000)] * 10 + [frame(20)] * 15), [])
+        self.assertGreater(self.ear.ignored, 0)
         self.listener.speaking(False)
         self.clock.t += 1.0                      # past the echo tail
-        self.feed([frame(20)] * ear_mod._frames(ear_mod.REFRACTORY_S)
-                  + [frame(20, wake=True)])
-        self.assertEqual(self.woke, [1])
+        self.assertEqual(len(self.feed([frame(2000)] * 10
+                                       + [frame(20)] * 15)), 1)
 
     def test_floor_adapts_to_a_noisy_room(self):
         self.feed([frame(400)] * 400)            # a loud fan
         self.assertGreater(self.ear.threshold(), 1000)
-        got = self.feed([frame(400, wake=True)] + [frame(400)] * 100)
-        # the fan alone is not speech: ends at the start timeout
-        n = len(got[0]) // 1280
-        self.assertEqual(n, ear_mod._frames(ear_mod.PREROLL_S)
-                         + ear_mod._frames(ear_mod.START_TIMEOUT_S))
+        self.assertEqual(self.feed([frame(400)] * 100), [])
+        self.assertEqual(len(self.feed([frame(4000)] * 10
+                                       + [frame(400)] * 15)), 1)
+
+
+@unittest.skipIf(np is None, "needs numpy")
+class HearingTest(unittest.TestCase):
+    """Which utterances reach the brain. The models are scripted."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.spots, self.careful = [], []
+
+    def make(self, rough, careful):
+        rough, careful = list(rough), list(careful)
+
+        def spot(s, r):
+            self.spots.append(len(s))
+            return rough.pop(0)
+
+        def transcribe(s, r):
+            self.careful.append(len(s))
+            return careful.pop(0)
+        return ear_mod.Hearing(spot, transcribe, clock=self.clock)
+
+    def test_command_in_one_breath(self):
+        h = self.make(["Hey Avi, look left."], ["Hey AVI, look left."])
+        self.assertEqual(h.hear(np.zeros(16000 * 5, np.int16)),
+                         ("command", "look left."))
+        # the wake check only reads the first SPOT_S seconds
+        self.assertEqual(self.spots, [int(ear_mod.SPOT_S * ear_mod.RATE)])
+        self.assertEqual(self.careful, [16000 * 5])
+
+    def test_talk_without_the_wake_word_is_dropped_unread(self):
+        h = self.make(["I think the weather is nice."], [])
+        self.assertIsNone(h.hear(np.zeros(16000, np.int16)))
+        self.assertEqual(self.careful, [])       # never transcribed properly
+        self.assertEqual(h.woke, 0)
+
+    def test_talk_about_avi_is_not_to_avi(self):
+        h = self.make(["Avi is so slow today."], [])
+        self.assertIsNone(h.hear(np.zeros(16000, np.int16)))
+
+    def test_bare_wake_then_the_command(self):
+        h = self.make(["Hey Avi."], ["Hey Avi.", "Do a little dance."])
+        self.assertEqual(h.hear(np.zeros(16000, np.int16)), ("wake", ""))
+        self.clock.t += 2.0
+        self.assertEqual(h.hear(np.zeros(16000, np.int16)),
+                         ("command", "Do a little dance."))
+        self.assertEqual(len(self.spots), 1)     # no wake word needed
+
+    def test_the_wake_window_closes(self):
+        h = self.make(["Hey Avi.", "Do a little dance."], ["Hey Avi."])
+        h.hear(np.zeros(16000, np.int16))
+        self.clock.t += ear_mod.AWAKE_S + 0.1
+        self.assertIsNone(h.hear(np.zeros(16000, np.int16)))
+
+    def test_careful_model_misspells_the_wake_word(self):
+        h = self.make(["Hey Avi, what time is it"],
+                      ["Hey Abby, what time is it?"])
+        self.assertEqual(h.hear(np.zeros(16000, np.int16)),
+                         ("command", "what time is it?"))
+
+    def test_wake_split(self):
+        for heard, want in (("Hey AVI, move left.", (True, "move left.")),
+                            ("Hey, Avi. What time is it?",
+                             (True, "What time is it?")),
+                            ("Hey A.V.I. look up", (True, "look up")),
+                            ("hey avvy do a dance", (True, "do a dance")),
+                            ("Okay Avi turn right", (True, "turn right")),
+                            ("Hey Avi.", (True, "")),
+                            ("Avi, look up", (False, "")),
+                            ("Hey everyone", (False, "")),
+                            ("Hey, have you seen it", (False, "")),
+                            ("I told Avi hi", (False, ""))):
+            self.assertEqual(ear_mod.wake_split(heard), want, heard)
 
 
 class FakeSD:
@@ -232,14 +273,11 @@ class SpeakerGateTest(unittest.TestCase):
 
 class WakeStripTest(unittest.TestCase):
     def test_what_whisper_writes(self):
-        for heard, want in (("Hey Jarvis, move left.", "move left."),
-                            ("Hey, Jarvis. What time is it?",
+        for heard, want in (("Hey AVI, move left.", "move left."),
+                            ("Hey, Avi. What time is it?",
                              "What time is it?"),
-                            ("Jarvis, look up", "look up"),
-                            ("hey javis do a dance", "do a dance"),
-                            ("Okay Jarvis turn right", "turn right"),
-                            ("Hey Jarvis.", ""),
-                            ("I read about Jarvis", "I read about Jarvis"),
+                            ("Hey Avi.", ""),
+                            ("I read about Avi", "I read about Avi"),
                             ("move left", "move left")):
             self.assertEqual(listener_mod.strip_wake_word(heard), want,
                              heard)

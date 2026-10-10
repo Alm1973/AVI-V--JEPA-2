@@ -1,44 +1,57 @@
-"""Live hearing: the ReSpeaker mic -> wake word -> one command -> text.
+"""Live hearing: the ReSpeaker mic -> "hey AVI" -> one command -> text.
 
-listener.py was written before the hardware arrived and takes whole clips:
-detect the wake word on a clip, transcribe the same clip. A live mic is a
-stream, and the command comes AFTER the wake word, so the clip that holds the
-wake word is not the clip that holds the command. The Ear is the missing
-half: it scores every 80 ms frame for the wake word and, once it fires,
-collects the command until he stops talking, then hands the whole utterance
-to the transcriber.
+THE WAKE WORD IS HEARD BY SPEECH RECOGNITION, NOT A WAKE MODEL
+He wants "hey AVI". openWakeWord has no pretrained "hey AVI", and training
+one means thousands of synthetic clips and a long GPU run on a card that is
+already full. So the wake word is spotted the way a person would: every
+stretch of speech is transcribed by a small fast model (tiny.en, ~0.2 s on
+the CPU for a few seconds of audio), and only one that STARTS with "hey AVI"
+goes on. That one is transcribed again by the accurate model (small.en),
+and everything after the wake word is the command.
 
-THE PRE-ROLL. openWakeWord fires a few frames after "Jarvis" ends. Said in
-one breath, "hey jarvis what time is it" has "what" under way by then, so the
-utterance starts PREROLL_S back and the transcript keeps the wake word, which
-strip_wake_word then removes. Losing the first word of a command is worse
-than transcribing two extra ones.
+What is said without "hey AVI" is dropped right there: not logged, not
+kept, not sent anywhere. The mic is in his room.
 
-ENDPOINTING is energy against an adaptive floor, counted in frames, not wall
-time, so the tests are exact and a stalled stream cannot end an utterance
-early. Speech that never starts ends after START_TIMEOUT_S; speech that never
-stops ends at MAX_S.
-
-The echo gate (listener.deaf) only blocks the WAKE WORD while AVI is making
-sound; the ReSpeaker's own echo cancellation handles the rest, because AVI's
-voice plays through the same board.
-
-Nothing is written to disk. The mic is in his room.
+THE PIECES
+- Ear cuts the stream into utterances: speech start (energy over an
+  adaptive floor, two frames in a row) to END_SILENCE_S of quiet, with a
+  short pre-roll so the "h" of "hey" is not clipped. Counted in frames, not
+  wall time, so the tests are exact.
+- Hearing decides what an utterance is: nothing, a bare wake ("hey AVI" and
+  a pause: the next utterance within AWAKE_S is the command, no wake word
+  needed), or a command.
+- The echo gate (listener.deaf) stops an utterance from starting while AVI
+  is making sound; the ReSpeaker's own echo canceller handles the rest,
+  because AVI's voice plays through the same board.
 """
 import collections
+import re
+import time
 
 import numpy as np
 
+from avi_bot.hearing.listener import HEY_AVI
+
 RATE = 16000
-FRAME = 1280                 # 80 ms: openWakeWord's step
-PREROLL_S = 1.5
-START_TIMEOUT_S = 4.0        # woke, then nobody spoke
+FRAME = 1280                 # 80 ms
+PREROLL_S = 0.4
+START_FRAMES = 2             # loud frames in a row that start speech
+MIN_VOICED_S = 0.25          # shorter is a click or a cough
 END_SILENCE_S = 0.8
 MAX_S = 8.0
-REFRACTORY_S = 1.0           # the wake model stays high for a few frames
 MIN_SPEECH_RMS = 300.0       # int16 units; a floor under the adaptive one
 SPEECH_OVER_FLOOR = 3.0
+SPOT_S = 3.0                 # the wake word is in the first seconds
+AWAKE_S = 6.0                # after a bare "hey AVI", the command window
+SPOT_MODEL = "tiny.en"
 ASR_MODEL = "small.en"
+
+def wake_split(text):
+    """'Hey AVI, look left.' -> (True, 'look left.'); no wake -> (False, '')."""
+    m = HEY_AVI.match(text or "")
+    if not m:
+        return False, ""
+    return True, text[m.end():].strip()
 
 
 def _frames(seconds):
@@ -51,22 +64,24 @@ def rms(frame):
 
 
 class Ear:
-    def __init__(self, listener, on_wake=None, reset_wake=None):
+    """Utterances out of a stream of FRAME-sized int16 chunks."""
+
+    def __init__(self, listener=None):
         self.listener = listener
-        self.on_wake = on_wake
-        self.reset_wake = reset_wake
         self.pre = collections.deque(maxlen=_frames(PREROLL_S))
         self.buf = None
         self.floor = None
-        self.quiet = 0               # refractory frames left
-        self.woke = 0
-        self.ignored = 0             # wake words heard while AVI spoke
-        self.last_score = 0.0
+        self.loud = 0
+        self.utterances = 0
+        self.ignored = 0             # speech starts dropped by the echo gate
 
     def threshold(self):
         return max(MIN_SPEECH_RMS, SPEECH_OVER_FLOOR * (self.floor or 0.0))
 
     def _track_floor(self, level):
+        # Up slowly (talk barely moves it), down fast. Always tracked: gated
+        # on "below the threshold", a fan louder than MIN_SPEECH_RMS from the
+        # first frame never became the floor and counted as speech forever.
         if self.floor is None:
             self.floor = level
         elif level < self.floor:
@@ -82,57 +97,75 @@ class Ear:
         """One FRAME of int16 mono. Returns a finished utterance or None."""
         frame = np.asarray(frame, dtype=np.int16)
         level = rms(frame)
+        loud = level >= self.threshold()
         if self.buf is None:
-            return self._idle(frame, level)
+            self.pre.append(frame)
+            self.loud = self.loud + 1 if loud else 0
+            self._track_floor(level)
+            if self.loud < START_FRAMES:
+                return None
+            if self.listener is not None and self.listener.deaf:
+                self.ignored += 1
+                self.loud = 0
+                return None
+            self.buf = list(self.pre)
+            self.voiced = self.loud
+            self.silent = 0
+            self.loud = 0
+            return None
         self.buf.append(frame)
-        self.n += 1
-        if level >= self.threshold():
-            self.spoke = True
+        if loud:
+            self.voiced += 1
             self.silent = 0
         else:
             self.silent += 1
-        done = (self.n >= _frames(MAX_S)
-                or (not self.spoke and self.n >= _frames(START_TIMEOUT_S))
-                or (self.spoke and self.silent >= _frames(END_SILENCE_S)))
-        if not done:
+        if (self.silent < _frames(END_SILENCE_S)
+                and len(self.buf) < _frames(PREROLL_S) + _frames(MAX_S)):
             return None
-        out = np.concatenate(self.buf)
+        out, voiced = np.concatenate(self.buf), self.voiced
         self.buf = None
         self.pre.clear()
-        self.quiet = _frames(REFRACTORY_S)
-        if self.reset_wake is not None:
-            self.reset_wake()
+        if voiced < _frames(MIN_VOICED_S):
+            return None
+        self.utterances += 1
         return out
 
-    def _idle(self, frame, level):
-        self.pre.append(frame)
-        # Always tracked: gated on "below the threshold", a fan louder than
-        # MIN_SPEECH_RMS from the first frame never became the floor and
-        # counted as speech forever. Up is slow (talk without the wake word
-        # barely moves it), down is fast.
-        self._track_floor(level)
-        # Scored even when it will be ignored: the wake model keeps a
-        # running feature window, and gaps in it make the next score wrong.
-        score = float(self.listener.detect_wake(frame, RATE) or 0.0)
-        self.last_score = score
-        if self.quiet:
-            self.quiet -= 1
-            return None
-        if score < self.listener.wake_threshold:
-            return None
-        if self.listener.deaf:
-            self.ignored += 1
-            self.listener.ignored += 1
-            self.quiet = _frames(REFRACTORY_S)
-            return None
+
+class Hearing:
+    """An utterance -> ("command", text), ("wake", "") or None."""
+
+    def __init__(self, spot, transcribe, clock=time.time, awake_s=AWAKE_S):
+        self.spot = spot                  # (samples, rate) -> rough text
+        self.transcribe = transcribe      # (samples, rate) -> careful text
+        self.clock = clock
+        self.awake_s = awake_s
+        self.awake_until = 0.0
+        self.spotted = 0                  # utterances checked for the wake
+        self.woke = 0
+
+    def hear(self, samples):
+        if self.clock() < self.awake_until:
+            # Right after a bare "hey AVI": this is the command.
+            self.awake_until = 0.0
+            text = (self.transcribe(samples, RATE) or "").strip()
+            woke, rest = wake_split(text)
+            text = rest if woke else text
+            return ("command", text) if text else None
+        self.spotted += 1
+        rough = self.spot(samples[:int(SPOT_S * RATE)], RATE) or ""
+        if not wake_split(rough)[0]:
+            return None                   # not for AVI: dropped, unlogged
         self.woke += 1
-        self.buf = list(self.pre)
-        self.n = 0
-        self.spoke = False
-        self.silent = 0
-        if self.on_wake is not None:
-            self.on_wake()
-        return None
+        text = (self.transcribe(samples, RATE) or "").strip()
+        woke, rest = wake_split(text)
+        if not woke:
+            # The careful model heard the wake word differently ("Hey,
+            # everybody"); the fast one already placed it at the start.
+            rest = " ".join(text.split()[2:])
+        if not rest:
+            self.awake_until = self.clock() + self.awake_s
+            return ("wake", "")
+        return ("command", rest)
 
 
 # --- the real devices and models (MSI only; imported lazily) -------------
@@ -153,43 +186,23 @@ def pick_device(sd, kind, name="respeaker"):
     return min(found)[1] if found else None
 
 
-class WakeWord:
-    """openWakeWord's pretrained "hey jarvis", ONNX on the CPU."""
-
-    def __init__(self, name="hey_jarvis"):
-        import openwakeword.utils
-        from openwakeword.model import Model
-        try:
-            self.model = Model(wakeword_models=[name],
-                               inference_framework="onnx")
-        except Exception:
-            # First run: the models are a download, a few MB, once.
-            openwakeword.utils.download_models(model_names=[name])
-            self.model = Model(wakeword_models=[name],
-                               inference_framework="onnx")
-
-    def __call__(self, frame, rate=RATE):
-        scores = self.model.predict(np.asarray(frame, dtype=np.int16))
-        return max(scores.values()) if scores else 0.0
-
-    def reset(self):
-        self.model.reset()
-
-
-def load_wake():
-    return WakeWord()
-
-
-def load_asr(model=ASR_MODEL):
+def load_asr(model=ASR_MODEL, hint=None):
     """faster-whisper on the CPU: the GPU's 6 GB already hold V-JEPA and
-    the detector, and a short command takes about a second on the CPU."""
+    the detector, and a short command takes about a second on the CPU.
+
+    hint: words to bias toward ("Hey AVI"). Safe because the bias cannot
+    wake AVI by itself: the spotter's text must still match HEY_AVI, and
+    the careful model only runs once the spotter has. Without it on the
+    careful model, "Hey A.V.I., what time is it?" came out "Hey AV, High,
+    what time is it?" and the command started with "High".
+    """
     from faster_whisper import WhisperModel
     m = WhisperModel(model, device="cpu", compute_type="int8")
 
     def transcribe(samples, rate=RATE):
         audio = np.asarray(samples, dtype=np.float32) / 32768.0
         segments, _ = m.transcribe(audio, language="en", beam_size=1,
-                                   vad_filter=True,
+                                   vad_filter=True, hotwords=hint,
                                    condition_on_previous_text=False)
         return " ".join(s.text.strip() for s in segments
                         if s.no_speech_prob < 0.6).strip()

@@ -2,7 +2,7 @@
 
 THE ECHO GATE IS THE PART THAT HAS TO BE RIGHT
 AVI speaks through the same reSpeaker it listens on. Without a gate, "Hey
-Jarvis, what time is it?" gets answered, the answer is heard, and a robot that
+AVI, what time is it?" gets answered, the answer is heard, and a robot that
 talks to itself is both ridiculous and a loop that never ends. BUILD_SPEC's
 rule: ignore the wake word while AVI is playing sound, PLUS 300 ms after, which
 covers the tail of the speaker and the buffer still in flight.
@@ -25,10 +25,14 @@ import time
 import wave
 
 ECHO_TAIL_S = 0.3              # BUILD_SPEC 7.3
-WAKE_WORD = "hey jarvis"       # openWakeWord pretrained; "hey AVI" at M7
+WAKE_WORD = "hey avi"          # spotted by speech recognition (ear.py)
 SAMPLE_RATE = 16000            # what both faster-whisper and oWW want
-_HEY_JARVIS = re.compile(
-    r"^\W*(?:(?:hey|hi|hay|ok|okay)\W+)?(?:jarvis|javis|jervis|jarvas)\b\W*",
+# What Whisper writes for "hey AVI", said "AH-vee" or as letters. A greeting
+# is required: an utterance that merely starts with the name ("AVI is so
+# slow today") is talk ABOUT him, not to him.
+HEY_AVI = re.compile(
+    r"^\W*(?:hey|hi|hay|hei|okay|ok|yo)\W+"
+    r"(?:a\W{0,2}v\W{0,2}i|avi|avie|avy|avvy|aavi|ahvi|ahvee|avee)\b\W*",
     re.I)
 
 
@@ -115,7 +119,7 @@ class Listener:
 
 
 def strip_wake_word(text, wake_word=WAKE_WORD):
-    """'Hey Jarvis, set a timer' -> 'set a timer'.
+    """'Hey AVI, set a timer' -> 'set a timer'.
 
     The router's own rules already tolerate a leading wake word, but the
     transcript is also logged and handed to a model, and leaving it on makes
@@ -124,9 +128,8 @@ def strip_wake_word(text, wake_word=WAKE_WORD):
     if not text:
         return ""
     if wake_word == WAKE_WORD:
-        # What Whisper actually writes for it: "Hey, Jarvis.", "Hey Jarvis,",
-        # "Jarvis," on its own, and the odd "Hey Javis".
-        m = _HEY_JARVIS.match(text)
+        # Whisper's spellings of it: "Hey, Avi.", "Hey AVI,", "Hey A.V.I."
+        m = HEY_AVI.match(text)
         if m:
             return text[m.end():].strip()
     cleaned = " ".join(text.split())

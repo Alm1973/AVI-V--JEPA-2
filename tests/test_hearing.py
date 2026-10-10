@@ -168,25 +168,25 @@ class WakeWord(unittest.TestCase):
         lis.wake_threshold = 0.8
         self.assertIsNone(lis.offer([0] * 16000))
 
-    def test_the_default_wake_word_is_the_pretrained_one(self):
-        """openWakeWord's "hey jarvis" until a custom "hey AVI" at M7."""
-        self.assertEqual(hear.WAKE_WORD, "hey jarvis")
+    def test_the_default_wake_word_is_hey_avi(self):
+        """He asked for "hey AVI" (2026-10-10); ear.py spots it."""
+        self.assertEqual(hear.WAKE_WORD, "hey avi")
 
 
 class StrippingTheWakeWord(unittest.TestCase):
     def test_it_comes_off_the_front(self):
         self.assertEqual(
-            hear.strip_wake_word("Hey Jarvis, set a timer for five minutes"),
+            hear.strip_wake_word("Hey AVI, set a timer for five minutes"),
             "set a timer for five minutes")
 
     def test_case_and_punctuation(self):
-        for raw in ("hey jarvis set a timer", "Hey Jarvis. Set a timer",
-                    "HEY JARVIS, set a timer", "hey jarvis  set a timer"):
+        for raw in ("hey avi set a timer", "Hey Avi. Set a timer",
+                    "HEY AVI, set a timer", "hey avi  set a timer"):
             self.assertEqual(hear.strip_wake_word(raw).lower(),
                              "set a timer", raw)
 
     def test_a_mention_mid_sentence_is_left_alone(self):
-        text = "I was reading about Jarvis in a comic book"
+        text = "I was reading about Avi in a comic book"
         self.assertEqual(hear.strip_wake_word(text), text)
 
     def test_the_stripped_text_routes_correctly(self):
@@ -201,7 +201,8 @@ class StrippingTheWakeWord(unittest.TestCase):
         }
         said = manifest()
         for name, (tool, args) in cases.items():
-            text = hear.strip_wake_word(said[name])
+            # The fixtures predate "hey AVI": they say "Hey Jarvis".
+            text = hear.strip_wake_word(said[name], wake_word="hey jarvis")
             intent = intents.match(text)
             self.assertIsNotNone(intent, f"{name}: {text!r} did not route")
             self.assertEqual((intent.tool, intent.args), (tool, args), name)
@@ -209,7 +210,7 @@ class StrippingTheWakeWord(unittest.TestCase):
     def test_empty_and_none(self):
         self.assertEqual(hear.strip_wake_word(""), "")
         self.assertEqual(hear.strip_wake_word(None), "")
-        self.assertEqual(hear.strip_wake_word("hey jarvis"), "")
+        self.assertEqual(hear.strip_wake_word("hey avi"), "")
 
 
 if __name__ == "__main__":

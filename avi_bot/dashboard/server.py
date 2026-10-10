@@ -968,11 +968,12 @@ class Arm:
         return bool(settings_mod.load(settings_mod.path()).get("listen", True))
 
     def hear_loop(self, deadline):
-        """Mic -> wake word -> one command -> the brain, as if typed.
+        """Mic -> "hey AVI" -> one command -> the brain, as if typed.
 
         Every command goes through brain_host.ask, the same path as the
         page's text box: same rules, same model, same camera check on every
-        move. Audio stays in memory; only the transcript is logged.
+        move. Audio stays in memory; speech without "hey AVI" is dropped
+        unlogged (hearing/ear.py); only commands are logged.
         """
         try:
             import queue
@@ -982,18 +983,18 @@ class Arm:
             if mic is None:
                 self.hearing = {"state": "off", "why": "no ReSpeaker"}
                 return
-            wake = ear_mod.load_wake()
-            transcribe = ear_mod.load_asr()
+            spot = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey AVI")
+            careful = ear_mod.load_asr(ear_mod.ASR_MODEL, hint="Hey AVI")
         except Exception as exc:
             self.hearing = {"state": "broken", "why": repr(exc)[:160]}
             self.note(f"hearing: {exc!r}")
             return
-        self.listener = listener_mod.Listener(detect_wake=wake,
-                                              transcribe=transcribe)
-        ear = ear_mod.Ear(self.listener, on_wake=self._woke,
-                          reset_wake=wake.reset)
+        self.listener = listener_mod.Listener()
+        ear = ear_mod.Ear(self.listener)
+        hearing = ear_mod.Hearing(spot, careful)
         channel = int(os.environ.get("AVI_MIC_CHANNEL", "0"))
         frames = queue.Queue(maxsize=250)       # 20 s of slack
+        said = queue.Queue(maxsize=8)
 
         def got(indata, n, t, status):
             try:
@@ -1001,16 +1002,23 @@ class Arm:
             except queue.Full:
                 pass
 
-        stats = {"state": "ok", "heard": 0, "woke": 0, "ignored": 0,
-                 "last_s": None, "level": 0, "floor": 0}
-        last_heard = None
+        def worker():
+            # One at a time: the CPU models must not pile up on each other.
+            while time.time() < deadline:
+                try:
+                    samples = said.get(timeout=1.0)
+                except queue.Empty:
+                    continue
+                self._heard(hearing, samples)
+        threading.Thread(target=worker, daemon=True).start()
+
         ch = sd.query_devices(mic)["max_input_channels"]
         try:
             with sd.InputStream(device=mic, samplerate=ear_mod.RATE,
                                 channels=ch, dtype="int16",
                                 blocksize=ear_mod.FRAME, callback=got):
                 self.note(f"hearing: ReSpeaker (device {mic}), "
-                          f"say \"hey jarvis\"")
+                          f"say \"hey AVI\"")
                 peak, seen = 0, 0
                 while time.time() < deadline:
                     try:
@@ -1021,49 +1029,45 @@ class Arm:
                     if seen % 125 == 0:
                         peak = 0                     # the loudest in ~10 s
                     peak = max(peak, int(abs(frame).max()))
-                    stats.update(woke=ear.woke, ignored=ear.ignored,
-                                 level=peak, floor=round(ear.floor or 0))
-                    if self.hearing_heard:
-                        last_heard = self.hearing_heard[-1]
-                    stats["heard"] = len(self.hearing_heard)
-                    stats["last_s"] = (None if last_heard is None
-                                       else round(time.time() - last_heard))
-                    self.hearing = dict(stats,
-                                        state="ok" if self.listen_on()
-                                        else "off")
-                    if not self.listen_on():
+                    on = self.listen_on()
+                    self.hearing = {
+                        "state": "ok" if on else "off",
+                        "utterances": ear.utterances, "woke": hearing.woke,
+                        "commands": self.hearing_commands,
+                        "ignored": ear.ignored, "level": peak,
+                        "floor": round(ear.floor or 0)}
+                    if not on:
                         continue
-                    said = ear.feed(frame)
-                    if said is not None:
-                        threading.Thread(target=self._heard,
-                                         args=(said, transcribe),
-                                         daemon=True).start()
+                    utt = ear.feed(frame)
+                    if utt is not None:
+                        try:
+                            said.put_nowait(utt)
+                        except queue.Full:
+                            pass
         except Exception as exc:
             self.hearing = {"state": "broken", "why": repr(exc)[:160]}
             self.note(f"hearing stopped: {exc!r}")
 
-    hearing_heard = []
+    hearing_commands = 0
 
-    def _woke(self):
-        host = self.brain_host
-        if host is not None and host.speaker is not None:
-            host.speaker.chirp_later("curious")
-
-    def _heard(self, samples, transcribe):
+    def _heard(self, hearing, samples):
         t0 = time.time()
         try:
-            text = listener_mod.strip_wake_word(
-                transcribe(samples, ear_mod.RATE))
+            got = hearing.hear(samples)
         except Exception as exc:
             self.note(f"hearing: transcription failed: {exc!r}")
             return
-        took = time.time() - t0
-        self.hearing_heard = self.hearing_heard[-50:] + [time.time()]
-        if not text:
-            self.note(f"heard the wake word, then nothing ({took:.1f}s)")
+        if got is None:
             return
-        self.note(f"heard {text!r} ({took:.1f}s to transcribe)")
+        kind, text = got
         host = self.brain_host
+        if kind == "wake":
+            self.note("heard \"hey AVI\", waiting for the command")
+            if host is not None and host.speaker is not None:
+                host.speaker.chirp_later("curious")
+            return
+        self.hearing_commands += 1
+        self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
         if host is not None:
             host.ask(text)
 
