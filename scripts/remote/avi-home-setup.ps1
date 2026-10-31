@@ -27,7 +27,13 @@ Write-Output "Copying a Python for AVI (a minute or two)..."
 if (-not (Test-Path "$root\home\python\python.exe")) {
   robocopy "$Profile\avi-desk\.conda312" "$root\home\python" /E /NFL /NDL /NJH /NJS /NP | Out-Null
 }
-icacls $root /inheritance:r /grant:r "avi:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" /T /Q | Out-Null
+# The rule goes on the folder alone, and everything inside inherits it. icacls drops
+# (OI)(CI) grants on plain files, so /T here would leave every file with no
+# permissions at all, and nobody could run them.
+icacls $root /inheritance:r /grant:r "avi:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" /Q | Out-Null
+$ErrorActionPreference = "Continue"
+icacls "$root\*" /reset /T /C /Q 2>&1 | Out-Null
+$ErrorActionPreference = "Stop"
 icacls "$Profile" /grant "avi:(X)" /Q | Out-Null          # pass through, can't list
 foreach ($f in $Shared) {
   $p = Join-Path $Profile $f
@@ -66,19 +72,28 @@ $act = New-ScheduledTaskAction -Execute "cmd.exe" -Argument $cmd -WorkingDirecto
 $st  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 # Windows won't let an administrator register a passwordless (S4U) task for a
 # different account: "Access is denied". So it takes the password, once, and only
-# Windows keeps it. Nothing here writes it down or shows it.
-$sec = Read-Host "Type the password you made for the avi account (nothing shows)" -AsSecureString
-$plain = [Net.NetworkCredential]::new("", $sec).Password
-Register-ScheduledTask -TaskName "AVI mind" -Action $act -User "avi" -Password $plain -RunLevel Limited -Settings $st -Description "AVI's mind, in its own account" -Force | Out-Null
-$plain = $null
-Write-Output "Registered AVI's background task."
+# Windows keeps it. Nothing here writes it down or shows it. A task already
+# registered the same way keeps working, so a rerun doesn't ask again.
+$have = Get-ScheduledTask -TaskName "AVI mind" -ErrorAction SilentlyContinue
+if ($have -and $have.Principal.UserId -match 'avi$' -and $have.Principal.LogonType -eq "Password" -and $have.Actions[0].Arguments -eq $cmd) {
+  Write-Output "AVI's background task is already registered."
+} else {
+  $sec = Read-Host "Type the password you made for the avi account (nothing shows)" -AsSecureString
+  $plain = [Net.NetworkCredential]::new("", $sec).Password
+  Register-ScheduledTask -TaskName "AVI mind" -Action $act -User "avi" -Password $plain -RunLevel Limited -Settings $st -Description "AVI's mind, in its own account" -Force | Out-Null
+  $plain = $null
+  Write-Output "Registered AVI's background task."
+}
 $settings = "$Profile\avi-remote\dashboard-settings.json"
 $s = if (Test-Path $settings) { Get-Content $settings -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
 $s | Add-Member -Force -NotePropertyName mind_user -NotePropertyValue "avi"
 $s | ConvertTo-Json | Set-Content $settings
 Start-ScheduledTask -TaskName "AVI mind"
-Start-Sleep -Seconds 8
-$i = Get-ScheduledTaskInfo -TaskName "AVI mind"
-if ($i.LastTaskResult -eq 267011) { Write-Output "AVI's task did not start. Paste this whole window to Claude." }
-else { Write-Output "AVI's mind started." }
+Start-Sleep -Seconds 15
+# A task that launched and died right away reads as finished, not as "never started".
+if ((Get-ScheduledTask -TaskName "AVI mind").State -eq "Running") { Write-Output "AVI's mind started." }
+else {
+  Write-Output "AVI's task did not stay running. Paste this whole window to Claude."
+  Get-Content "$root\home\mind.log" -Tail 15 -ErrorAction SilentlyContinue
+}
 Write-Output "Done. AVI has its home at $root."
