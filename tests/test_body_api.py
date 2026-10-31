@@ -1,0 +1,241 @@
+"""The door between AVI's mind and its body, with no hardware and no keys."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from avi_bot import body_api as B                              # noqa: E402
+from avi_bot.brain import providers as P                       # noqa: E402
+
+
+def chain(send=None, per_day=1000):
+    env = {"GROQ_API_KEY": "x"}
+    return P.Chain(chain=[("groq", "u", "m", per_day, 30)],
+                   send=send or (lambda *a: {"choices": [],
+                                             "usage": {"total_tokens": 1000}}),
+                   env=env)
+
+
+class ThinkingTest(unittest.TestCase):
+    def test_tokens_run_out_before_requests(self):
+        c = chain()
+        t = B.Thinking(c)
+        full = t.left()["thoughts_left"]
+        self.assertEqual(full, int(B.TOKENS_PER_DAY["groq"] / B.TOKENS_PER_THOUGHT))
+        t.note("groq", 150000)
+        self.assertLess(t.left()["thoughts_left"], full)
+
+    def test_a_provider_with_no_key_counts_for_nothing(self):
+        c = P.Chain(chain=[("groq", "u", "m", 1000, 30)], env={})
+        self.assertEqual(B.Thinking(c).left()["thoughts_left"], 0)
+
+    def test_a_new_day_resets_it(self):
+        day = ["2026-10-31"]
+        t = B.Thinking(chain(), today=lambda: day[0])
+        t.note("groq", 200000)
+        self.assertEqual(t.left()["thoughts_left"], 0)
+        day[0] = "2026-11-01"
+        self.assertGreater(t.left()["thoughts_left"], 0)
+
+    def test_it_survives_a_restart_the_same_day(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.json")
+            t = B.Thinking(chain(), path=path, today=lambda: "d")
+            t.note("groq", 5000)
+            again = B.Thinking(chain(), path=path, today=lambda: "d")
+            self.assertEqual(again.tokens, {"groq": 5000})
+            self.assertEqual(again.thoughts, 1)
+            other = B.Thinking(chain(), path=path, today=lambda: "next")
+            self.assertEqual(other.left()["used_today"], 0)
+
+    def test_a_cooling_provider_counts_for_nothing(self):
+        c = chain()
+        c.cool_until["groq"] = 1e12
+        self.assertEqual(B.Thinking(c).left()["thoughts_left"], 0)
+
+
+class ThinkTest(unittest.TestCase):
+    def test_a_thought_goes_through_and_is_counted(self):
+        c = chain()
+        t = B.Thinking(c)
+        out = B.think(c, t, [{"role": "user", "content": "hi"}])
+        self.assertEqual(out["provider"], "groq")
+        self.assertEqual(t.left()["used_today"], 1)
+        self.assertEqual(t.tokens["groq"], 1000)
+
+    def test_his_commands_keep_the_last_thoughts(self):
+        c = chain()
+        t = B.Thinking(c)
+        t.note("groq", B.TOKENS_PER_DAY["groq"]
+               - B.RESERVE_THOUGHTS * B.TOKENS_PER_THOUGHT)
+        out = B.think(c, t, [])
+        self.assertEqual(out["error"], "budget")
+
+    def test_a_dead_chain_is_an_answer_not_a_crash(self):
+        def boom(*a):
+            raise P.ProviderError("groq", "HTTP 500")
+        c = chain(send=boom)
+        out = B.think(c, B.Thinking(c), [])
+        self.assertEqual(out["error"], "provider")
+
+    def test_keys_in_a_prompt_are_redacted_before_they_leave(self):
+        seen = []
+
+        def send(name, url, model, messages, tools):
+            seen.append(messages)
+            return {"choices": [], "usage": {}}
+        c = chain(send=send)
+        B.think(c, B.Thinking(c),
+                [{"role": "user", "content": "my key is gsk_abcdefghijklmnop"}])
+        self.assertNotIn("gsk_abcdefghijklmnop", seen[0][0]["content"])
+
+    def test_plain_handles_both_clients(self):
+        class Obj:
+            def model_dump(self):
+                return {"a": 1}
+        self.assertEqual(B.plain(Obj()), {"a": 1})
+        self.assertEqual(B.plain({"b": 2}), {"b": 2})
+
+
+class BusTest(unittest.TestCase):
+    def test_reads_from_where_it_left_off(self):
+        bus = B.Bus()
+        bus.publish("a")
+        bus.publish("b", {"x": 1})
+        events, head = bus.after(0)
+        self.assertEqual([e["kind"] for e in events], ["a", "b"])
+        self.assertEqual(head, 2)
+        self.assertEqual(bus.after(head)[0], [])
+        bus.publish("c")
+        self.assertEqual([e["kind"] for e in bus.after(head)[0]], ["c"])
+
+    def test_old_events_scroll_away(self):
+        bus = B.Bus(keep=2)
+        for k in "abc":
+            bus.publish(k)
+        self.assertEqual([e["kind"] for e in bus.after(0)[0]], ["b", "c"])
+
+
+class FeedTest(unittest.TestCase):
+    def test_kept_across_restarts(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "feed.jsonl")
+            B.Feed(path).add("installed", "requests")
+            self.assertEqual(B.Feed(path).latest()[0]["text"], "requests")
+
+
+class MindTest(unittest.TestCase):
+    def test_alive_only_while_it_beats(self):
+        now = [100.0]
+        m = B.Mind(clock=lambda: now[0])
+        self.assertFalse(m.alive())
+        self.assertEqual(m.beat(pid=7), {"enabled": True})
+        self.assertTrue(m.alive())
+        now[0] += B.MIND_STALE_S + 1
+        self.assertFalse(m.alive())
+        self.assertEqual(m.pid, 7)
+
+
+class Conn:
+    def __init__(self, ip, port, pid):
+        self.laddr, self.pid = (ip, port), pid
+
+
+class CallerTest(unittest.TestCase):
+    def check(self, client, user="avi", owner=None):
+        conns = [Conn("127.0.0.1", 5000, 11)]
+
+        def username_of(pid):
+            if owner is None:
+                raise PermissionError
+            return owner
+        return B.caller_is_the_mind(client, user, lambda: conns, username_of)
+
+    def test_nobody_is_blocked_before_there_is_an_avi_account(self):
+        self.assertFalse(self.check(("127.0.0.1", 5000), user=None))
+
+    def test_a_local_process_of_avis_account_is_the_mind(self):
+        self.assertTrue(self.check(("127.0.0.1", 5000), owner="MSI\\avi"))
+        self.assertTrue(self.check(("127.0.0.1", 5000), owner="MSI\\AVI"))
+
+    def test_his_own_browser_is_not(self):
+        self.assertFalse(self.check(("127.0.0.1", 5000), owner="MSI\\someone"))
+
+    def test_an_owner_that_cant_be_read_counts_as_the_mind(self):
+        self.assertTrue(self.check(("127.0.0.1", 5000), owner=None))
+
+    def test_a_remote_client_cannot_be_the_mind(self):
+        self.assertFalse(self.check(("100.64.0.9", 5000), owner="MSI\\avi"))
+
+
+class ServeTest(unittest.TestCase):
+    """The real HTTP door, on a free port."""
+
+    def setUp(self):
+        self.said, self.halted = [], []
+        c = chain()
+        self.api = B.API({
+            "state": lambda: {"here": True},
+            "say": lambda t: (self.said.append(t) or {"said": True}),
+            "tool": lambda n, a: {"ran": n, "args": a},
+            "tools": lambda: [{"name": "nudge"}],
+            "look": lambda q: {"answer": "yes"},
+            "vectors": lambda k, s, l: [[1.0, 2.0]],
+            "chain": c, "thinking": B.Thinking(c),
+        })
+        self.srv = self.api.serve(port=0)
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path, timeout=5) as r:
+            return json.load(r)
+
+    def post(self, path, body=None):
+        req = urllib.request.Request(self.base + path,
+                                     data=json.dumps(body or {}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.load(r)
+
+    def test_the_goal_comes_from_the_body(self):
+        self.assertEqual(self.get("/state")["goal"], B.GOAL)
+
+    def test_speech_is_published_for_the_mind(self):
+        self.post("/say", {"text": "hello"})
+        events = self.get("/events?after=0")["events"]
+        self.assertEqual(events[0]["kind"], "avi_said")
+        self.assertEqual(self.said, ["hello"])
+        self.assertTrue(self.api.mind.said_last)
+
+    def test_a_tool(self):
+        self.assertEqual(self.post("/tool", {"name": "nudge", "args": {"d": 1}}),
+                         {"ran": "nudge", "args": {"d": 1}})
+
+    def test_a_thought(self):
+        self.assertEqual(self.post("/model", {"messages": []})["provider"], "groq")
+
+    def test_the_heartbeat_says_whether_it_may_run(self):
+        self.assertEqual(self.post("/heartbeat", {"pid": 5}), {"enabled": True})
+        self.api.mind.enabled = False
+        self.assertEqual(self.post("/heartbeat", {})["enabled"], False)
+
+    def test_there_is_no_door_to_frames(self):
+        for path in ("/frame", "/frame.jpg", "/stream", "/snapshot", "/audio"):
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                self.get(path)
+            self.assertEqual(cm.exception.code, 404)
+            cm.exception.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

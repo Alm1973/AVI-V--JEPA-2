@@ -96,7 +96,7 @@ class BrainArm:
 class Host:
     def __init__(self, make_brain, present=lambda: True, note=print,
                  cue=None, clock=time.time, perform=None, speaker=None,
-                 eager=False):
+                 eager=False, on_turn=None):
         self._make = make_brain
         # Build the brain when the loop starts rather than on the first /ask.
         # Reminders live in the brain's store and only its scheduler fires
@@ -112,6 +112,9 @@ class Host:
         # and before this only the words came back: the shake of a confused
         # turn, the nod of a timer set, were decided and then dropped.
         self.perform = perform
+        # on_turn(text, out): every command and what AVI did about it, so the
+        # mind knows what he asked for.
+        self.on_turn = on_turn
         self._brain = None
         self._lock = threading.Lock()
         # One turn at a time: requests arrive on their own threads and the
@@ -272,6 +275,11 @@ class Host:
             # dumber answer is explained rather than a mystery.
             out["fallback"] = True
         self.note(f"ask {text!r} -> {reply.say!r} via {decision.route}")
+        if self.on_turn is not None:
+            try:
+                self.on_turn(text, out)
+            except Exception as exc:
+                self.note(f"on_turn failed: {exc!r}")
         return out
 
     def tick(self):

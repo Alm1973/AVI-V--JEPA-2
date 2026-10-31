@@ -248,6 +248,31 @@ class Samples(unittest.TestCase):
         self.assertIsNone(s.sample(E.SAMPLE_EVERY_S + 0.2))
 
 
+class TracksTest(unittest.TestCase):
+    def test_the_same_box_keeps_its_id_and_a_new_one_gets_its_own(self):
+        from avi_bot.senses.runner import Tracks
+        t = Tracks()
+        a = (10.0, 10.0, 50.0, 50.0)
+        b = (300.0, 10.0, 50.0, 50.0)
+        self.assertEqual(t.assign(0.0, [a]), [1])
+        self.assertEqual(t.assign(1.0, [(12.0, 11.0, 50.0, 50.0)]), [1])
+        self.assertEqual(t.assign(2.0, [(12.0, 11.0, 50.0, 50.0), b]), [1, 2])
+
+    def test_two_faces_never_share_a_track(self):
+        from avi_bot.senses.runner import Tracks
+        t = Tracks()
+        a = (10.0, 10.0, 50.0, 50.0)
+        self.assertEqual(t.assign(0.0, [a]), [1])
+        self.assertEqual(t.assign(1.0, [a, a]), [1, 2])
+
+    def test_a_long_gap_starts_a_new_track(self):
+        from avi_bot.senses.runner import TRACK_GAP_S, Tracks
+        t = Tracks(first_id=5)
+        a = (10.0, 10.0, 50.0, 50.0)
+        self.assertEqual(t.assign(0.0, [a]), [5])
+        self.assertEqual(t.assign(TRACK_GAP_S + 1, [a]), [6])
+
+
 class StoreTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

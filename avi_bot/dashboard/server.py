@@ -66,6 +66,8 @@ from avi_bot.dashboard import health as health_mod                # noqa: E402
 from avi_bot.voice import output as output_mod                    # noqa: E402
 from avi_bot.hearing import ear as ear_mod                        # noqa: E402
 from avi_bot.hearing import listener as listener_mod              # noqa: E402
+from avi_bot import body_api as body_api_mod                      # noqa: E402
+from avi_bot.senses import store as senses_store_mod              # noqa: E402
 from avi_bot.voice import tts as tts_mod                          # noqa: E402
 from avi_bot.perception import look_check as look_check_mod       # noqa: E402
 from avi_bot.motion import body as body_mod                      # noqa: E402
@@ -236,6 +238,17 @@ class Arm:
         # When he is at the desk, learned by watching. Launch-day rule: the
         # dev store unless AVI_PROFILE=live, same as the map and the latents.
         self.presence = presence_mod.Presence(self.presence_path())
+        # What AVI's mind can see of all this: events, in order, as text
+        # (avi_bot/body_api.py). The mind runs elsewhere and only gets this.
+        self.bus = body_api_mod.Bus()
+        self.mind = body_api_mod.Mind()
+        self.feed = body_api_mod.Feed(self.store_path(
+            {"dev": "avi-did-dev.jsonl", "live": "avi-did.jsonl"}))
+        self.senses = None             # senses.runner.Loop, once it starts
+        self.voices_at = None          # when someone last spoke, not what
+        self.last_gesture = None
+        self.vlm = None
+        self._vlm_lock = threading.Lock()
         self.coach = breaks_mod.BreakCoach(self.presence)
         self.desk = desk_mod.DeskLog(self.store_path(desk_mod.PROFILES))
         self.load_roommap()
@@ -619,104 +632,255 @@ class Arm:
             except Exception as exc:
                 self.note(f"self-check loop: {exc!r}")
 
-    def presence_loop(self, latest, deadline, period=20.0):
-        """Look for him every `period` seconds and learn when he is here.
+    def view_now(self):
+        """What the wrist camera holds: (label, at the seat?). The label names
+        a held view, because a poster's box only means something in the view
+        it was learned in; None while it moves, when nothing can be concluded."""
+        if self.engine.busy() or self.survey_lock.locked() or self.travelling():
+            return None, False
+        if self.view_ok_for_presence():
+            return "seat", True
+        now = self.snapshot()
+        return "-".join(str(round(float(now[j]) / 10.0))
+                        for j in poses.JOINTS), False
 
-        Arrivals and departures now fire the mood events that used to need a
-        button press, so AVI's mood follows whether he is actually there.
-        Stores a yes/no and a confidence per look -- never a frame.
-        """
+    def senses_loop(self, latest, deadline):
+        """Camera -> text events, on the dashboard's own stream, always on
+        (avi_bot/senses/). This replaced YOLO and hand-tuned rules for whether
+        he is here. Nothing but numbers and events is ever kept."""
+        from avi_bot.senses import runner
+        store = senses_store_mod.Store(self.store_path(senses_store_mod.PROFILES))
+        folder = os.path.join(str(_ROOT), "assistant", "models", "mediapipe")
+        self.senses = runner.Loop(lambda seq: _frame(latest, after=seq), store,
+                                  view=self.view_now, on_event=self.sense_event,
+                                  note=self.note, folder=folder)
+        threading.Thread(target=self.presence_log_loop, args=(deadline,),
+                         daemon=True).start()
+        self.senses.run(deadline, should_stop=self.stop.is_set)
+
+    def presence_log_loop(self, deadline, period=20.0):
+        """The presence store's yes/no every `period`, for the habits it keeps
+        (when he usually arrives, which the old loop fed)."""
         while not self.stop.is_set() and time.time() < deadline:
             time.sleep(period)
+            loop = self.senses
+            if loop is None:
+                continue
             try:
-                if (self.engine.busy() or self.survey_lock.locked()
-                        or not self.view_ok_for_presence()
-                        or self.travelling()):
-                    # Only the seat view, held still, says anything about
-                    # him. From anywhere else the poster AVI learned is not
-                    # him sits somewhere new -- a dance's frames made it
-                    # "arrive" 40 s after he left (2026-10-09 07:54) -- and
-                    # mid-gesture the seat view is not the seat view.
-                    continue
-                frame, _ = _frame(latest)
-                if frame is None:
-                    continue
-                self.get_detector()
-                h = frame.shape[0]
-                seen = self.detector.everything(
-                    frame, min_conf=min(self.PERSON_MIN_CONF,
-                                        self.PHONE_MIN_CONF))
-                people = [d for d in seen
-                          if d["label"] == "person"
-                          and d["conf"] >= self.PERSON_MIN_CONF
-                          and d["h"] >= self.PERSON_MIN_HEIGHT * h]
-                host = getattr(self, "brain_host", None)
-                if host is not None and host.focus_active():
-                    # Focus mode's evidence: is the phone out? Only from the
-                    # seat view, where a phone in frame is his phone.
-                    if self.view_ok_for_presence():
-                        host.saw_phone(any(
-                            d["label"] == "cell phone"
-                            and d["conf"] >= self.PHONE_MIN_CONF
-                            for d in seen))
-                fh, fw = frame.shape[:2]
-                at_seat = self.view_ok_for_presence()
-
-                def frac(d):
-                    return (d["cx"] / fw, d["cy"] / fh, d["w"] / fw,
-                            d["h"] / fh)
-                if at_seat and people:
-                    # A learned decoy (a poster, a photo) is not him.
-                    real, fake = self.presence.screen(
-                        [frac(d) for d in people])
-                    if fake and time.time() - getattr(
-                            self, "_decoy_noted", 0) > 1800:
-                        self._decoy_noted = time.time()
-                        self.note("presence: ignoring the still 'person' "
-                                  "AVI learned is not him")
-                    people = [d for d in people if frac(d) in real]
-                conf = max((d["conf"] for d in people), default=None)
-                top = max(people, key=lambda d: d["conf"], default=None)
-                level = float(frame.mean())
-                event = self.presence.sample(
-                    bool(people), conf=conf,
-                    # Not seeing him in a black room is not evidence he
-                    # left: at 5/255 nothing is detected at all.
-                    view_ok=at_seat and (
-                        bool(people)
-                        or level >= look_check_mod.DARK_LEVEL),
-                    box=None if top is None else frac(top),
-                    light=level)
-                if people and at_seat:
-                    learned = self.presence.learn_decoy()
-                    if learned:
-                        self.note("presence: the 'person' in view has not "
-                                  "moved in 5 min -- learned it is not him "
-                                  "(a picture?) and will ignore it there: "
-                                  + ",".join(f"{v:.2f}" for v in learned))
-                if event:
-                    self.mood_event(event)
-                    self.note(f"presence: {event}")
-                    if event == "arrived":
-                        self._arrived()
+                _, seat = self.view_now()
+                self.presence.sample(loop.senses.present, view_ok=seat,
+                                     light=None if loop.last_obs is None
+                                     else loop.last_obs.brightness)
             except Exception as exc:
-                self.note(f"presence error (continuing): {exc!r}")
-                time.sleep(5.0)
+                self.note(f"presence log (continuing): {exc!r}")
 
-    def _arrived(self):
-        """Tell the brain he sat down, and whether it is his first time
-        today -- read from the presence store, so a dashboard restart at
-        noon does not make lunch-time look like the morning."""
+    def sense_event(self, ev):
+        """One thing the senses noticed. It goes to the mind; only a stop is
+        acted on here, because a stop can't wait for the mind."""
+        self.bus.publish(ev.kind, ev.detail, ts=ev.ts)
+        if ev.kind == "arrived":
+            self.presence.set_here(True, at=ev.ts)
+            self.mood_event("arrived")
+        elif ev.kind == "left":
+            self.presence.set_here(False, at=ev.ts)
+            self.mood_event("left")
+        elif ev.kind == "gesture":
+            self.last_gesture = {"name": ev.detail.get("name"), "ts": ev.ts}
+            # An open palm toward AVI while it is doing something is a stop.
+            # It's the one stop that works while AVI is talking: the laptop
+            # mic can't hear him over the speakers.
+            if ev.detail.get("name") == "Open_Palm" and self.acting():
+                self.halt("open palm")
+        elif ev.kind == "learned_decoy":
+            self.note("senses: learned that a still 'person' is not him "
+                      f"(a picture?): {ev.detail}")
+
+    def acting(self):
+        """Is AVI moving or making sound right now?"""
+        host = getattr(self, "brain_host", None)
+        talking = bool(self.listener is not None and self.listener.deaf)
+        return self.engine.busy() or talking or (
+            host is not None and host.speaker is not None
+            and host.speaker.playing)
+
+    def halt(self, why):
+        """HIS OFF SWITCH. Motion, speech and whatever the mind is running,
+        now, without asking anything. The mind can't edit this: it lives in
+        the body, outside its account."""
+        t0 = time.time()
+        self.engine.clear()
+        host = getattr(self, "brain_host", None)
+        if host is not None and host.speaker is not None:
+            host.speaker.halt()
+        killed = self.kill_mind()
+        ms = round((time.time() - t0) * 1000)
+        self.bus.publish("stopped", {"why": why, "ms": ms, "mind": killed})
+        self.note(f"STOP ({why}): done in {ms} ms"
+                  + (", mind stopped" if killed else ""))
+        return {"stopped": True, "ms": ms, "mind": killed}
+
+    def kill_mind(self):
+        """End the mind and everything it started. The watchdog brings it back
+        unless he turned it off; a restarted mind sees that it was stopped."""
+        pid = self.mind.pid
+        if not pid or not self.mind.alive():
+            return False
+        import subprocess
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(int(pid))],
+                       capture_output=True, timeout=15)
+        self.mind.beat_at = None
+        return True
+
+    def mind_enabled(self):
+        return bool(settings_mod.load(settings_mod.path()).get("mind", True))
+
+    def set_mind_enabled(self, on):
+        settings_mod.save(settings_mod.path(), "mind", bool(on))
+        self.mind.enabled = bool(on)
+        if not on:
+            self.kill_mind()
+        self.note("AVI's mind: " + ("on" if on else "off, by him"))
+
+    # --- the door to the mind (avi_bot/body_api.py) ------------------------
+    def body_state(self):
+        """Right now, as the mind may know it: words and numbers, no pictures."""
+        now = time.time()
+        loop = self.senses
+        out = {"now": now, "time": time.strftime("%A %Y-%m-%d %H:%M"),
+               "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30)}
+        if loop is not None:
+            se = loop.senses
+            obs = loop.last_obs
+            out.update({
+                "here": se.present,
+                "here_since": se.arrived_at if se.present else None,
+                "last_seen": se.last_seen,
+                "lights_on": se.lights.on,
+                "brightness": None if obs is None else round(obs.brightness),
+                "eyes_closed": se.eyes_closed,
+                "faces": len(obs.faces or []) if obs is not None else 0,
+                "lying": bool(obs and obs.bodies
+                              and any(b.lying for b in obs.bodies)),
+                "looking_at_avi": bool(obs and obs.faces and any(
+                    se._looking(f) for f in obs.faces)),
+            })
+        view, seat = self.view_now()
+        out.update({
+            "voices_at": self.voices_at, "last_gesture": self.last_gesture,
+            "view": "moving" if view is None else
+                    ("his chair" if seat else "elsewhere"),
+            "pose": {j: round(float(v), 1) for j, v in self.snapshot().items()},
+            "arm": self.link_status(), "moving": self.engine.busy(),
+            "self_check": self.last_selfcheck(),
+        })
+        host = getattr(self, "brain_host", None)
+        if host is not None:
+            brain = host._brain
+            sched = getattr(brain, "scheduler", None)
+            out["muted"] = bool(sched is not None and sched.muted())
+            out["speech_on"] = bool(host.speaker and host.speaker.enabled())
+            out["last_command_at"] = host.last_ask
+        return out
+
+    def body_say(self, text):
+        host = getattr(self, "brain_host", None)
+        if host is None or host.speaker is None:
+            return {"said": False, "why": "no speaker"}
+        if not host.speaker.enabled():
+            return {"said": False, "why": "speech is switched off"}
+        sched = getattr(host._brain, "scheduler", None)
+        if sched is not None and sched.muted():
+            # He told it to be quiet, or to sleep, or that a guest is here.
+            return {"said": False, "why": "he asked for quiet"}
+        self.note(f"AVI says: {text}")
+        return {"said": bool(host.speaker.say(text))}
+
+    def body_tool(self, name, args):
         host = getattr(self, "brain_host", None)
         if host is None:
-            return
+            return {"error": "no brain yet"}
+        out = host.run_tool(name, args)
+        self.hold(60.0)
+        return out
+
+    @staticmethod
+    def body_tools():
+        from avi_bot.brain import tools as tools_mod
+        out = []
+        for t in tools_mod.TOOLS:
+            f = t["function"]
+            out.append({"name": f["name"], "description": f.get("description"),
+                        "parameters": f.get("parameters")})
+        return out
+
+    def body_look(self, question):
+        """A question about the picture, answered here by the local vision
+        model. Text goes back; the frame stays. Yes/no and short answers: the
+        paper's rule still holds, it checks and doesn't steer."""
+        question = (question or "").strip()
+        if not question:
+            return {"error": "ask something"}
+        latest = self.latest
+        if latest is None:
+            return {"error": "no camera"}
+        frame, _ = _frame(latest)
+        if frame is None:
+            return {"error": "no frame"}
+        with self._vlm_lock:
+            if self.vlm is None:
+                self.note("loading the local vision model for a look ...")
+                from vlm import DeskVLM
+                self.vlm = DeskVLM()
+            t0 = time.time()
+            text = self.vlm.ask(question, frame)
+        return {"answer": text, "seconds": round(time.time() - t0, 2)}
+
+    def body_vectors(self, kind, since, limit):
+        from avi_bot.senses.store import unpack
+        import sqlite3
+        db = sqlite3.connect(self.store_path(senses_store_mod.PROFILES),
+                             timeout=5.0)
         try:
-            # Arrivals, not sessions: a session still open from the first
-            # arrival made the second one "first today" too.
-            host.arrived(first_today=self.presence.arrivals(
-                habits_mod.day_start_ts(time.time())) <= 1)
-        except Exception as exc:
-            self.note(f"arrival rundown: {exc!r}")
+            rows = db.execute(
+                "SELECT ts, data FROM vectors WHERE kind = ? AND ts > ? "
+                "ORDER BY ts LIMIT ?", (kind, float(since), int(limit))).fetchall()
+        finally:
+            db.close()
+        return [[ts] + unpack(blob) for ts, blob in rows]
+
+    def start_body_api(self, host):
+        """Open the door, once the brain exists: the mind thinks through the
+        same provider chain as his commands, and the body holds the keys."""
+        brain = host.brain
+        if brain is None:
+            self.note(f"body API: no brain ({host.error})")
+            return None
+        path = self.store_path({"dev": "thinking-dev.json",
+                                "live": "thinking.json"})
+        thinking = body_api_mod.Thinking(brain.chain, path=path)
+        self.thinking = thinking
+        self.mind.enabled = self.mind_enabled()
+        api = body_api_mod.API({
+            "state": self.body_state, "say": self.body_say,
+            "tool": self.body_tool, "tools": self.body_tools,
+            "look": self.body_look, "vectors": self.body_vectors,
+            "chain": brain.chain, "thinking": thinking,
+        }, bus=self.bus, mind=self.mind, feed=self.feed)
+        self.body_api = api
+        api.serve()
+        self.note(f"body API: 127.0.0.1:{body_api_mod.PORT}")
+        return api
+
+    def from_mind(self, client):
+        """Is this dashboard request from AVI's own account? The dashboard
+        shows the camera, and the mind must not see frames."""
+        user = settings_mod.load(settings_mod.path()).get("mind_user")
+        if not user or not str(client[0]).startswith(("127.", "100.", "::1")):
+            return False
+        import psutil
+        return body_api_mod.caller_is_the_mind(
+            client, user, lambda: psutil.net_connections(kind="tcp"),
+            lambda pid: psutil.Process(pid).username())
 
     # The cue for "time for a break". No speakers until the voice module
     # arrives, so it is a gesture: a yawn-and-stretch reads as "let's stretch"
@@ -898,18 +1062,22 @@ class Arm:
                 self.detector = LockedDetector(DeskDetector())
             return self.detector
 
-    def situation(self, latest=None):
+    def situation(self, latest=None, look=False):
         """Right now, as text the cloud brain may be told: whether he is at
         the desk, what the camera sees, where the arm is, and the objects
         solidly seen on the desk (labels only -- never a frame;
         brain/context.py)."""
         out = {}
-        if latest is not None:
+        if latest is not None and look:
             try:
                 out["camera"] = camera_now(self, latest)
                 out["light"] = light_words(self.last_light)
             except Exception as exc:
                 self.note(f"camera for the brain: {exc!r}")
+        loop = self.senses
+        if loop is not None and loop.last_obs is not None:
+            self.last_light = round(loop.last_obs.brightness, 1)
+            out.setdefault("light", light_words(self.last_light))
         try:
             here = self.snapshot()
             taught = load_taught() or {}
@@ -981,6 +1149,9 @@ class Arm:
     def _sound(self, on):
         if self.listener is not None:
             self.listener.speaking(on)
+        hearing = getattr(self, "hearing_now", None)
+        if not on and hearing is not None:
+            hearing.spoke()
 
     def listen_on(self):
         return bool(settings_mod.load(settings_mod.path()).get("listen", True))
@@ -1009,7 +1180,7 @@ class Arm:
             return
         self.listener = listener_mod.Listener()
         ear = ear_mod.Ear(self.listener)
-        hearing = ear_mod.Hearing(spot, careful)
+        hearing = self.hearing_now = ear_mod.Hearing(spot, careful)
         channel = int(os.environ.get("AVI_MIC_CHANNEL", "0"))
         frames = queue.Queue(maxsize=250)       # 20 s of slack
         said = queue.Queue(maxsize=8)
@@ -1057,6 +1228,8 @@ class Arm:
                     if not on:
                         continue
                     utt = ear.feed(frame)
+                    if ear.listening:
+                        self.voices_at = time.time()
                     if utt is not None:
                         try:
                             said.put_nowait(utt)
@@ -1079,14 +1252,26 @@ class Arm:
             return
         kind, text = got
         host = self.brain_host
+        if kind == "stop":
+            self.note(f"heard {text!r}")
+            self.halt("he said stop")
+            return
         if kind == "wake":
             self.note("heard \"hey AVI\", waiting for the command")
+            self.bus.publish("woke_me")
             if host is not None and host.speaker is not None:
                 host.speaker.chirp_later("curious")
             return
         self.hearing_commands += 1
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
+        if kind == "followup" and self.mind.said_last and self.mind.alive():
+            # His answer to something the mind said: the mind asked, so the
+            # mind hears it. Spoken nowhere else.
+            self.mind.said_last = False
+            self.bus.publish("reply", {"text": text})
+            return
         if host is not None:
+            self.mind.said_last = False
             host.ask(text)
 
     def make_brain_host(self, latest):
@@ -1119,7 +1304,8 @@ class Arm:
             return main_mod.Avi(db_path=self.store_path(self.BRAIN_PROFILES),
                                 arm=body, mood=self.mood,
                                 observed=self.observed_notes,
-                                situation=lambda: self.situation(latest),
+                                situation=lambda look=False: self.situation(
+                                    latest, look=look),
                                 cloud_first=True)
 
         speaker = output_mod.Speaker(
@@ -1136,7 +1322,10 @@ class Arm:
             cue=lambda: self._gesture_unless_busy(brain_host_mod.CUE_GESTURE,
                                                   " (announcement)"),
             perform=lambda g: self._gesture_unless_busy(g, " (reply)"),
-            eager=True)
+            eager=True,
+            on_turn=lambda text, out: self.bus.publish("command", {
+                "text": text, "said": out.get("say"),
+                "tools": out.get("tools"), "route": out.get("route")}))
         return host
 
     @classmethod
@@ -2252,7 +2441,21 @@ def make_handler(st):
                                 "focus_start", "focus_end"],
             }
 
+        def _refused(self):
+            """The mind's account gets no door here: this page has the camera."""
+            try:
+                blocked = arm.from_mind(self.client_address)
+            except Exception as exc:
+                arm.note(f"could not check a local caller: {exc!r}")
+                blocked = False
+            if blocked:
+                arm.note("refused the mind's account at the dashboard")
+                self.send_error(403)
+            return blocked
+
         def do_GET(self):
+            if self._refused():
+                return
             if self.path in ("/", "/index.html"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -2281,6 +2484,8 @@ def make_handler(st):
                 self.send_error(404)
 
         def do_POST(self):
+            if self._refused():
+                return
             body = self._body()
             if self.path == "/state":
                 self._json(self._state())
@@ -4839,7 +5044,7 @@ def main():
     threading.Thread(target=arm.run, daemon=True).start()
     threading.Thread(target=arm.track_loop, args=(latest, deadline),
                      daemon=True).start()
-    threading.Thread(target=arm.presence_loop, args=(latest, deadline),
+    threading.Thread(target=arm.senses_loop, args=(latest, deadline),
                      daemon=True).start()
     threading.Thread(target=arm.pause_loop, args=(latest, deadline),
                      daemon=True).start()
@@ -4855,11 +5060,10 @@ def main():
     brain = arm.make_brain_host(latest)
     threading.Thread(target=brain.loop, args=(deadline,),
                      daemon=True).start()
+    threading.Thread(target=lambda: _quietly(
+        arm, lambda: arm.start_body_api(brain), "body API"),
+        daemon=True).start()
     threading.Thread(target=arm.hear_loop, args=(deadline,),
-                     daemon=True).start()
-    # The detector now, not on the first look or ask that needs it.
-    threading.Thread(target=lambda: _quietly(arm, arm.get_detector,
-                                             "detector preload"),
                      daemon=True).start()
 
     srv = QuietServer((host, args.port), make_handler({

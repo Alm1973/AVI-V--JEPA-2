@@ -1,0 +1,370 @@
+"""The body's local API: everything AVI's mind can do to the outside of itself.
+
+AVI's mind runs in its own Windows account and can rewrite anything in there.
+The body (this process: camera, arm, mic, speakers, model keys) stays out of its
+reach, and this API on 127.0.0.1 is the one door between them. Text and commands
+cross it. Frames and raw audio never do; there is no endpoint that could.
+
+What the door is for, plainly:
+
+  - The off switch stays with him. Stop lives here, and the mind can't edit it.
+  - Model keys stay here. A mind tricked by a web page has no keys to leak.
+  - The goal stays here. The mind reads it on every thought and can't rewrite it.
+
+Anything else it wants, it can build for itself in its own home.
+
+Nothing here imports cv2 or torch. The body hands in plain functions, so all of
+this is testable on a Mac.
+"""
+import json
+import os
+import threading
+import time
+from collections import deque
+from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+PORT = 8765
+GOAL = ("Interact with Shaurya and help him in any way you can, "
+        "without being annoying.")
+# Thoughts held back so his own commands still work when the day runs out.
+# His commands come first; this is the body's bookkeeping, not AVI's behaviour.
+RESERVE_THOUGHTS = 20
+MIND_STALE_S = 90.0       # no heartbeat this long = the mind isn't running
+# A thought's size, measured 2026-10-08, until real usage replaces it.
+TOKENS_PER_THOUGHT = 2600
+# Groq's free tier, per model (console.groq.com/docs/rate-limits, 2026-10-31).
+TOKENS_PER_DAY = {"groq": 200000, "groq-120b": 200000, "groq-qwen": 200000}
+
+
+class Bus:
+    """What happened, in order. The mind reads from where it left off, so it
+    can't miss an event by being busy, and a restart only loses what scrolled
+    out of the window."""
+
+    def __init__(self, keep=2000, clock=time.time):
+        self.events = deque(maxlen=keep)
+        self.seq = 0
+        self.clock = clock
+        self.lock = threading.Lock()
+
+    def publish(self, kind, detail=None, ts=None):
+        with self.lock:
+            self.seq += 1
+            ev = {"seq": self.seq, "ts": self.clock() if ts is None else ts,
+                  "kind": kind, "detail": detail or {}}
+            self.events.append(ev)
+            return ev
+
+    def after(self, seq, limit=200):
+        with self.lock:
+            out = [e for e in self.events if e["seq"] > seq]
+            head = self.seq
+        return out[:limit], head
+
+
+class Thinking:
+    """How much the mind can still think today, across the provider chain.
+
+    The chain counts requests. A free tier also runs out of TOKENS, and a shell
+    full of output costs far more than a chat turn, so real usage is counted
+    too, per day, and survives a restart.
+    """
+
+    def __init__(self, chain, path=None, today=None, clock=time.time):
+        self.chain = chain
+        self.path = path
+        self.today = today or (lambda: date.today().isoformat())
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.day = None
+        self.tokens = {}
+        self.thoughts = 0
+        self.avg = TOKENS_PER_THOUGHT
+        self._load()
+
+    def _load(self):
+        if not self.path:
+            return
+        try:
+            with open(self.path) as f:
+                got = json.load(f)
+            if got.get("day") == self.today():
+                self.day = got["day"]
+                self.tokens = got.get("tokens", {})
+                self.thoughts = got.get("thoughts", 0)
+                self.avg = got.get("avg", self.avg)
+        except (OSError, ValueError):
+            pass
+
+    def _save(self):
+        if not self.path:
+            return
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"day": self.day, "tokens": self.tokens,
+                       "thoughts": self.thoughts, "avg": self.avg}, f)
+        os.replace(tmp, self.path)
+
+    def _roll(self):
+        today = self.today()
+        if self.day != today:
+            self.day, self.tokens, self.thoughts = today, {}, 0
+
+    def note(self, provider, used):
+        with self.lock:
+            self._roll()
+            used = int(used or 0)
+            self.tokens[provider] = self.tokens.get(provider, 0) + used
+            self.thoughts += 1
+            if used:
+                self.avg = 0.95 * self.avg + 0.05 * used
+            self._save()
+
+    def left(self):
+        """Roughly how many thoughts are left today, provider by provider."""
+        with self.lock:
+            self._roll()
+            avg = max(1.0, self.avg)
+            total, per = 0, {}
+            for name, url, model, per_day, _ in self.chain.chain:
+                if per_day is None or not self.chain.have_key(name):
+                    continue
+                allows = self.chain.budget.allows(name, per_day)
+                by_requests = max(0, int(per_day * 0.8)
+                                  - self.chain.budget.used(name))
+                n = by_requests if allows else 0
+                cap = TOKENS_PER_DAY.get(name)
+                if cap:
+                    n = min(n, max(0, int((cap - self.tokens.get(name, 0)) / avg)))
+                if self.chain.cool_until.get(name, 0.0) > self.clock():
+                    n = 0
+                per[name] = n
+                total += n
+            return {"thoughts_left": total, "by_provider": per,
+                    "used_today": self.thoughts, "tokens_per_thought": round(avg),
+                    "reserved_for_commands": RESERVE_THOUGHTS}
+
+
+def plain(result):
+    """A chain result as a plain dict, whichever client produced it."""
+    if isinstance(result, dict):
+        return result
+    if hasattr(result, "model_dump"):
+        return result.model_dump()
+    raise ValueError(f"unknown model result: {type(result).__name__}")
+
+
+def think(chain, thinking, messages, tools=None):
+    """One model call for the mind, through the same chain and keys as his
+    commands. Refuses at the reserve, so the mind can't spend his last thoughts."""
+    left = thinking.left()["thoughts_left"]
+    if left <= RESERVE_THOUGHTS:
+        return {"error": "budget", "left": left}
+    from avi_bot.brain.providers import ProviderError
+    try:
+        name, result = chain.ask(messages, tools=tools or None)
+    except ProviderError as exc:
+        return {"error": "provider", "why": str(exc)[:300]}
+    out = plain(result)
+    used = ((out.get("usage") or {}).get("total_tokens")
+            if isinstance(out, dict) else 0)
+    thinking.note(name, used)
+    return {"provider": name, "result": out}
+
+
+class Mind:
+    """What the body knows about the mind: is it alive, and is it allowed on."""
+
+    def __init__(self, clock=time.time):
+        self.clock = clock
+        self.pid = None
+        self.note = None
+        self.beat_at = None
+        self.enabled = True
+        self.said_last = False       # the last thing spoken was the mind's
+        self.lock = threading.Lock()
+
+    def beat(self, pid=None, note=None):
+        with self.lock:
+            self.pid = pid or self.pid
+            self.note = note
+            self.beat_at = self.clock()
+        return {"enabled": self.enabled}
+
+    def alive(self):
+        return (self.beat_at is not None
+                and self.clock() - self.beat_at < MIND_STALE_S)
+
+    def status(self):
+        return {"alive": self.alive(), "enabled": self.enabled, "pid": self.pid,
+                "note": self.note,
+                "beat_s": None if self.beat_at is None
+                else round(self.clock() - self.beat_at)}
+
+
+class Feed:
+    """Everything AVI installed, connected or changed, for him to read.
+    Written by the body from what the mind reports. It blocks nothing."""
+
+    def __init__(self, path=None, keep=500, clock=time.time):
+        self.path = path
+        self.items = deque(maxlen=keep)
+        self.clock = clock
+        self.lock = threading.Lock()
+        if path:
+            try:
+                with open(path) as f:
+                    for line in f:
+                        self.items.append(json.loads(line))
+            except (OSError, ValueError):
+                pass
+
+    def add(self, kind, text):
+        item = {"ts": self.clock(), "kind": str(kind)[:40], "text": str(text)[:500]}
+        with self.lock:
+            self.items.append(item)
+            if self.path:
+                with open(self.path, "a") as f:
+                    f.write(json.dumps(item) + "\n")
+        return item
+
+    def latest(self, n=50):
+        with self.lock:
+            return list(self.items)[-n:]
+
+
+class API:
+    """The door. `body` is a dict of plain functions the dashboard hands in:
+
+    state() -> dict, say(text) -> dict, tool(name, args) -> dict, tools() -> list,
+    look(question) -> dict, vectors(kind, since, limit) -> list,
+    chain, thinking, halt(why) -> None
+    """
+
+    def __init__(self, body, bus=None, mind=None, feed=None, goal=GOAL):
+        self.body = body
+        self.bus = bus or Bus()
+        self.mind = mind or Mind()
+        self.feed = feed or Feed()
+        self.goal = goal
+
+    # --- GET -----------------------------------------------------------
+    def get(self, path, query):
+        if path == "/health":
+            return {"ok": True, "mind": self.mind.status()}
+        if path == "/events":
+            after = int(query.get("after", ["0"])[0])
+            events, head = self.bus.after(after)
+            return {"events": events, "head": head}
+        if path == "/state":
+            out = dict(self.body["state"]())
+            out["goal"] = self.goal
+            out["thinking"] = self.body["thinking"].left()
+            return out
+        if path == "/tools":
+            return {"tools": self.body["tools"]()}
+        if path == "/budget":
+            return self.body["thinking"].left()
+        if path == "/vectors":
+            return {"vectors": self.body["vectors"](
+                query.get("kind", ["face_id"])[0],
+                float(query.get("since", ["0"])[0]),
+                int(query.get("limit", ["500"])[0]))}
+        return None
+
+    # --- POST ----------------------------------------------------------
+    def post(self, path, body):
+        if path == "/heartbeat":
+            return self.mind.beat(body.get("pid"), body.get("note"))
+        if path == "/say":
+            text = str(body.get("text") or "").strip()
+            if not text:
+                return {"error": "say what?"}
+            out = self.body["say"](text)
+            if out.get("said"):
+                self.mind.said_last = True
+                self.bus.publish("avi_said", {"text": text})
+            return out
+        if path == "/tool":
+            return self.body["tool"](str(body.get("name") or ""),
+                                     body.get("args") or {})
+        if path == "/look":
+            return self.body["look"](str(body.get("question") or ""))
+        if path == "/model":
+            return think(self.body["chain"], self.body["thinking"],
+                         body.get("messages") or [], body.get("tools"))
+        if path == "/feed":
+            self.feed.add(body.get("kind") or "note", body.get("text") or "")
+            return {"ok": True}
+        if path == "/publish":
+            ev = self.bus.publish("mind_" + str(body.get("kind") or "note")[:30],
+                                  body.get("detail") or {})
+            return {"seq": ev["seq"]}
+        return None
+
+    def serve(self, host="127.0.0.1", port=PORT):
+        api = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *a):
+                pass
+
+            def _send(self, obj, code=200):
+                data = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def _run(self, fn):
+                try:
+                    out = fn()
+                except Exception as exc:
+                    return self._send({"error": repr(exc)[:300]}, 500)
+                if out is None:
+                    return self._send({"error": "no such thing"}, 404)
+                self._send(out)
+
+            def do_GET(self):
+                u = urlparse(self.path)
+                self._run(lambda: api.get(u.path, parse_qs(u.query)))
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+                except ValueError:
+                    return self._send({"error": "bad json"}, 400)
+                self._run(lambda: api.post(self.path, body))
+
+        srv = ThreadingHTTPServer((host, port), Handler)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
+
+
+def caller_is_the_mind(client, mind_user, connections, username_of):
+    """Is this request to the dashboard coming from AVI's own account?
+
+    The dashboard shows the camera. His browser on the MSI may use it, and so
+    may his Mac; AVI's mind must not, or "frames stay on the MSI" would be a
+    wish. Remote clients can't be the mind. A local client is looked up by the
+    socket it connected from, and one whose owner can't be read counts as the
+    mind: the dashboard runs elevated, so it can read everyone's but a stranger's.
+    """
+    if not mind_user:
+        return False
+    ip, port = client[0], client[1]
+    for conn in connections():
+        if conn.laddr and conn.laddr[1] == port and conn.laddr[0] == ip:
+            try:
+                owner = username_of(conn.pid)
+            except Exception:
+                return True
+            return str(owner).split("\\")[-1].lower() == mind_user.lower()
+    return False

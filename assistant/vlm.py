@@ -84,6 +84,23 @@ class DeskVLM:
         self.calls += 1
         return logits
 
+    def ask(self, question, image_bgr, max_new_tokens=48):
+        """A short answer in words, for the mind's `look`. The frame stays
+        here; only this text ever leaves."""
+        img = self._Image.fromarray(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB))
+        msgs = [{"role": "user", "content": [
+            {"type": "image", "image": img},
+            {"type": "text", "text": question}]}]
+        inp = self.proc.apply_chat_template(
+            msgs, add_generation_prompt=True, tokenize=True,
+            return_dict=True, return_tensors="pt").to(self.model.device)
+        with self._torch.inference_mode():
+            out = self.model.generate(**inp, max_new_tokens=max_new_tokens,
+                                      do_sample=False)
+        self.calls += 1
+        fresh = out[0][inp["input_ids"].shape[1]:]
+        return self.proc.decode(fresh, skip_special_tokens=True).strip()
+
     def yes_no(self, prompt, image_bgr):
         """Returns (is_yes, margin). Margin = best yes score minus best no score."""
         logits = self._last_logits(prompt, image_bgr)

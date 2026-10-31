@@ -65,6 +65,7 @@ def device_play(sd, device):
         tail = np.zeros((int(TAIL_S * rate),) + a.shape[1:], dtype=a.dtype)
         sd.play(np.concatenate([a, tail]), rate, device=device)
         sd.wait()
+    play.stop = getattr(sd, "stop", None)
     return play
 
 
@@ -84,6 +85,8 @@ class Speaker:
         self.note = note
         # on_sound(True/False) around every sound: the listener's echo gate.
         self.on_sound = on_sound
+        self.playing = False
+        self.halted = 0              # bumped by halt(): stops a sentence stream
         # One sound at a time; a chirp must not talk over a sentence.
         self._lock = threading.Lock()
         # For /health: with speech on and nothing logged, a voice that had
@@ -98,7 +101,10 @@ class Speaker:
             return False
         played = False
         with self._lock:
+            halted = self.halted
             for spoken in self.voice.stream(text):
+                if self.halted != halted:
+                    break                  # told to stop mid-sentence
                 self.last_backend = getattr(spoken, "backend", None)
                 if spoken.samples:
                     self._play(to_wav(spoken.samples, spoken.rate))
@@ -119,12 +125,21 @@ class Speaker:
             self._play(to_wav(beeps.render(name), beeps.SR))
         return True
 
+    def halt(self):
+        """Stop now: the sound playing, and the rest of what it was saying."""
+        self.halted += 1
+        stop = getattr(self.play, "stop", None)
+        if stop is not None:
+            stop()
+
     def _play(self, wav_bytes):
+        self.playing = True
         if self.on_sound is not None:
             self.on_sound(True)
         try:
             self.play(wav_bytes)
         finally:
+            self.playing = False
             if self.on_sound is not None:
                 self.on_sound(False)
 

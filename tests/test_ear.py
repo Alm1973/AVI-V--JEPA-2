@@ -143,12 +143,12 @@ class HearingTest(unittest.TestCase):
         self.assertIsNone(h.hear(np.zeros(16000, np.int16)))
 
     def test_bare_wake_then_the_command(self):
-        h = self.make(["Hey Avi."], ["Hey Avi.", "Do a little dance."])
+        h = self.make(["Hey Avi.", "Do a little dance."],
+                      ["Hey Avi.", "Do a little dance."])
         self.assertEqual(h.hear(np.zeros(16000, np.int16)), ("wake", ""))
         self.clock.t += 2.0
         self.assertEqual(h.hear(np.zeros(16000, np.int16)),
                          ("command", "Do a little dance."))
-        self.assertEqual(len(self.spots), 1)     # no wake word needed
 
     def test_the_wake_window_closes(self):
         h = self.make(["Hey Avi.", "Do a little dance."], ["Hey Avi."])
@@ -161,6 +161,44 @@ class HearingTest(unittest.TestCase):
                       ["Hey Abby, what time is it?"])
         self.assertEqual(h.hear(np.zeros(16000, np.int16)),
                          ("command", "what time is it?"))
+
+    def test_stop_needs_no_wake_word_and_no_careful_model(self):
+        for words in ("Stop.", "stop it", "Be quiet", "Hey Avi, stop.",
+                      "shut up", "stop moving"):
+            h = self.make([words], [])
+            self.assertEqual(h.hear(np.zeros(16000, np.int16))[0], "stop", words)
+        self.assertEqual(self.careful, [])
+
+    def test_talk_that_contains_stop_is_not_a_stop(self):
+        h = self.make(["I need to stop by the store on my way home"], [])
+        self.assertIsNone(h.hear(np.zeros(16000, np.int16)))
+
+    def test_a_stop_cancels_the_open_windows(self):
+        h = self.make(["Stop.", "what about now"], [])
+        h.spoke()
+        h.awake_until = self.clock() + 5
+        h.hear(np.zeros(16000, np.int16))
+        self.assertIsNone(h.hear(np.zeros(16000, np.int16)))
+
+    def test_his_reply_right_after_avi_spoke_needs_no_wake_word(self):
+        h = self.make(["Sure, go ahead"], ["Sure, go ahead."])
+        h.spoke()
+        self.clock.t += 3.0
+        self.assertEqual(h.hear(np.zeros(16000, np.int16)),
+                         ("followup", "Sure, go ahead."))
+
+    def test_the_followup_window_closes_and_opens_once(self):
+        h = self.make(["Sure", "Later on"], ["Sure."])
+        h.spoke()
+        self.clock.t += ear_mod.FOLLOW_S + 1
+        self.assertIsNone(h.hear(np.zeros(16000, np.int16)))
+        self.assertIsNone(h.hear(np.zeros(16000, np.int16)))
+
+    def test_a_wake_during_the_followup_window_is_a_command(self):
+        h = self.make(["Hey Avi, look left"], ["Hey AVI, look left."])
+        h.spoke()
+        self.assertEqual(h.hear(np.zeros(16000, np.int16)),
+                         ("command", "look left."))
 
     def test_wake_split(self):
         for heard, want in (("Hey AVI, move left.", (True, "move left.")),
@@ -287,6 +325,45 @@ class SpeakerGateTest(unittest.TestCase):
         with self.assertRaises(OSError):
             spk.say("hi")
         self.assertEqual(events, [True, False])
+
+
+class SpeakerHaltTest(unittest.TestCase):
+    def test_halt_stops_the_rest_of_what_it_was_saying(self):
+        if np is None:
+            self.skipTest("needs numpy")
+        played = []
+
+        class Spoken:
+            samples, rate, backend = [0.1] * 10, 16000, "piper"
+
+        class Voice:
+            def stream(self, text):
+                yield Spoken()
+                yield Spoken()
+                yield Spoken()
+
+        spk = None
+
+        def play(wav):
+            played.append(1)
+            spk.halt()
+
+        spk = output_mod.Speaker(voice=Voice(), enabled=lambda: True, play=play)
+        spk.say("one. two. three.")
+        self.assertEqual(len(played), 1)
+        self.assertFalse(spk.playing)
+
+    def test_halt_stops_the_device_too(self):
+        if np is None:
+            self.skipTest("needs numpy")
+        stopped = []
+
+        class SD(FakeSD):
+            def stop(self):
+                stopped.append(1)
+        spk = output_mod.Speaker(play=output_mod.device_play(SD([], []), 1))
+        spk.halt()
+        self.assertEqual(stopped, [1])
 
 
 class WakeStripTest(unittest.TestCase):

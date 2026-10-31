@@ -160,6 +160,19 @@ class Presence:
         self.db.commit()
         return event
 
+    def set_here(self, here, at=None):
+        """The senses decided (senses/events.py). Keeps the arrivals and
+        sessions everything else reads from this store."""
+        at = self.clock() if at is None else float(at)
+        if bool(here) == self.here:
+            return None
+        self.here, self.since = bool(here), at
+        self._seen_run = self._gone_run = 0
+        event = "arrived" if here else "left"
+        self.db.execute("INSERT INTO events VALUES (?,?)", (at, event))
+        self.db.commit()
+        return event
+
     def log_event(self, kind, at=None):
         """Record something AVI did about his presence, e.g. a break offer."""
         at = self.clock() if at is None else float(at)

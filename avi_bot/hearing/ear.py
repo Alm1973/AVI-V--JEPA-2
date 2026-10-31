@@ -17,9 +17,12 @@ THE PIECES
   adaptive floor, two frames in a row) to END_SILENCE_S of quiet, with a
   short pre-roll so the "h" of "hey" is not clipped. Counted in frames, not
   wall time, so the tests are exact.
-- Hearing decides what an utterance is: nothing, a bare wake ("hey AVI" and
-  a pause: the next utterance within AWAKE_S is the command, no wake word
-  needed), or a command.
+- Hearing decides what an utterance is: nothing, a stop, a bare wake ("hey
+  AVI" and a pause: the next utterance within AWAKE_S is the command, no wake
+  word needed), a command, or a follow-up (his answer right after AVI spoke,
+  which needs no wake word either).
+- A stop works with no wake word and no model: the fast transcript alone
+  decides, so "stop" can't wait on the cloud. The off switch is not up to AVI.
 - The echo gate (listener.deaf) stops an utterance from starting while AVI
   is making sound. On the laptop's mic and speakers that gate is all there
   is; a ReSpeaker adds its own echo canceller, because AVI's voice then
@@ -44,10 +47,24 @@ MIN_SPEECH_RMS = 300.0       # int16 units; a floor under the adaptive one
 SPEECH_OVER_FLOOR = 3.0
 SPOT_S = 3.0                 # the wake word is in the first seconds
 AWAKE_S = 6.0                # after a bare "hey AVI", the command window
+FOLLOW_S = 10.0              # after AVI speaks, his reply needs no wake word
+STOP_MAX_WORDS = 5           # longer is talk that happens to contain "stop"
 SPOT_MODEL = "tiny.en"
 ASR_MODEL = "small.en"
 MICS = ("respeaker", "microphone array", "c270")
 SPEAKERS = ("respeaker", "realtek")
+
+# "Stop", "AVI stop", "stop it", "stop moving", "be quiet", "shut up".
+STOP_WORDS = re.compile(
+    r"\b(?:stop|shut up|be quiet|quiet|enough|halt|freeze)\b", re.I)
+
+
+def is_stop(text):
+    """A short utterance that is a command to stop, wake word or not."""
+    text = (text or "").strip()
+    return bool(text and len(text.split()) <= STOP_MAX_WORDS
+                and STOP_WORDS.search(text))
+
 
 def wake_split(text):
     """'Hey AVI, look left.' -> (True, 'look left.'); no wake -> (False, '')."""
@@ -135,7 +152,8 @@ class Ear:
 
 
 class Hearing:
-    """An utterance -> ("command", text), ("wake", "") or None."""
+    """An utterance -> ("stop", text), ("command", text), ("followup", text),
+    ("wake", "") or None."""
 
     def __init__(self, spot, transcribe, clock=time.time, awake_s=AWAKE_S):
         self.spot = spot                  # (samples, rate) -> rough text
@@ -143,32 +161,49 @@ class Hearing:
         self.clock = clock
         self.awake_s = awake_s
         self.awake_until = 0.0
+        self.follow_until = 0.0
         self.spotted = 0                  # utterances checked for the wake
         self.woke = 0
 
-    def hear(self, samples):
-        if self.clock() < self.awake_until:
-            # Right after a bare "hey AVI": this is the command.
-            self.awake_until = 0.0
-            text = (self.transcribe(samples, RATE) or "").strip()
-            woke, rest = wake_split(text)
-            text = rest if woke else text
-            return ("command", text) if text else None
-        self.spotted += 1
-        rough = self.spot(samples[:int(SPOT_S * RATE)], RATE) or ""
-        if not wake_split(rough)[0]:
-            return None                   # not for AVI: dropped, unlogged
-        self.woke += 1
+    def spoke(self, follow_s=FOLLOW_S):
+        """AVI just finished speaking: his next words may be the reply."""
+        self.follow_until = self.clock() + follow_s
+
+    def _careful(self, samples):
         text = (self.transcribe(samples, RATE) or "").strip()
         woke, rest = wake_split(text)
-        if not woke:
-            # The careful model heard the wake word differently ("Hey,
-            # everybody"); the fast one already placed it at the start.
-            rest = " ".join(text.split()[2:])
-        if not rest:
-            self.awake_until = self.clock() + self.awake_s
-            return ("wake", "")
-        return ("command", rest)
+        return rest if woke else text
+
+    def hear(self, samples):
+        self.spotted += 1
+        rough = self.spot(samples[:int(SPOT_S * RATE)], RATE) or ""
+        if is_stop(rough) or is_stop(wake_split(rough)[1]):
+            self.awake_until = self.follow_until = 0.0
+            return ("stop", rough.strip())
+        now = self.clock()
+        if now < self.awake_until:
+            # Right after a bare "hey AVI": this is the command.
+            self.awake_until = 0.0
+            text = self._careful(samples)
+            return ("command", text) if text else None
+        if wake_split(rough)[0]:
+            self.woke += 1
+            self.follow_until = 0.0
+            text = (self.transcribe(samples, RATE) or "").strip()
+            woke, rest = wake_split(text)
+            if not woke:
+                # The careful model heard the wake word differently ("Hey,
+                # everybody"); the fast one already placed it at the start.
+                rest = " ".join(text.split()[2:])
+            if not rest:
+                self.awake_until = now + self.awake_s
+                return ("wake", "")
+            return ("command", rest)
+        if now < self.follow_until:
+            self.follow_until = 0.0
+            text = self._careful(samples)
+            return ("followup", text) if text else None
+        return None                       # not for AVI: dropped, unlogged
 
 
 # --- the real devices and models (MSI only; imported lazily) -------------

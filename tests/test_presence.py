@@ -283,6 +283,29 @@ class APictureOfAPerson(unittest.TestCase):
         p.sample(True, conf=0.9, box=(0.5, 0.4, 0.2, 0.5), light=120)
         self.assertEqual(len(p.recent(10)), 2)
 
+class SetHere(unittest.TestCase):
+    """The senses decide now; this store keeps the record."""
+
+    def test_records_arrivals_once(self):
+        p = pm.Presence(":memory:", clock=lambda: 100.0)
+        self.assertEqual(p.set_here(True, at=50.0), "arrived")
+        self.assertIsNone(p.set_here(True, at=60.0))
+        self.assertTrue(p.here)
+        self.assertEqual(p.since, 50.0)
+        self.assertEqual(p.arrivals(0.0), 1)
+        self.assertEqual(p.set_here(False, at=70.0), "left")
+        self.assertFalse(p.here)
+        p.close()
+
+    def test_samples_of_the_same_answer_add_no_second_arrival(self):
+        p = pm.Presence(":memory:", clock=lambda: 100.0)
+        p.set_here(True, at=50.0)
+        for i in range(5):
+            self.assertIsNone(p.sample(True, at=60.0 + i))
+        self.assertEqual(p.arrivals(0.0), 1)
+        p.close()
+
+
 if __name__ == "__main__":
     unittest.main()
 

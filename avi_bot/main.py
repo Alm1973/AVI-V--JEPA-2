@@ -585,7 +585,7 @@ class Avi:
         seen = None
         if self.situation is not None:
             try:
-                seen = (self.situation() or {}).get("camera")
+                seen = (self.situation(look=True) or {}).get("camera")
             except Exception:
                 seen = None
         if seen is None:

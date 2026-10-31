@@ -311,7 +311,7 @@ class FreeMotion(unittest.TestCase):
         self.assertEqual(r.text, "I can't turn any further left.")
 
     def test_what_it_sees_in_words(self):
-        self.avi.situation = lambda: {"camera": ["person (centre, 0.92)",
+        self.avi.situation = lambda look=False: {"camera": ["person (centre, 0.92)",
                                                  "mug (bottom left, 0.71)"]}
         r = self.run_call("describe_view")
         self.assertEqual(r.text, "I see you (centre), a mug (bottom left).")
@@ -320,7 +320,7 @@ class FreeMotion(unittest.TestCase):
         views = {80.0: ["mug (centre, 0.8)"], 110.0: ["laptop (centre, 0.9)",
                  "person (left, 0.9)"], 140.0: ["bottle (right, 0.6)"]}
         self.arm.pose["base_yaw"] = 110.0
-        self.avi.situation = lambda: {"camera": views.get(
+        self.avi.situation = lambda look=False: {"camera": views.get(
             round(self.arm.pose["base_yaw"]), [])}
         r = self.run_call("look_around", count=3)
         self.assertEqual(r.text, "I see a mug (left), a laptop (ahead), "
@@ -330,7 +330,7 @@ class FreeMotion(unittest.TestCase):
 
     def test_fewer_than_asked_in_the_dark_says_why(self):
         self.arm.pose["base_yaw"] = 110.0
-        self.avi.situation = lambda: {
+        self.avi.situation = lambda look=False: {
             "camera": (["laptop (right, 0.5)"]
                        if round(self.arm.pose["base_yaw"]) == 140 else []),
             "light": "dim (39/255)"}
