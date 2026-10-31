@@ -113,37 +113,14 @@ class WhatTheCloudIsTold(unittest.TestCase):
         self.assertIn("Now: ", self.sent(situation=boom))
 
 
-class FirstSitDownOfTheDay(unittest.TestCase):
-    """calendar.rundown was built and tested, and nothing ever called it."""
-
-    def test_whats_ahead_today_once(self):
-        clock = Clock()
-        avi = build(clock=clock, ics_text=None)
-        self.addCleanup(avi.close)
-        avi.store.add_reminder(clock() + 3 * 3600, "call mom")
-        avi.store.add_reminder(clock() - 3600, "already past")
-        avi.store.add_reminder(clock() + 2 * 86400, "not today")
-        text = avi.rundown()
-        self.assertTrue(text.startswith("Today: call mom at 10:00 AM"), text)
-        self.assertNotIn("past", text)
-        self.assertNotIn("not today", text)
-        self.assertIsNone(avi.rundown(), "twice in one day")
-
-    def test_nothing_ahead_is_silence_not_nothing_on_today(self):
-        avi = build(clock=Clock(), ics_text=None)
-        self.addCleanup(avi.close)
-        self.assertIsNone(avi.rundown())
-
-    def test_the_calendar_joins_in_when_there_is_one(self):
-        avi = build(clock=Clock())
-        self.addCleanup(avi.close)
-        text = avi.rundown()
-        self.assertIsNotNone(text)
-        self.assertTrue(text.startswith("Today: "))
-
-
 class MoodFollowsWhatHappens(unittest.TestCase):
-    """Focus, task and curiosity events were only reachable from buttons."""
+    """Focus and task events are recorded; the mind sets the demeanor."""
+
+    def test_the_mind_can_set_how_it_carries_itself(self):
+        avi, mood = self.avi()
+        r = avi.skills.run("set_demeanor", {"emotion": "sleepy"})
+        self.assertTrue(r.ok)
+        self.assertEqual(mood.emotion(), "sleepy")
 
     def avi(self):
         from avi_bot.personality import mood as mood_mod
@@ -153,19 +130,12 @@ class MoodFollowsWhatHappens(unittest.TestCase):
         self.addCleanup(avi.close)
         return avi, mood
 
-    def test_a_focus_session_quiets_the_robot_and_ending_it_releases(self):
+    def test_a_focus_session_is_recorded_and_ending_it_releases(self):
         avi, mood = self.avi()
         avi.handle("focus for 25 minutes")
-        self.assertTrue(mood.focus, "idle behaviour would fidget through it")
+        self.assertTrue(mood.focus)
         avi.focus.stop()
         self.assertFalse(mood.focus)
-
-    def test_doing_what_he_asked_lifts_the_mood(self):
-        avi, mood = self.avi()
-        before = mood.valence
-        avi.handle("set a timer for 5 minutes")
-        self.assertGreater(mood.valence, before)
-        self.assertEqual(mood.log[-1][1], "task_ok")
 
     def test_a_turn_with_nothing_to_do_changes_nothing(self):
         avi, mood = self.avi()

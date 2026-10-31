@@ -131,7 +131,6 @@ FOR_EMOTION = {
 }
 
 GAP_S = (0.020, 0.080)
-QUIET_FROM, QUIET_TO = 22, 7
 
 
 def _pitches(preset, n, rng):
@@ -203,17 +202,6 @@ def render(name, rng=None, volume=1.0, sr=SR):
     if peak > 0.98:
         audio = audio * (0.98 / peak)
     return audio.astype(np.float32)
-
-
-def is_quiet_hours(hour):
-    return hour >= QUIET_FROM or hour < QUIET_TO
-
-
-def should_play(name, hour, urgent=False):
-    """Quiet hours mute everything except a reminder flagged urgent."""
-    if not is_quiet_hours(hour):
-        return True
-    return bool(urgent) and name == "alert"
 
 
 def for_emotion(emotion):

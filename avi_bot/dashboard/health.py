@@ -44,7 +44,7 @@ def wait_until(fn, minutes, what, note=print, every_s=20.0,
 
 def check(now, presence_last_ts=None, latents_on=False, latent_last_ts=None,
           latent_error=None, brain_error=None, brain_started=False,
-          scan_every_min=0.0, last_scan_ts=None, ends_in_s=None,
+          ends_in_s=None,
           voice=None, arm_link=None, selfcheck=None, hearing=None):
     out = {}
     if presence_last_ts is None:
@@ -68,10 +68,6 @@ def check(now, presence_last_ts=None, latents_on=False, latent_last_ts=None,
         out["brain"] = {"state": "broken", "why": brain_error}
     else:
         out["brain"] = {"state": "ok" if brain_started else "idle"}
-    out["desk_scans"] = {
-        "state": "on" if scan_every_min else "off",
-        "every_min": scan_every_min or 0,
-        "last_s": None if last_scan_ts is None else round(now - last_scan_ts)}
     if arm_link is not None:
         # The serial link to the Arduino. Without it here, a dropped USB
         # cable left health saying "all running" over a dead arm.

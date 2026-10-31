@@ -299,115 +299,35 @@ class WhileYouWereAway(unittest.TestCase):
         self.assertEqual(built, [1])
 
 
-class Arrival(unittest.TestCase):
-    def host(self, text):
-        class B(Brain):
-            def rundown(self):
-                return text
-        h = bh.Host(lambda: B([]), note=lambda m: None)
-        h.brain
-        return h
-
-    def test_the_first_sit_down_gets_the_rundown(self):
-        h = self.host("Today: call mom at 3:00 PM.")
-        self.assertEqual(h.arrived(first_today=True),
-                         "Today: call mom at 3:00 PM.")
-        self.assertEqual(h.tick(), "Today: call mom at 3:00 PM.")
-
-    def test_coming_back_from_lunch_does_not(self):
-        h = self.host("Today: call mom at 3:00 PM.")
-        self.assertIsNone(h.arrived(first_today=False))
-        self.assertEqual(h.pending, [])
-
-    def test_a_later_sit_down_asks_for_the_heads_up(self):
-        class B(Brain):
-            def heads_up(self):
-                return "Tomorrow: Math test."
-        h = bh.Host(lambda: B([]), note=lambda m: None)
-        h.brain
-        self.assertEqual(h.arrived(first_today=False),
-                         "Tomorrow: Math test.")
-        self.assertEqual(h.pending[-1]["kind"], "heads_up")
-
-    def test_nothing_ahead_says_nothing(self):
-        h = self.host(None)
-        h.arrived()
-        self.assertEqual(h.pending, [])
-
-    def test_it_waves_hello(self):
-        moved = []
-        h = bh.Host(lambda: Brain([]), note=lambda m: None,
-                    perform=moved.append)
-        h.brain
-        h.arrived(first_today=False)
-        self.assertEqual(moved, ["wave"])
-
-    def test_not_while_quiet_asleep_or_with_a_guest(self):
-        class Quiet(Sched):
-            def muted(self):
-                return True
-
-        class B(Brain):
-            def __init__(self, pending):
-                super().__init__(pending)
-                self.scheduler = Quiet()
-        moved = []
-        h = bh.Host(lambda: B([]), note=lambda m: None, perform=moved.append)
-        h.brain
-        h.arrived()
-        self.assertEqual(moved, [])
-
-
-class FocusSeesThePhone(unittest.TestCase):
-    """focus.py decided well and was never told anything."""
+class FocusEndsOnTime(unittest.TestCase):
+    """He asked for a timed session. Anything said during it is the mind's call."""
 
     def setUp(self):
         from avi_bot.skills import focus as focus_mod
-        self.fm = focus_mod
         self.t = {"now": 1000.0}
         clock = lambda: self.t["now"]                         # noqa: E731
         self.focus = focus_mod.Focus(clock=clock)
 
         class B(Brain):
             focus = self.focus
-        self.moves = []
-        self.h = bh.Host(lambda: B([]), note=lambda m: None, clock=clock,
-                         perform=self.moves.append)
+        self.h = bh.Host(lambda: B([]), note=lambda m: None, clock=clock)
         self.h.brain
 
-    def phone_for(self, seconds, step=20.0):
-        for _ in range(int(seconds / step) + 1):
-            self.h.saw_phone(True, now=self.t["now"])
-            self.t["now"] += step
-
     def test_nothing_happens_without_a_session(self):
-        self.phone_for(300)
-        self.assertIsNone(self.h.focus_tick(breakpoint=True))
-        self.assertEqual(self.moves, [])
+        self.assertIsNone(self.h.focus_tick())
 
-    def test_phone_time_then_a_pause_is_a_glance_not_words(self):
-        self.focus.start(None)
-        self.phone_for(150)
-        self.assertIsNone(self.h.focus_tick(breakpoint=False))
-        self.assertEqual(self.h.focus_tick(breakpoint=True), self.fm.AHEM)
-        self.assertEqual(self.moves, [bh.CUE_GESTURE])
-        self.assertEqual(self.h.pending, [])
-
-    def test_the_second_nudge_has_words(self):
-        self.focus.start(None)
-        self.phone_for(150)
-        self.h.focus_tick(breakpoint=True)
-        self.t["now"] += 400
-        self.phone_for(150)
-        self.assertEqual(self.h.focus_tick(breakpoint=True), self.fm.WORDS)
-        self.assertEqual(self.h.tick(), bh.Host.FOCUS_PHONE_WORDS)
-
-    def test_a_timed_session_ends_on_time_with_its_summary(self):
+    def test_a_timed_session_ends_on_time(self):
         self.focus.start(25)
+        self.assertIsNone(self.h.focus_tick())
         self.t["now"] += 25 * 60
         self.assertEqual(self.h.focus_tick(), "done")
-        self.assertFalse(self.h.focus_active())
-        self.assertTrue(self.h.tick().startswith("Focus done. 25 minutes"))
+        self.assertFalse(self.focus.active)
+        self.assertIn("Focus done", self.h.pending[-1]["text"])
+
+    def test_an_open_session_never_ends_by_itself(self):
+        self.focus.start(None)
+        self.t["now"] += 8 * 3600
+        self.assertIsNone(self.h.focus_tick())
 
 
 class LookAtMe(unittest.TestCase):

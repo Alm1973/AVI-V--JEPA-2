@@ -104,30 +104,6 @@ class ReminderTimes(unittest.TestCase):
         self.assertEqual(c.due_reminders(), [], "reminded twice")
 
 
-class Rundown(unittest.TestCase):
-    def test_it_lists_three_and_counts_the_rest(self):
-        c = cal(at(2026, 10, 6, 7, 0))
-        text = c.rundown()
-        self.assertTrue(text.startswith("5 today:"), text)
-        self.assertIn("Chemistry at 10", text)
-
-    def test_only_once_a_day(self):
-        """Offered on every sit-down, said once."""
-        c = cal(at(2026, 10, 6, 7, 0))
-        self.assertIsNotNone(c.rundown())
-        self.assertIsNone(c.rundown())
-
-    def test_a_new_day_gets_a_new_rundown(self):
-        c = cal_mod.Calendar(ics_text=ICS, tz=PHX,
-                             clock=lambda: at(2026, 10, 6, 7, 0))
-        c.rundown()
-        self.assertIsNotNone(c.rundown(now=at(2026, 10, 7, 7, 0)))
-
-    def test_an_empty_day(self):
-        c = cal(at(2026, 10, 9, 7, 0))
-        self.assertEqual(c.rundown(), "Nothing on today.")
-
-
 class Describe(unittest.TestCase):
     def test_it_fits_the_speech_cap(self):
         from avi_bot.brain import speech

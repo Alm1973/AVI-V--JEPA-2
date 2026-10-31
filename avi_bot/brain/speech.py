@@ -1,36 +1,25 @@
-"""When AVI is allowed to use words, and how many. BUILD_SPEC 7.2.
+"""When a reply to one of his commands uses words. BUILD_SPEC 7.2.
 
-The default is silence. A desk robot that comments on everything is
-exhausting within a day, and the whole character depends on words being rare
-enough to mean something -- so this is a WHITELIST, not a filter:
-
-    answer a question with information
-    read a reminder or a schedule
-    give the morning rundown
-    explain an error, once
-
-Everything else gets a chirp. The brain proposes `say` and `beep` separately
-(see schema.py) precisely so that prose arriving for "lamp off" can be dropped
-rather than obeyed.
-
-Twenty words, hard. Longer replies get truncated at a sentence boundary rather
-than mid-clause, because a sentence cut in half sounds like a crash and a
-shorter complete sentence just sounds terse.
+The brain proposes `say` and `beep` separately (see schema.py), so that prose
+arriving for "lamp off" can be dropped rather than spoken: a command that was
+simply carried out gets a chirp. This only shapes replies to commands. What AVI
+says on its own is up to its mind.
 """
 import re
 
 from . import schema
 
-# The only reasons to speak.
+# The reasons a command's reply uses words.
 ANSWER = "answer"            # a question that needs information back
 REMINDER = "reminder"        # a due reminder or a schedule read-out
-RUNDOWN = "rundown"          # the morning three-item rundown
 ERROR = "error"              # explaining a failure, once
 ACTION = "action"            # a command was carried out: chirp, no words
 CHAT = "chat"                # anything else: chirp, no words
 
-MAY_SPEAK = (ANSWER, REMINDER, RUNDOWN, ERROR)
+MAY_SPEAK = (ANSWER, REMINDER, ERROR)
 
+# How long the canned lines in skills are written to be. Style, checked by their
+# tests: nothing cuts a reply off at this length any more.
 MAX_WORDS = schema.MAX_WORDS
 
 # An error is explained ONCE. The same failure repeating is the same failure,
@@ -62,30 +51,8 @@ def is_question(utterance):
     return any(a in u for a in asks)
 
 
-def truncate(text, max_words=MAX_WORDS):
-    """At most `max_words`, cut at a sentence end where possible."""
-    if not text:
-        return None
-    words = text.split()
-    if len(words) <= max_words:
-        return text
-    # Prefer the longest run of whole sentences that fits.
-    kept, used = [], 0
-    for sentence in _SENTENCE.split(text):
-        n = len(sentence.split())
-        if used + n > max_words:
-            break
-        kept.append(sentence)
-        used += n
-    if kept:
-        return " ".join(kept).strip()
-    # One very long sentence: cut it and mark the cut honestly.
-    return " ".join(words[:max_words]).rstrip(",;:") + "."
-
-
 class SpeechPolicy:
-    def __init__(self, max_words=MAX_WORDS, quiet=False):
-        self.max_words = max_words
+    def __init__(self, quiet=False):
         self.quiet = quiet
         self._explained = set()
 
@@ -115,9 +82,6 @@ class SpeechPolicy:
                     say = None
                 else:
                     self._explained.add(error_key)
-        if say is not None:
-            say = truncate(say, self.max_words)
-
         beep = reply.beep
         if beep is None and say is None:
             # Something was going to be communicated and now is not.

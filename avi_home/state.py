@@ -56,6 +56,8 @@ def describe(state, extra=None):
         bits.append("your voice is switched off")
     if state.get("arm") not in (None, "ok"):
         bits.append(f"arm problem: {state['arm']}")
+    if state.get("coming_up"):
+        bits.append("coming up: " + "; ".join(state["coming_up"][:6]))
     if extra:
         bits += [e for e in extra if e]
     return " · ".join(str(b) for b in bits)

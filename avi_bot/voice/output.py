@@ -7,8 +7,8 @@ MSI has speakers today, and Windows can play a WAV from memory with the
 standard library (winsound), so nothing has to be installed.
 
 OFF unless switched on (dashboard-settings.json "speak"): a laptop that
-starts talking in his room is his call. When on, beeps.py's quiet hours still
-mute chirps at night, and the speech policy upstream still caps what is said.
+starts talking in his room is his call. When on, when to make a sound is up to
+AVI: nothing here checks the clock.
 """
 import io
 import threading
@@ -76,12 +76,10 @@ class Speaker:
                 "said": self.said, "error": self.last_error}
 
     def __init__(self, voice=None, play=winsound_play, enabled=lambda: False,
-                 hour=lambda: time.localtime().tm_hour, note=print,
-                 on_sound=None):
+                 note=print, on_sound=None):
         self.voice = voice
         self.play = play
         self.enabled = enabled
-        self.hour = hour
         self.note = note
         # on_sound(True/False) around every sound: the listener's echo gate.
         self.on_sound = on_sound
@@ -113,13 +111,13 @@ class Speaker:
             self.said += 1
         return played
 
-    def chirp(self, emotion, urgent=False):
+    def chirp(self, emotion):
         """The beep for an emotion. Returns True if it played."""
         from avi_bot.voice import beeps
         if not self.enabled():
             return False
         name = beeps.for_emotion(emotion)
-        if name is None or not beeps.should_play(name, self.hour(), urgent):
+        if name is None:
             return False
         with self._lock:
             self._play(to_wav(beeps.render(name), beeps.SR))

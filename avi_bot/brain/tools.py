@@ -156,6 +156,10 @@ TOOLS = [
     _tool("guest_mode", "Someone else is here (a friend is coming over): "
           "stop logging. on=false when they have gone.",
           {"on": {"type": "boolean"}}),
+    _tool("set_demeanor", "How you carry yourself from now on: it changes how "
+          "your moves look.", {"emotion": {"type": "string", "enum": [
+              "content", "happy", "excited", "curious", "bored", "sulky", "sad",
+              "sleepy"]}}, required=["emotion"]),
     _tool("stop", "Stop moving right now."),
     _tool("praise", "He was pleased."),
     _tool("scold", "He was not pleased."),

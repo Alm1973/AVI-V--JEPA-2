@@ -200,20 +200,17 @@ def _verdict(row):
 # picture -- a loose horn, an unplugged servo, a browned-out supply -- is
 # something to tell him, rather than something every later move silently
 # gets wrong.
-CHECK_HOURS = (9, 15)          # [from, to): when he is at school
 CHECK_DEG = 4.0
 CHECK_MIN_LIGHT = 60.0         # ORB needs a lit room
 STUCK_FRAC = 0.3               # under 30% of the learned slide = not moving
 
 
-def check_due(today, last_day, here, light, hour, enabled=True):
+def check_due(today, last_day, here, light, enabled=True):
     """(due, why). `today`/`last_day` are date strings."""
     if not enabled:
         return False, "switched off"
     if last_day == today:
         return False, "already done today"
-    if not CHECK_HOURS[0] <= hour < CHECK_HOURS[1]:
-        return False, "outside the check hours"
     if here:
         return False, "he is here"
     if light is None or light < CHECK_MIN_LIGHT:

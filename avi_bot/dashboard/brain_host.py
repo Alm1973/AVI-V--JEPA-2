@@ -171,6 +171,17 @@ class Host:
         return {"ok": r.ok, "error": r.error, "say": r.text,
                 "data": r.data if isinstance(r.data, dict) else None}
 
+    def coming_up(self):
+        brain = self.brain
+        if brain is None:
+            return []
+        try:
+            with self._turn:
+                return brain.coming_up()
+        except Exception as exc:
+            self.note(f"coming up: {exc!r}")
+            return []
+
     def moves(self):
         """The dances AVI made up, best liked first."""
         brain = self.brain
@@ -296,14 +307,7 @@ class Host:
         if self.speaker is not None and self.speaker.enabled():
             self.speaker.say_later(text)
 
-    # --- focus mode, connected to what the camera sees ------------------
-    # skills/focus.py decides when to nudge -- phone time is evidence, a
-    # settled pause is the trigger -- but nothing fed it either, and a timed
-    # session never ended: "focus for 25 minutes" ran forever, silently.
-    FOCUS_PHONE_WORDS = "Phone's been out a while."
-    FOCUS_BREAK_WORDS = "Good moment for a break."
-    FOCUS_BREAK_GESTURE = "yawn_wake"
-
+    # --- focus mode ------------------------------------------------------
     def _focus(self):
         focus = getattr(self._brain, "focus", None)
         return focus if focus is not None and focus.active else None
@@ -311,83 +315,20 @@ class Host:
     def focus_active(self):
         return self._focus() is not None
 
-    def saw_phone(self, on, now=None):
-        """A phone verdict from the detector. Evidence only."""
-        focus = self._focus()
-        if focus is not None:
-            with self._turn:
-                focus.saw_phone(bool(on), now=now)
-
-    def focus_tick(self, breakpoint=False, now=None):
-        """End a timed session, or let focus decide on a nudge and do it.
-        Returns "done", a focus nudge kind, or None."""
-        from avi_bot.skills import focus as focus_mod
+    def focus_tick(self, now=None):
+        """He asked for a timed session, so it ends on time. Whether to say
+        anything during one is the mind's call."""
         focus = self._focus()
         if focus is None:
             return None
         now = self.clock() if now is None else now
         with self._turn:
             s = focus.session
-            if s.minutes and now - s.started >= float(s.minutes) * 60.0:
-                text, _ = focus.stop()
-                done = True
-            else:
-                kind = focus.tick(now=now, breakpoint=breakpoint)
-                done = False
-        if done:
-            self.announce(f"Focus done. {text}", kind="focus")
-            return "done"
-        if kind == focus_mod.AHEM:
-            self._move(CUE_GESTURE)              # a glance, no words
-        elif kind == focus_mod.WORDS:
-            self.announce(self.FOCUS_PHONE_WORDS, kind="focus")
-        elif kind == focus_mod.BREAK:
-            self._move(self.FOCUS_BREAK_GESTURE)
-            self.announce(self.FOCUS_BREAK_WORDS, kind="focus")
-        return kind
-
-    def _move(self, gesture):
-        if self.perform is None:
-            return
-        try:
-            self.perform(gesture)
-        except Exception as exc:
-            self.note(f"focus gesture {gesture} failed: {exc!r}")
-
-    def arrived(self, first_today=True):
-        """He sat down. The first time each day, tell him what is ahead
-        (Avi.rundown); after that, the first time in the evening, what is
-        on tomorrow (Avi.heads_up). Returns the text queued, or None."""
-        brain = self._brain
-        what = "rundown" if first_today else "heads_up"
-        self._greet(brain)
-        if brain is None or not hasattr(brain, what):
-            return None
-        try:
-            with self._turn:
-                text = getattr(brain, what)()
-        except Exception as exc:
-            self.note(f"{what} failed: {exc!r}")
-            return None
-        if text:
-            self.announce(text, kind=what)
-        return text
-
-    # What the body does when he sits down: a wave hello. Only now that an
-    # arrival is HIM -- the poster on his wall "arrived" at every sunrise
-    # until presence learned it was not (perception/presence.py decoys).
-    GREETING = "wave"
-
-    def _greet(self, brain):
-        sched = getattr(brain, "scheduler", None)
-        muted = bool(sched is not None and hasattr(sched, "muted")
-                     and sched.muted())
-        if muted or self.perform is None:
-            return
-        try:
-            self.perform(self.GREETING)
-        except Exception as exc:
-            self.note(f"greeting failed: {exc!r}")
+            if not (s.minutes and now - s.started >= float(s.minutes) * 60.0):
+                return None
+            text, _ = focus.stop()
+        self.announce(f"Focus done. {text}", kind="focus")
+        return "done"
 
     def announce(self, text, kind="found"):
         """Queue something to tell him when he is next at the desk."""
@@ -436,17 +377,6 @@ class Host:
         owed = getattr(brain, "owed", None)
         while isinstance(owed, list) and owed:
             self.announce(owed.pop(0), kind="perform")
-        # The evening heads-up came only with an arrival: at the desk from
-        # 15:19 on, he would never hear it. Once a day (Avi.heads_up keeps
-        # count), when the evening starts while he is here.
-        if hasattr(brain, "heads_up") and self.present():
-            try:
-                text = brain.heads_up()
-            except Exception as exc:
-                text = None
-                self.note(f"heads_up failed: {exc!r}")
-            if text:
-                self.announce(text, kind="heads_up")
         sched = getattr(brain, "scheduler", None)
         muted = bool(sched is not None and hasattr(sched, "muted")
                      and sched.muted())

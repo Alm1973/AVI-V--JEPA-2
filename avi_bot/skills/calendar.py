@@ -114,7 +114,6 @@ class Calendar:
         self._now = clock or (lambda: dt.datetime.now(self.tz))
         self.fetch = fetch
         self._reminded = set()
-        self._rundown_date = None
 
     def clock(self):
         """Now, as an aware datetime -- whatever the injected clock returns.
@@ -172,24 +171,6 @@ class Calendar:
         more = len(found) - len(head)
         text = "; ".join(bits)
         return f"{text}." if not more else f"{text}; and {more} more."
-
-    def rundown(self, now=None):
-        """The morning rundown, at most once a day. BUILD_SPEC 9.
-
-        Returns None if it has already been given today, so the caller can
-        offer it on every sit-down without repeating itself.
-        """
-        now = now or self.clock()
-        today = now.astimezone(self.tz).date()
-        if self._rundown_date == today:
-            return None
-        self._rundown_date = today
-        found = self.events("today")
-        if not found:
-            return "Nothing on today."
-        bits = [f"{e.summary} at {e.spoken_time()}" if not e.all_day
-                else e.summary for e in found[:RUNDOWN_ITEMS]]
-        return f"{len(found)} today: " + ", ".join(bits) + "."
 
     def due_reminders(self, now=None):
         """Events whose 10-minute warning has arrived and not yet been given.

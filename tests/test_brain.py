@@ -104,16 +104,10 @@ class Policy(unittest.TestCase):
                            speech.ANSWER)
         self.assertEqual(out.say, "Quarter past nine.")
 
-    def test_twenty_words_hard(self):
+    def test_an_answer_is_not_cut_off(self):
         long = " ".join(f"word{i}" for i in range(40))
         out = self.p.apply(schema.Reply(say=long), speech.ANSWER)
-        self.assertLessEqual(out.words, speech.MAX_WORDS)
-
-    def test_truncation_prefers_a_sentence_boundary(self):
-        text = ("Your phone was on the desk at four. " * 3).strip()
-        out = self.p.apply(schema.Reply(say=text), speech.ANSWER)
-        self.assertTrue(out.say.endswith("."), out.say)
-        self.assertLessEqual(out.words, speech.MAX_WORDS)
+        self.assertEqual(out.say, long)
 
     def test_an_error_is_explained_once(self):
         first = self.p.apply(schema.Reply(say="The lamp did not answer."),

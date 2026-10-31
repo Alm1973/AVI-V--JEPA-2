@@ -1,4 +1,4 @@
-"""Facts that name a day, and the morning rundown that now reads them."""
+"""Facts that name a day, and what the mind sees coming up from them."""
 import sys
 import unittest
 from datetime import date, datetime
@@ -81,9 +81,9 @@ def offline(name, *a):
     raise providers.ProviderError(name, "offline in tests")
 
 
-class TheMorningRundown(unittest.TestCase):
-    """Thursday 2026-10-08 08:28 he sat down; 'chemistry test on Friday'
-    was in memory and the rundown said nothing."""
+class ComingUp(unittest.TestCase):
+    """"Chemistry test on Friday" must reach the mind. When to bring it up,
+    morning, evening or not at all, is the mind's call now."""
 
     def avi(self, now):
         clock = Clock(MON)
@@ -96,82 +96,25 @@ class TheMorningRundown(unittest.TestCase):
 
     def test_the_day_before(self):
         a = self.avi(datetime(2026, 10, 8, 8, 28).timestamp())
-        self.assertEqual(a.rundown(), "Tomorrow: Chemistry test.")
+        self.assertEqual(a.coming_up(), ["Chemistry test tomorrow"])
 
-    def test_the_day_itself(self):
-        a = self.avi(datetime(2026, 10, 9, 7, 30).timestamp())
-        self.assertEqual(a.rundown(), "Today: Chemistry test.")
-
-    def test_the_day_itself_after_school_is_not_announced(self):
-        a = self.avi(datetime(2026, 10, 9, 15, 30).timestamp())
-        self.assertIsNone(a.rundown())
-
-    def test_the_evening_before_still_says_tomorrow(self):
-        a = self.avi(datetime(2026, 10, 8, 18, 0).timestamp())
-        self.assertEqual(a.rundown(), "Tomorrow: Chemistry test.")
+    def test_the_day_itself_at_any_hour(self):
+        for hour in (7, 15, 23):
+            a = self.avi(datetime(2026, 10, 9, hour, 30).timestamp())
+            self.assertEqual(a.coming_up(), ["Chemistry test today"], hour)
 
     def test_after_it_nothing(self):
         a = self.avi(datetime(2026, 10, 10, 9, 0).timestamp())
-        self.assertIsNone(a.rundown())
+        self.assertEqual(a.coming_up(), [])
 
-    def test_with_a_reminder_today_both_are_said(self):
+    def test_reminders_are_in_it_and_timers_are_not(self):
         now = datetime(2026, 10, 8, 8, 28).timestamp()
         a = self.avi(now)
         a.store.add_reminder(now + 3600 * 7, "call mom")
-        text = a.rundown()
-        self.assertTrue(text.startswith("Today: call mom at "), text)
-        self.assertTrue(text.endswith("; Chemistry test tomorrow."), text)
+        items = a.coming_up()
+        self.assertTrue(items[0].startswith("call mom today at "), items)
+        self.assertEqual(items[1], "Chemistry test tomorrow")
 
-
-
-class TheNightBefore(unittest.TestCase):
-    """Morning rundown said it at 08:00; at 19:00, when he would study,
-    nothing did."""
-
-    avi = TheMorningRundown.avi
-
-    def test_the_first_evening_sit_down_says_tomorrow_once(self):
-        a = self.avi(datetime(2026, 10, 8, 19, 0).timestamp())
-        self.assertEqual(a.heads_up(), "Tomorrow: Chemistry test.")
-        self.assertIsNone(a.heads_up(), "said twice")
-
-    def test_not_before_the_evening(self):
-        a = self.avi(datetime(2026, 10, 8, 15, 0).timestamp())
-        self.assertIsNone(a.heads_up())
-
-    def test_an_evening_rundown_already_said_it(self):
-        a = self.avi(datetime(2026, 10, 8, 19, 0).timestamp())
-        self.assertEqual(a.rundown(), "Tomorrow: Chemistry test.")
-        self.assertIsNone(a.heads_up())
-
-    def test_said_once_across_a_restart(self):
-        import os, tempfile
-        path = os.path.join(tempfile.mkdtemp(), "m.db")
-        clock = Clock(MON)
-        a = main_mod.Avi(db_path=path, send=offline, env={}, clock=clock)
-        a.store.remember("Chemistry test on Friday.")
-        clock.t = datetime(2026, 10, 8, 19, 0).timestamp()
-        self.assertEqual(a.heads_up(), "Tomorrow: Chemistry test.")
-        a.close()
-        b = main_mod.Avi(db_path=path, send=offline, env={}, clock=clock)
-        self.addCleanup(b.close)
-        self.assertIsNone(b.heads_up(), "said again after a restart")
-
-    def test_already_at_the_desk_when_the_evening_starts(self):
-        from avi_bot.dashboard import brain_host as bh
-        a = self.avi(datetime(2026, 10, 8, 17, 1).timestamp())
-        h = bh.Host(lambda: a, present=lambda: True, note=lambda m: None)
-        h.brain
-        self.assertEqual(h.tick(), "Tomorrow: Chemistry test.")
-        self.assertIsNone(h.tick(), "once")
-
-    def test_reminders_due_tomorrow_too(self):
-        now = datetime(2026, 10, 8, 19, 0).timestamp()
-        a = self.avi(now)
-        a.store.add_reminder(datetime(2026, 10, 9, 7, 0).timestamp(),
-                             "bring the calculator")
-        self.assertEqual(a.heads_up(), "Tomorrow: Chemistry test; bring "
-                         "the calculator at 7:00 AM.")
 
 if __name__ == "__main__":
     unittest.main()

@@ -160,6 +160,7 @@ class Avi:
             "praise": lambda: self._feedback("praise"),
             "scold": lambda: self._feedback("scold"),
             "stop": self._stop,
+            "set_demeanor": self._set_demeanor,
             "look_at": self._look_at,
             "play_emotion": self._play,
             "nudge": self._nudge,
@@ -286,6 +287,11 @@ class Avi:
             self.store.rate_move(move, 1 if name == "praise" else -1)
             info = dict(info, dance=move)
         return said, info
+
+    def _set_demeanor(self, emotion):
+        if self.mood is None:
+            return None, {"demeanor": None}
+        return None, {"demeanor": self.mood.set(emotion)}
 
     def _stop(self):
         self._safe(lambda: self.arm.cancel())
@@ -777,118 +783,42 @@ class Avi:
             self.turns.append({"who": "avi", "text": decision.reply.say})
         return decision, results
 
-    # --- the first sit-down of the day ---------------------------------
-    RUNDOWN_ITEMS = 3
-    # From this hour, the first sit-down gets tomorrow's heads-up.
-    EVENING_HOUR = 17
-
-    def rundown(self, now=None):
-        """What is still ahead today, for his first sit-down. BUILD_SPEC 9.
-
-        Reminders due later today, and calendar events if a calendar is
-        configured. At most once a day (days start at 04:00, see
-        perception/habits.py). None when nothing is ahead: "nothing on
-        today" every morning is the kind of talk that gets a robot switched
-        off, and with no calendar configured it would be a guess.
-        """
-        from avi_bot.perception import habits
-        now = self.clock() if now is None else float(now)
-        day = habits.day_of(now)
-        if getattr(self, "_rundown_day", None) == day:
-            return None
-        self._rundown_day = day
-        end = habits.day_start_ts(now) + 86400.0
-        items = []                                     # (when_ts, words)
-        for r in self.store.reminders("pending"):
-            if r.get("kind") == "timer" or not now < r["due_ts"] <= end:
-                continue
-            items.append((r["due_ts"], f"{r['text']} at "
-                          f"{numbers.clock_time(r['due_ts'], am_pm=True)}"))
-        if self.calendar.ics_text or self.calendar.url:
-            try:
-                for e in self.calendar.events("today"):
-                    ts = e.start.timestamp() if hasattr(
-                        e.start, "timestamp") else now
-                    if e.all_day or ts > now:
-                        items.append((ts if not e.all_day else now,
-                                      e.summary if e.all_day else
-                                      f"{e.summary} at {e.spoken_time()}"))
-            except Exception:
-                pass                    # an unreachable calendar is silent
-        # Facts he told it that name today or tomorrow: "chemistry test on
-        # Friday" sat in memory while Thursday's rundown said nothing.
-        tomorrow_only = []
-        try:
-            from avi_bot.memory import dated
-            today = habits.day_of(now)
-            for d, words in dated.ahead(self.store.facts(), today):
-                start = datetime(d.year, d.month, d.day).timestamp()
-                later = d != today
-                if not later and datetime.fromtimestamp(now).hour >= 12:
-                    # A fact has a day, not a time: by an after-school
-                    # sit-down, "Today: chemistry test" is likely over.
-                    continue
-                items.append((max(start, now) + (86400 if later else 0),
-                              f"{words} tomorrow" if later else words))
-                if later:
-                    tomorrow_only.append(words)
-        except Exception:
-            pass                      # a misread fact never costs the rundown
-        if datetime.fromtimestamp(now).hour >= self.EVENING_HOUR:
-            # An evening rundown already says what is on tomorrow.
-            self.store.set_flag("heads_up_day", day)
-        if not items:
-            return None
-        if len(tomorrow_only) == len(items):
-            # Nothing today, something tomorrow: not "Today: ... tomorrow."
-            head = tomorrow_only[:self.RUNDOWN_ITEMS]
-            more = len(items) - len(head)
-            return ("Tomorrow: " + "; ".join(head)
-                    + (f"; and {more} more." if more else "."))
-        items.sort(key=lambda i: i[0])
-        head = [w for _, w in items[:self.RUNDOWN_ITEMS]]
-        more = len(items) - len(head)
-        return ("Today: " + "; ".join(head)
-                + (f"; and {more} more." if more else "."))
-
-    def heads_up(self, now=None):
-        """The night before: "Tomorrow: Math test." -- once, from
-        EVENING_HOUR, at his first sit-down or (dashboard/brain_host.py)
-        at 17:00 if he is already at the desk; tonight is when he would
-        study for it. Facts that name tomorrow and reminders due tomorrow.
-        None outside the evening, after it was said, or with nothing on.
-        """
+    def coming_up(self, now=None):
+        """What's ahead today and tomorrow, as facts for the mind: reminders,
+        the calendar, and things he told it that name a day. The scripted
+        morning rundown and evening heads-up used to say these at fixed times.
+        When to bring them up is for the mind to work out now."""
         from avi_bot.memory import dated
         from avi_bot.perception import habits
         now = self.clock() if now is None else float(now)
-        if datetime.fromtimestamp(now).hour < self.EVENING_HOUR:
-            return None
-        day = habits.day_of(now)
-        # In the store, not on self: the dashboard restarts, and the
-        # evening tick asks every few seconds while he is at the desk.
-        if self.store.get_flag("heads_up_day") == str(day):
-            return None
-        self.store.set_flag("heads_up_day", day)
-        start = habits.day_start_ts(now) + 86400.0
-        items = []
+        start = habits.day_start_ts(now)
+        end = start + 2 * 86400.0
+        items = []                                     # (when_ts, words)
         for r in self.store.reminders("pending"):
-            if r.get("kind") != "timer" and start <= r["due_ts"] < start + \
-                    86400.0:
-                items.append((r["due_ts"], f"{r['text']} at "
+            if r.get("kind") != "timer" and now < r["due_ts"] <= end:
+                day = "today" if r["due_ts"] < start + 86400.0 else "tomorrow"
+                items.append((r["due_ts"], f"{r['text']} {day} at "
                               f"{numbers.clock_time(r['due_ts'], am_pm=True)}"))
+        if self.calendar.ics_text or self.calendar.url:
+            try:
+                for e in self.calendar.events("today"):
+                    ts = e.start.timestamp() if hasattr(e.start, "timestamp") else now
+                    if e.all_day or ts > now:
+                        items.append((ts if not e.all_day else now,
+                                      f"{e.summary} today" if e.all_day
+                                      else f"{e.summary} today at {e.spoken_time()}"))
+            except Exception:
+                pass                    # an unreachable calendar is silent
         try:
-            for d, words in dated.ahead(self.store.facts(), day):
-                if d != day:
-                    items.append((start, words))
+            today = habits.day_of(now)
+            for d, words in dated.ahead(self.store.facts(), today):
+                later = d != today
+                when = datetime(d.year, d.month, d.day).timestamp()
+                items.append((when, f"{words} {'tomorrow' if later else 'today'}"))
         except Exception:
-            pass
-        if not items:
-            return None
+            pass                        # a misread fact never costs the rest
         items.sort(key=lambda i: i[0])
-        head = [w for _, w in items[:self.RUNDOWN_ITEMS]]
-        more = len(items) - len(head)
-        return ("Tomorrow: " + "; ".join(head)
-                + (f"; and {more} more." if more else "."))
+        return [words for _, words in items]
 
     def tick(self):
         """Called from the existing arm loop. Returns an Announcement or None."""

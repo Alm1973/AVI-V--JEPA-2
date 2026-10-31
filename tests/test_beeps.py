@@ -110,38 +110,6 @@ class TestPresets(unittest.TestCase):
 
 
 @unittest.skipIf(beeps is None, "numpy is not installed here")
-class TestPolicy(unittest.TestCase):
-    def test_quiet_hours_cover_the_spec_s_window(self):
-        for hour in (22, 23, 0, 3, 6):
-            self.assertTrue(beeps.is_quiet_hours(hour), hour)
-        for hour in (7, 12, 15, 21):
-            self.assertFalse(beeps.is_quiet_hours(hour), hour)
-
-    def test_quiet_hours_mute_everything_but_an_urgent_reminder(self):
-        for name in beeps.PRESETS:
-            self.assertFalse(beeps.should_play(name, hour=2), name)
-        self.assertTrue(beeps.should_play("alert", hour=2, urgent=True))
-        self.assertFalse(beeps.should_play("happy", hour=2, urgent=True),
-                         "urgent is for reminders, not for being cheerful")
-
-    def test_everything_plays_during_the_day(self):
-        for name in beeps.PRESETS:
-            self.assertTrue(beeps.should_play(name, hour=15), name)
-
-    def test_every_mood_emotion_maps_to_a_chirp_or_to_silence(self):
-        from avi_bot.personality import mood as mood_mod
-        for emotion in mood_mod.STYLES:
-            self.assertIn(emotion, beeps.FOR_EMOTION,
-                          f"{emotion} has no chirp mapping")
-            name = beeps.for_emotion(emotion)
-            if name is not None:
-                self.assertIn(name, beeps.PRESETS, f"{emotion} -> {name}")
-
-    def test_content_is_silent_on_purpose(self):
-        self.assertIsNone(beeps.for_emotion("content"))
-
-
-@unittest.skipIf(beeps is None, "numpy is not installed here")
 class TestExport(unittest.TestCase):
     def test_export_writes_readable_24k_mono_wavs(self):
         import tempfile

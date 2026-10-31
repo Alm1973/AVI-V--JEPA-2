@@ -50,7 +50,7 @@ from camera_stream import BOUNDARY, Latest, grabber, tailscale_ip  # noqa: E402
 from avi_bot.motion import (backends, engine, gestures, poses,     # noqa: E402
                             safety)
 from avi_bot.personality import (attention as att_mod,            # noqa: E402
-                                 behaviors, mood as mood_mod)
+                                 mood as mood_mod)
 from avi_bot import env as env_mod                                # noqa: E402
 from avi_bot.perception import parallax                           # noqa: E402
 from avi_bot.perception import depth as depth_mod                 # noqa: E402
@@ -74,10 +74,8 @@ from avi_bot.motion import body as body_mod                      # noqa: E402
 from avi_bot.perception import selfmodel as selfmodel_mod          # noqa: E402
 from avi_bot.perception import spatial as spatial_mod             # noqa: E402
 from avi_bot.perception import observations as observations_mod   # noqa: E402
-from avi_bot.perception import scan_policy as scan_policy_mod     # noqa: E402
 from avi_bot.motion import backlash as backlash_mod               # noqa: E402
 from avi_bot.perception import presence as presence_mod           # noqa: E402
-from avi_bot.skills import breaks as breaks_mod                   # noqa: E402
 from avi_bot.skills import find as find_mod                       # noqa: E402
 from avi_bot.perception import roommap as roommap_mod             # noqa: E402
 
@@ -85,7 +83,6 @@ from avi_bot.perception import roommap as roommap_mod             # noqa: E402
 # if this does not happen here the cloud route is quietly unavailable there
 # while testing fine from the Mac, where the key was exported by hand.
 _LOADED_KEYS = env_mod.load()
-from avi_bot.voice import beeps as beeps_mod                      # noqa: E402
 
 TAUGHT_PATH = os.path.join(os.environ.get("USERPROFILE", "."),
                            "avi-remote", "taught_poses.json")
@@ -156,7 +153,6 @@ class Arm:
         # a bob there is visible in the feed, which is how this gets reviewed.
         self.engine.breathing.amp = 2.0
         self.mood = mood_mod.Mood()
-        self.selector = behaviors.BehaviourSelector()
         self.attention = att_mod.Attention(config)
         self.idle_mode = threading.Event()
         self.tracking = threading.Event()
@@ -170,7 +166,6 @@ class Arm:
         self.latest = None
         self.last_verdict = None
         self.last_performance = None
-        self.last_behaviour = None
         self.detector = None
         self._detector_lock = threading.Lock()
         self.last_person = None
@@ -249,7 +244,6 @@ class Arm:
         self.last_gesture = None
         self.vlm = None
         self._vlm_lock = threading.Lock()
-        self.coach = breaks_mod.BreakCoach(self.presence)
         self.desk = desk_mod.DeskLog(self.store_path(desk_mod.PROFILES))
         self.load_roommap()
         # Live-tunable, so a value can be changed and watched without a push
@@ -545,29 +539,6 @@ class Arm:
             except Exception as exc:
                 self.note(f"seat loop: {exc!r}")
 
-    def scan_loop(self, latest, deadline, period=60.0):
-        """Scheduled desk scans, when switched on (perception/scan_policy).
-        Reads the switch every minute, so turning it on or off needs no
-        restart."""
-        while time.time() < deadline:
-            time.sleep(period)
-            try:
-                every = float(settings_mod.load(settings_mod.path()).get(
-                    "desk_scan_every_min", 0) or 0)
-                last_ts, _ = self.desk.last()
-                ok, why = scan_policy_mod.due(
-                    time.time(), last_ts, every, self.presence.here,
-                    time.localtime().tm_hour)
-                # paused is an Event: the object itself is always truthy.
-                if not ok or self.survey_lock.locked() or self.paused.is_set():
-                    continue
-                self.note(f"scheduled desk scan (every {every:.0f} min)")
-                res = desk_scan(self, latest)
-                if res.get("error"):
-                    self.note(f"scheduled desk scan failed: {res['error']}")
-            except Exception as exc:
-                self.note(f"scan loop: {exc!r}")
-
     @staticmethod
     def selfcheck_path():
         d = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote")
@@ -599,8 +570,7 @@ class Arm:
                 frame, _ = _frame(latest)
                 light = None if frame is None else float(frame.mean())
                 ok, _ = selfmodel_mod.check_due(
-                    today, last, self.presence.here, light,
-                    time.localtime().tm_hour, enabled=bool(on))
+                    today, last, self.presence.here, light, enabled=bool(on))
                 if not ok:
                     continue
                 history = []
@@ -780,6 +750,8 @@ class Arm:
             out["muted"] = bool(sched is not None and sched.muted())
             out["speech_on"] = bool(host.speaker and host.speaker.enabled())
             out["last_command_at"] = host.last_ask
+            if brain is not None:
+                out["coming_up"] = host.coming_up()
         return out
 
     def body_say(self, text):
@@ -881,57 +853,6 @@ class Arm:
         return body_api_mod.caller_is_the_mind(
             client, user, lambda: psutil.net_connections(kind="tcp"),
             lambda pid: psutil.Process(pid).username())
-
-    # The cue for "time for a break". No speakers until the voice module
-    # arrives, so it is a gesture: a yawn-and-stretch reads as "let's stretch"
-    # without words. Words get added on top when there is something to say
-    # them with.
-    BREAK_GESTURE = "yawn_wake"
-
-    def pause_loop(self, latest, deadline, period=0.5):
-        """Watch for natural pauses and let the coach decide about a break.
-
-        change.py's detector, the one the observer uses, run on the dashboard's
-        own stream so it needs no second camera handle. Suppressed whenever
-        the arm moves, because the arm's own motion -- including the break
-        gesture itself -- would otherwise read as him pausing.
-        """
-        import change
-        det = change.ChangeDetector()
-        last = None
-        while not self.stop.is_set() and time.time() < deadline:
-            time.sleep(period)
-            try:
-                frame, _ = _frame(latest)
-                if frame is None:
-                    continue
-                now = time.time()
-                snap = self.snapshot()
-                if last is not None and any(
-                        abs(snap[j] - last[j]) > 0.3 for j in snap):
-                    det.suppress(now + 2.0)
-                last = snap
-                if not det.update(frame, now):
-                    continue
-                host = getattr(self, "brain_host", None)
-                if host is not None and host.focus_active():
-                    # A focus session has its own break and its own nudges;
-                    # two coaches at one pause would be one too many.
-                    if host.focus_tick(breakpoint=det.last_reason
-                                       == breaks_mod.NATURAL_PAUSE):
-                        det.suppress(now + 6.0)
-                    continue
-                if self.coach.on_breakpoint(det.last_reason, now) \
-                        == breaks_mod.BREAK:
-                    move = self.play(self.BREAK_GESTURE)
-                    det.suppress(now + move.duration + 3.0)
-                    self.presence.log_event("break_offered", now)
-                    self.note(f"break offered after "
-                              f"{(now - self.presence.since) / 60:.0f} min "
-                              f"at a natural pause")
-            except Exception as exc:
-                self.note(f"pause loop error (continuing): {exc!r}")
-                time.sleep(5.0)
 
     def track_loop(self, latest, deadline, period=0.4):
         """Offer person detections to attention, while tracking is on.
@@ -1524,37 +1445,6 @@ class Arm:
         if m.emotion() == "sleepy":
             self.engine.breathing.depth *= gestures.DOZE_BREATH
 
-    def run_idle(self, now):
-        """One step of BUILD_SPEC 5.4's idle policy.
-
-        Only ever starts something while the arm is free. A behaviour that
-        interrupted a running gesture would make the robot look indecisive
-        rather than alive.
-        """
-        if not self.idle_mode.is_set():
-            return
-        self.tune_alive()
-        if self.engine.busy():
-            return
-        if not self.selector.due(now):
-            return
-        hour = time.localtime(now).tm_hour
-        quiet = beeps_mod.is_quiet_hours(hour)
-        pick = self.selector.choose(self.mood, now, quiet_hours=quiet)
-        self.last_behaviour = pick
-        gesture = self.selector.gesture_for(pick)
-        chirp = beeps_mod.for_emotion(self.mood.emotion())
-        note = f"idle: {pick}"
-        if chirp and beeps_mod.should_play(chirp, hour):
-            # No speaker is wired up yet, so the chirp is reported rather than
-            # played. Saying which one WOULD play is what makes the policy
-            # reviewable before any audio hardware exists.
-            note += f" (would chirp {chirp})"
-        if gesture:
-            self.play(gesture, why=f" <- {pick}")
-        else:
-            self.note(note)
-
     def set(self, joint, deg):
         lo, hi = self.config.soft_limits(joint)
         deg = max(lo, min(hi, float(deg)))
@@ -1607,9 +1497,9 @@ class Arm:
                     # mechanism for it.
                     time.sleep(float(self.tune["period"]))
                     continue
-                self.mood.tick(now)
                 self.follow()
-                self.run_idle(now)
+                if self.idle_mode.is_set():
+                    self.tune_alive()
                 if not self.engine.busy():
                     self.engine.base = self.snapshot()
                 else:
@@ -1835,7 +1725,6 @@ PAGE = b"""<!doctype html>
     <div class="g">
       <button id="spk" onclick="toggleSpeak()">speak: off</button>
       <button id="lsn" onclick="toggleListen()">listen: on</button>
-      <button id="scn" onclick="cycleScans()">desk scans: off</button>
     </div>
     <div class="sec">recent</div>
     <pre id="events"></pre>
@@ -2168,24 +2057,11 @@ async function togglePause(){
   msg(r.paused ? "paused: the arm is holding position"
                : "resumed");
 }
-const MOOD_RANGE = {valence: [-1, 1], arousal: [0, 1],
-                    social: [0, 1], energy: [0, 1]};
 function paintMood(s){
   const m = s.mood;
   document.getElementById("emo").textContent =
-    "- " + m.emotion + (m.sulking ? " (sulking)" : "") +
+    "- " + m.emotion +
     (m.focus ? " / focus" : "") + (m.present ? "" : " / away");
-  document.getElementById("mood").innerHTML =
-    Object.keys(MOOD_RANGE).map(k => {
-      const [lo, hi] = MOOD_RANGE[k];
-      const f = Math.max(0, Math.min(1, (m[k] - lo) / (hi - lo)));
-      const z = (0 - lo) / (hi - lo);
-      const left = Math.min(f, z), right = Math.max(f, z);
-      return `<div class="mv"><span class="nm">${k}</span>`+
-        `<span class="tr"><span class="zero" style="left:${z*100}%"></span>`+
-        `<span class="fl" style="left:${left*100}%;width:${(right-left)*100}%">`+
-        `</span></span><span class="n">${m[k].toFixed(2)}</span></div>`;
-    }).join("");
   document.getElementById("idle").textContent =
     s.idle ? "stop idling" : "idle behaviour";
   document.getElementById("idle").className = s.idle ? "pri" : "";
@@ -2301,9 +2177,6 @@ function paintSettings(){
     "speak: " + (SET.speak ? "on" : "off");
   document.getElementById("lsn").textContent =
     "listen: " + (SET.listen === false ? "off" : "on");
-  const e = SET.desk_scan_every_min || 0;
-  document.getElementById("scn").textContent =
-    "desk scans: " + (e ? "every " + e + " min" : "off");
 }
 async function loadSettings(){
   SET = await api("/settings", {});
@@ -2315,13 +2188,6 @@ async function toggleSpeak(){
 }
 async function toggleListen(){
   SET = await api("/settings", {listen: SET.listen === false});
-  paintSettings();
-}
-async function cycleScans(){
-  // off -> hourly -> every 30 min -> off
-  const now = SET.desk_scan_every_min || 0;
-  const next = now === 0 ? 60 : (now === 60 ? 30 : 0);
-  SET = await api("/settings", {desk_scan_every_min: next});
   paintSettings();
 }
 async function paintHealth(){
@@ -2404,7 +2270,6 @@ def make_handler(st):
                 "events": list(reversed(arm.events[-14:])),
                 "mood": arm.mood.snapshot(),
                 "idle": arm.idle_mode.is_set(),
-                "behaviour": arm.last_behaviour,
                 "tracking": arm.tracking.is_set(),
                 "person": arm.last_person,
                 "track_error": arm.track_error,
@@ -2567,7 +2432,6 @@ def make_handler(st):
             elif self.path == "/presence":
                 pr = arm.presence
                 self._json({"summary": pr.summary(),
-                            "break": arm.coach.status(),
                             "recent": pr.recent(int(body.get("recent", 15))),
                             "routine": pr.routine(),
                             "sessions": [[round(a), None if b is None
@@ -2581,10 +2445,6 @@ def make_handler(st):
             elif self.path == "/health":
                 recent = arm.presence.recent(1)
                 host = getattr(arm, "brain_host", None)
-                try:
-                    last_scan, _ = arm.desk.last()
-                except Exception:
-                    last_scan = None
                 self._json(health_mod.check(
                     time.time(),
                     presence_last_ts=recent[0]["ts"] if recent else None,
@@ -2593,10 +2453,6 @@ def make_handler(st):
                     latent_error=arm.latent_error,
                     brain_error=host.error if host else None,
                     brain_started=bool(host and host._brain is not None),
-                    scan_every_min=float(settings_mod.load(
-                        settings_mod.path()).get("desk_scan_every_min", 0)
-                        or 0),
-                    last_scan_ts=last_scan,
                     ends_in_s=max(0.0, deadline - time.time()),
                     selfcheck=arm.last_selfcheck(),
                     voice=(host.speaker.status()
@@ -2631,18 +2487,6 @@ def make_handler(st):
                     settings_mod.save(path, "listen", bool(body["listen"]))
                     arm.note("listening: "
                              + ("on" if body["listen"] else "off"))
-                every = body.get("desk_scan_every_min")
-                if every is not None:
-                    try:
-                        every = float(every)
-                    except (TypeError, ValueError):
-                        every = -1
-                    if not 0 <= every <= 1440:
-                        return self._json({"error": "desk_scan_every_min is "
-                                           "minutes, 0 (off) to 1440"}, 400)
-                    settings_mod.save(path, "desk_scan_every_min", every)
-                    arm.note(f"scheduled desk scans: "
-                             + (f"every {every:.0f} min" if every else "off"))
                 self._json(settings_mod.load(path))
             elif self.path == "/ask":
                 if brain is None:
@@ -5046,13 +4890,9 @@ def main():
                      daemon=True).start()
     threading.Thread(target=arm.senses_loop, args=(latest, deadline),
                      daemon=True).start()
-    threading.Thread(target=arm.pause_loop, args=(latest, deadline),
-                     daemon=True).start()
     threading.Thread(target=arm.latent_loop, args=(latest, deadline),
                      daemon=True).start()
     threading.Thread(target=arm.seat_loop, args=(deadline,),
-                     daemon=True).start()
-    threading.Thread(target=arm.scan_loop, args=(latest, deadline),
                      daemon=True).start()
     threading.Thread(target=arm.selfcheck_loop, args=(latest, deadline),
                      daemon=True).start()

@@ -95,13 +95,11 @@ class TheDailyCheck(unittest.TestCase):
 
     def test_when_it_runs(self):
         due = selfmodel.check_due
-        self.assertTrue(due("10-09", "10-08", False, 120, 10)[0])
-        self.assertFalse(due("10-09", "10-09", False, 120, 10)[0])
-        self.assertFalse(due("10-09", "10-08", True, 120, 10)[0])
-        self.assertFalse(due("10-09", "10-08", False, 20, 10)[0])
-        self.assertFalse(due("10-09", "10-08", False, 120, 20)[0])
-        self.assertFalse(due("10-09", "10-08", False, 120, 10,
-                             enabled=False)[0])
+        self.assertTrue(due("10-09", "10-08", False, 120)[0])
+        self.assertFalse(due("10-09", "10-09", False, 120)[0])
+        self.assertFalse(due("10-09", "10-08", True, 120)[0])
+        self.assertFalse(due("10-09", "10-08", False, 20)[0])
+        self.assertFalse(due("10-09", "10-08", False, 120, enabled=False)[0])
 
     def test_a_stuck_elbow_is_told(self):
         trials = selfmodel.plan(SEAT, 8, 6.0, CFG.soft_limits, seed=2)

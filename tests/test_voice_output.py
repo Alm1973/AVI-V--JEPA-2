@@ -20,10 +20,10 @@ class FakeVoice:
         return [Spoken(s) for s in text.split(". ")]
 
 
-def speaker(on, hour=14):
+def speaker(on):
     played = []
     return output.Speaker(voice=FakeVoice(), play=played.append,
-                          enabled=lambda: on, hour=lambda: hour,
+                          enabled=lambda: on,
                           note=lambda m: None), played
 
 
@@ -41,10 +41,9 @@ class Speaking(unittest.TestCase):
             self.assertEqual((w.getnchannels(), w.getsampwidth(),
                               w.getframerate()), (1, 2, 22050))
 
-    def test_chirps_respect_quiet_hours(self):
-        sp, played = speaker(True, hour=2)
-        self.assertFalse(sp.chirp("happy"))
-        sp, played = speaker(True, hour=14)
+class Chirps(unittest.TestCase):
+    def test_nothing_checks_the_clock(self):
+        sp, played = speaker(True)
         self.assertTrue(sp.chirp("happy"))
         self.assertEqual(len(played), 1)
 
