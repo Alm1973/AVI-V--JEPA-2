@@ -31,9 +31,16 @@ icacls "$Profile" /grant "avi:(X)" /Q | Out-Null          # pass through, can't 
 foreach ($f in $Shared) {
   $p = Join-Path $Profile $f
   if (Test-Path $p) {
-    # /C: Documents holds old links like "My Music" that always say Access is
-    # denied. They're not real folders, and they shouldn't stop the rest.
-    icacls "$p" /grant "avi:(OI)(CI)M" /T /C /Q 2>$null | Out-Null
+    # Documents holds old links like "My Music" that always say Access is denied.
+    # They're not real folders and mustn't stop the rest. Under "Stop", PowerShell
+    # 5 turns any error text from a program into a failure, even a redirected one,
+    # so errors are let through for this one command, and a folder already shared
+    # by an earlier run is left alone.
+    if (-not ((icacls "$p") -match "\\avi:")) {
+      $ErrorActionPreference = "Continue"
+      icacls "$p" /grant "avi:(OI)(CI)M" /T /C /Q 2>&1 | Out-Null
+      $ErrorActionPreference = "Stop"
+    }
     Write-Output "Shared with AVI: $p"
   }
 }
