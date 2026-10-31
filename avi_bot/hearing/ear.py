@@ -1,4 +1,4 @@
-"""Live hearing: the ReSpeaker mic -> "hey AVI" -> one command -> text.
+"""Live hearing: the mic -> "hey AVI" -> one command -> text.
 
 THE WAKE WORD IS HEARD BY SPEECH RECOGNITION, NOT A WAKE MODEL
 He wants "hey AVI". openWakeWord has no pretrained "hey AVI", and training
@@ -21,8 +21,9 @@ THE PIECES
   a pause: the next utterance within AWAKE_S is the command, no wake word
   needed), or a command.
 - The echo gate (listener.deaf) stops an utterance from starting while AVI
-  is making sound; the ReSpeaker's own echo canceller handles the rest,
-  because AVI's voice plays through the same board.
+  is making sound. On the laptop's mic and speakers that gate is all there
+  is; a ReSpeaker adds its own echo canceller, because AVI's voice then
+  plays through the same board.
 """
 import collections
 import re
@@ -45,6 +46,8 @@ SPOT_S = 3.0                 # the wake word is in the first seconds
 AWAKE_S = 6.0                # after a bare "hey AVI", the command window
 SPOT_MODEL = "tiny.en"
 ASR_MODEL = "small.en"
+MICS = ("respeaker", "microphone array", "c270")
+SPEAKERS = ("respeaker", "realtek")
 
 def wake_split(text):
     """'Hey AVI, look left.' -> (True, 'look left.'); no wake -> (False, '')."""
@@ -170,20 +173,27 @@ class Hearing:
 
 # --- the real devices and models (MSI only; imported lazily) -------------
 
-def pick_device(sd, kind, name="respeaker"):
-    """The ReSpeaker's index for "input" or "output", or None.
+def pick_device(sd, kind, names=None):
+    """The best device's index for "input" or "output", or None.
 
-    MME first: Windows resamples there, so any rate works, and its 31
-    character name limit still fits "Microphone (ReSpeaker Lite)".
+    names is in order of preference. The ReSpeaker comes first so a new
+    board takes over by being plugged in. Without it (the first one burned
+    out, 2026-10-30) it is the laptop's own mic and speakers, by name: the
+    Windows default can be a Bluetooth headset that is not even in the room.
+
+    MME first within a name: Windows resamples there, so any rate works.
     """
+    names = names or (MICS if kind == "input" else SPEAKERS)
     key = "max_input_channels" if kind == "input" else "max_output_channels"
     apis = sd.query_hostapis()
-    found = []
-    for i, d in enumerate(sd.query_devices()):
-        if name in d["name"].lower() and d[key] > 0:
-            api = apis[d["hostapi"]]["name"]
-            found.append((0 if api == "MME" else 1, i))
-    return min(found)[1] if found else None
+    devices = list(sd.query_devices())
+    for name in names:
+        found = [(0 if apis[d["hostapi"]]["name"] == "MME" else 1, i)
+                 for i, d in enumerate(devices)
+                 if name in d["name"].lower() and d[key] > 0]
+        if found:
+            return min(found)[1]
+    return None
 
 
 def load_asr(model=ASR_MODEL, hint=None):

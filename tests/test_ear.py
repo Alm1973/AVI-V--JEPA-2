@@ -213,9 +213,26 @@ class DeviceTest(unittest.TestCase):
         self.assertEqual(ear_mod.pick_device(self.SD, "input"), 2)
         self.assertEqual(ear_mod.pick_device(self.SD, "output"), 3)
 
-    def test_none_when_unplugged(self):
-        sd = FakeSD([dev("Speakers (Realtek)", 0, o=2)], [{"name": "MME"}])
+    def test_without_it_the_laptops_own_mic_and_speakers(self):
+        sd = FakeSD([dev("Headset (AirPods)", 0, i=1, o=2),
+                     dev("Microphone (Logi C270)", 0, i=1),
+                     dev("Microphone Array (Intel Smart Sound)", 0, i=2),
+                     dev("Speakers (Realtek(R) Audio)", 0, o=2)],
+                    [{"name": "MME"}])
+        self.assertEqual(ear_mod.pick_device(sd, "input"), 2)
+        self.assertEqual(ear_mod.pick_device(sd, "output"), 3)
+
+    def test_webcam_mic_is_the_last_resort(self):
+        sd = FakeSD([dev("Headset (AirPods)", 0, i=1),
+                     dev("Microphone (Logi C270)", 0, i=1)],
+                    [{"name": "MME"}])
+        self.assertEqual(ear_mod.pick_device(sd, "input"), 1)
+
+    def test_none_when_nothing_known_is_plugged_in(self):
+        sd = FakeSD([dev("Headset (AirPods)", 0, i=1, o=2)],
+                    [{"name": "MME"}])
         self.assertIsNone(ear_mod.pick_device(sd, "input"))
+        self.assertIsNone(ear_mod.pick_device(sd, "output"))
 
     def test_device_play_sends_the_wav_to_that_device(self):
         sd = FakeSD([], [])

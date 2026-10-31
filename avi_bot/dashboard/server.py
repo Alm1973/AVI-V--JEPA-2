@@ -943,13 +943,14 @@ class Arm:
         return float(self.config.raw.get("horizon", {}).get(
             "lens_height_m", 0.0) or 0.0)
 
-    # --- hearing (the ReSpeaker Lite, hearing/ear.py) ----------------------
+    # --- hearing (hearing/ear.py) ------------------------------------------
     listener = None
     hearing = {"state": "off", "why": "not started"}
 
     def _speaker_play(self):
-        """Out through the ReSpeaker when it is plugged in, so its echo
-        canceller knows what AVI said; Windows' default device otherwise."""
+        """Out through a named device (ear.SPEAKERS): the ReSpeaker when one
+        is plugged in, so its echo canceller knows what AVI said, otherwise
+        the laptop's speakers. Windows' default only if neither is found."""
         try:
             import sounddevice as sd
             spk = ear_mod.pick_device(sd, "output")
@@ -957,7 +958,7 @@ class Arm:
             spk = None
         if spk is None:
             return output_mod.winsound_play
-        self.note(f"speaker: ReSpeaker (device {spk})")
+        self.note(f"speaker: {sd.query_devices(spk)['name']} (device {spk})")
         return output_mod.device_play(sd, spk)
 
     def _sound(self, on):
@@ -981,7 +982,7 @@ class Arm:
             import sounddevice as sd
             mic = ear_mod.pick_device(sd, "input")
             if mic is None:
-                self.hearing = {"state": "off", "why": "no ReSpeaker"}
+                self.hearing = {"state": "off", "why": "no microphone"}
                 return
             spot = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey AVI")
             careful = ear_mod.load_asr(ear_mod.ASR_MODEL, hint="Hey AVI")
@@ -1017,8 +1018,8 @@ class Arm:
             with sd.InputStream(device=mic, samplerate=ear_mod.RATE,
                                 channels=ch, dtype="int16",
                                 blocksize=ear_mod.FRAME, callback=got):
-                self.note(f"hearing: ReSpeaker (device {mic}), "
-                          f"say \"hey AVI\"")
+                self.note(f"hearing: {sd.query_devices(mic)['name']} "
+                          f"(device {mic}), say \"hey AVI\"")
                 peak, seen = 0, 0
                 while time.time() < deadline:
                     try:
