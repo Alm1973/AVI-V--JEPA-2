@@ -299,12 +299,22 @@ class Arm:
         self.note(f"perform {label or move.name} ({move.duration:.1f} s)")
         return move
 
-    def perform(self, move, label=None):
+    def check_moves(self):
+        """Off since 2026-10-31, his call: checking every move cost GPU and
+        time. /verify_move and motion_check still test on demand."""
+        return bool(settings_mod.load(settings_mod.path()).get(
+            "check_moves", False))
+
+    def perform(self, move, label=None, check=None):
         """Play `move` and say from the picture whether it happened: did
         the view change while it played, and is it back where it started.
         Thumbnails vote, and V-JEPA votes when its encoder is loaded -- in
-        the dark only JEPA can see, as for single moves."""
+        the dark only JEPA can see, as for single moves.
+
+        check=None follows the check_moves setting; unchecked, the move
+        plays and "moved" is None, which nobody reads as a failure."""
         import numpy as np
+        check = self.check_moves() if check is None else check
         t_end = time.time() + 4.0
         while self.engine.busy() and time.time() < t_end:
             time.sleep(0.1)
@@ -318,8 +328,13 @@ class Arm:
         if used:
             here = self.snapshot()
             arrive(self, {j: here[j] for j in used})
-            if latest is not None:
+            if latest is not None and check:
                 _settle(latest)
+        if not check:
+            self.play_move(move, label)
+            self.last_performance = {"moved": None, "back": None,
+                                     "why": "not checked"}
+            return self.last_performance
         before, seq = _frame(latest) if latest is not None else (None, -1)
         self.play_move(move, label)
         if before is None:
@@ -474,7 +489,8 @@ class Arm:
         """Run `do` (a move) and judge from the picture whether the camera
         went `commanded` (perception/verify.py). Returns the verdict, or
         None when there is no stream to judge with."""
-        if self.latest is None or commanded not in verify_mod.DIRECTIONS:
+        if (self.latest is None or commanded not in verify_mod.DIRECTIONS
+                or not self.check_moves()):
             do()
             return None
         return judged_move(self, self.latest, commanded, do, settle=settle)
@@ -2400,6 +2416,11 @@ def make_handler(st):
                 if "speak" in body:
                     settings_mod.save(path, "speak", bool(body["speak"]))
                     arm.note("speaking: " + ("on" if body["speak"] else "off"))
+                if "check_moves" in body:
+                    settings_mod.save(path, "check_moves",
+                                      bool(body["check_moves"]))
+                    arm.note("checking moves: "
+                             + ("on" if body["check_moves"] else "off"))
                 if "listen" in body:
                     settings_mod.save(path, "listen", bool(body["listen"]))
                     arm.note("listening: "
