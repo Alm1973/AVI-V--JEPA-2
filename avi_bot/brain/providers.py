@@ -226,8 +226,14 @@ class Chain:
                 out.append((name, True, "ready"))
         return out
 
-    def ask(self, messages, tools=None):
-        """First provider that answers. Returns (name, result).
+    def _in_order(self, prefer):
+        if not prefer:
+            return self.chain
+        rank = {name: i for i, name in enumerate(prefer)}
+        return sorted(self.chain, key=lambda p: rank.get(p[0], len(rank)))
+
+    def ask(self, messages, tools=None, prefer=None):
+        """First provider that answers, `prefer` tried first. Returns (name, result).
 
         Raises ProviderError only if EVERY provider is unusable, because at
         that point there is nothing left to fall back to and the caller owes
@@ -236,7 +242,7 @@ class Chain:
         self.tried = []
         safe = [{**m, "content": redact(m.get("content"))} for m in messages]
         last = None
-        for name, url, model, per_day, per_min in self.chain:
+        for name, url, model, per_day, per_min in self._in_order(prefer):
             if not self.have_key(name):
                 self.tried.append((name, "no key"))
                 continue

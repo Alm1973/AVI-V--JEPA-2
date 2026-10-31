@@ -57,8 +57,9 @@ class Body:
     def look(self, question):
         return self._call("/look", {"question": question}, timeout=180.0)
 
-    def model(self, messages, tools=None):
-        return self._call("/model", {"messages": messages, "tools": tools}, timeout=120.0)
+    def model(self, messages, tools=None, prefer=None):
+        return self._call("/model", {"messages": messages, "tools": tools,
+                                     "prefer": list(prefer or ())}, timeout=120.0)
 
     def feed(self, kind, text):
         return self._call("/feed", {"kind": kind, "text": text}, timeout=10.0)

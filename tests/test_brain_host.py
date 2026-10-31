@@ -117,6 +117,30 @@ class Delivery(unittest.TestCase):
         self.assertIn("no keys", h.ask("hi")["error"])
 
 
+
+class Requests(unittest.TestCase):
+    """His reply to the mind goes to the mind, unless it's a request for the body."""
+
+    def host(self):
+        from avi_bot.brain import router as router_mod
+        from avi_bot.dashboard.brain_host import Host
+
+        class Brain:
+            router = router_mod.Router.__new__(router_mod.Router)
+        Brain.router.shortcuts = None
+        return Host(lambda: Brain())
+
+    def test_a_request_reads_as_a_command(self):
+        h = self.host()
+        self.assertTrue(h.reads_as_command("can you move up?"))
+        self.assertTrue(h.reads_as_command("look left"))
+
+    def test_an_answer_does_not(self):
+        h = self.host()
+        for words in ("No, I'm good right now", "Hi, hello", "what were you up to?", "yes"):
+            self.assertFalse(h.reads_as_command(words), words)
+
+
 if __name__ == "__main__":
     unittest.main()
 

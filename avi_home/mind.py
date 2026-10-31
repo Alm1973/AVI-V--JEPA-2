@@ -5,6 +5,7 @@ goal and his off switch; everything in this folder is AVI's to change.
 
     python mind.py [--home DIR]
 """
+import difflib
 import json
 import os
 import sys
@@ -31,6 +32,10 @@ BACKOFF_S = 120.0           # the models are unreachable
 # and count as reactions. AVI changes this list through `wait`.
 QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
                 "woke_me", "learned_decoy", "mind_note")
+# His own words and his off switch. No `wait` can drop these: it's how he reaches it.
+ALWAYS_WAKE = ("reply", "stopped")
+# The models it would rather think with, best first. Each has its own free allowance.
+MODELS = ("groq-120b", "groq-qwen", "groq")
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 MAIL_CHECK_S = 300.0        # how often to look for new mail, once it has an account
 
@@ -50,9 +55,12 @@ class Mind:
         self.outcomes = outcomes_mod.Outcomes(memory, clock)
         self.models = reflect_mod.Models().load(memory)
         self.after = memory.get("after", 0)
+        # The very first look is history from before it existed, not news.
+        self.seen_bus = memory.get("after", None) is not None
         self.next_think = clock()         # think once on waking up
         self.ignore = set(memory.get("ignore", list(QUIET_EVENTS)))
         self.pending = []                 # events that should wake it
+        self.heard = []                   # his latest words
         self.restart_wanted = None
         self.last_beat = 0.0
         self.waited = False
@@ -61,12 +69,12 @@ class Mind:
         self.mail_seen = set(memory.get("mail_seen", []))
 
     # --- what wait sets ---------------------------------------------------
-    def plan_wait(self, minutes=None, ignore=None, why=None):
+    def plan_wait(self, minutes=None, ignore=None, notice=None, why=None):
         minutes = CHECK_IN_MIN if minutes is None else max(0.5, float(minutes))
         self.next_think = self.clock() + minutes * 60.0
         self.waited = True
-        if ignore is not None:
-            self.ignore = set(ignore)
+        if ignore or notice:
+            self.ignore = (self.ignore | set(ignore or ())) - set(notice or ())
             self.memory.put("ignore", sorted(self.ignore))
 
     # --- reading the world ------------------------------------------------
@@ -75,8 +83,11 @@ class Mind:
         for ev in got["events"]:
             self.memory.event(ev)
             self.outcomes.on_event(ev)
-            if ev["kind"] not in self.ignore:
+            if ev["kind"] in ("reply", "command"):
+                self.heard = (self.heard + [str((ev.get("detail") or {}).get("text") or "")])[-3:]
+            if self.seen_bus and (ev["kind"] in ALWAYS_WAKE or ev["kind"] not in self.ignore):
                 self.pending.append(ev)
+        self.seen_bus = True
         self.after = got["head"]
         self.memory.put("after", self.after)
 
@@ -101,6 +112,12 @@ class Mind:
             self.memory.event(ev)
             self.pending.append(ev)
         self.memory.put("mail_seen", sorted(self.mail_seen)[-500:])
+
+    def echoes_him(self, text):
+        """Is this only his own words coming back? A small model will do that."""
+        said = " ".join(str(text or "").lower().split())
+        return any(difflib.SequenceMatcher(None, said, " ".join(h.lower().split())).ratio() > 0.8
+                   for h in self.heard)
 
     def memory_view(self):
         now = self.clock()
@@ -156,9 +173,17 @@ class Mind:
     def context(self, trigger, features):
         lines = [f"Why you're thinking now: {trigger}.",
                  "Right now: " + state_mod.describe(self.state, self.predictions()) + "."]
-        if self.pending:
+        words = [e for e in self.pending if e["kind"] == "reply"]
+        if words:
+            lines.append("He just said to you: " + " / ".join(
+                json.dumps((e.get("detail") or {}).get("text") or "") for e in words[-4:]))
+        others = [e for e in self.pending if e["kind"] != "reply"]
+        if others:
+            now = self.clock()
             lines.append("What just happened: " + "; ".join(
-                f"{e['kind']} {json.dumps(e.get('detail') or {})}" for e in self.pending[-12:]))
+                f"{e['kind']} ({state_mod._ago(now, e.get('ts') or now)}) "
+                f"{json.dumps(e.get('detail') or {})}" for e in others[-12:]))
+        lines.append("These don't wake you: " + ", ".join(sorted(self.ignore)) + ".")
         recent = self.memory.actions(limit=6)
         if recent:
             lines.append("What you did lately, and how he reacted:\n" + "\n".join(
@@ -216,7 +241,7 @@ class Mind:
         self.waited = False
         acted, steps, ended = False, 0, "done"
         while True:
-            reply = self.body.model(self.trim(messages), tools_mod.SCHEMAS)
+            reply = self.body.model(self.trim(messages), tools_mod.SCHEMAS, prefer=MODELS)
             steps += 1
             if "error" in reply:
                 ended = str(reply["error"])
@@ -232,6 +257,7 @@ class Mind:
                 break
             messages.append({"role": "assistant", "content": message.get("content") or "",
                              "tool_calls": calls})
+            spoke = False
             for call in calls:
                 name = call["function"]["name"]
                 try:
@@ -240,6 +266,11 @@ class Mind:
                     args = None
                 if not isinstance(args, dict):
                     out = "those arguments weren't valid JSON"
+                elif spoke and name in tools_mod.SPOKEN:
+                    out = "not said: you just spoke, so give him a moment to react"
+                elif name in tools_mod.SPOKEN and self.echoes_him(
+                        args.get("text") or args.get("question")):
+                    out = "not said: those are his own words. Answer him, don't repeat him."
                 else:
                     if self._acts(name, args):
                         acted = True
@@ -247,9 +278,12 @@ class Mind:
                                            situation=features, trigger=trigger)
                     self.log(f"{name} {json.dumps(args)[:160]}")
                     out = self.tools.run(name, args)
+                    self.log(f"  -> {str(out)[:120]}")
+                    if name in tools_mod.SPOKEN and not args.get("keep_going"):
+                        spoke = True
                 messages.append({"role": "tool", "tool_call_id": call.get("id"),
                                  "content": out})
-            if self.waited or self.restart_wanted:
+            if self.waited or self.restart_wanted or spoke:
                 break
         if not self.waited and not ended.startswith(("budget", "provider")):
             self.next_think = self.clock() + CHECK_IN_MIN * 60.0

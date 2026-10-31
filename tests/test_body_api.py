@@ -237,5 +237,19 @@ class ServeTest(unittest.TestCase):
             cm.exception.close()
 
 
+
+class Preferring(unittest.TestCase):
+    def test_the_mind_can_choose_which_model_goes_first(self):
+        asked = []
+
+        def send(name, url, model, messages, tools):
+            asked.append(name)
+            return {"choices": [{"message": {"content": "ok"}}]}
+        c = P.Chain(chain=[("groq", "u", "a", 1000, 30), ("groq-120b", "u", "b", 1000, 30)],
+                    env={"GROQ_API_KEY": "k"}, send=send)
+        self.assertEqual(c.ask([{"role": "user", "content": "x"}], prefer=["groq-120b"])[0], "groq-120b")
+        self.assertEqual(c.ask([{"role": "user", "content": "x"}])[0], "groq")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -59,7 +59,8 @@ $tmp = Join-Path $env:TEMP "avi-rights"
 $ErrorActionPreference = "Continue"
 secedit /export /cfg "$tmp.inf" /areas USER_RIGHTS 2>&1 | Out-Null
 $line = Get-Content "$tmp.inf" | Where-Object { $_ -match '^SeBatchLogonRight' } | Select-Object -First 1
-if ($line -notmatch [regex]::Escape($sid)) {
+# secedit may list the account by name or by SID.
+if ($line -notmatch [regex]::Escape($sid) -and $line -notmatch '(=|,)\s*avi\s*(,|$)') {
   $now = if ($line) { ($line -split '=', 2)[1].Trim() + "," } else { "" }
   @("[Unicode]", "Unicode=yes", "[Version]", 'signature="$CHICAGO$"', "Revision=1",
     "[Privilege Rights]", "SeBatchLogonRight = $now*$sid") | Set-Content "$tmp.inf" -Encoding Unicode

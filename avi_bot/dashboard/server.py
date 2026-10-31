@@ -743,6 +743,14 @@ class Arm:
             "arm": self.link_status(), "moving": self.engine.busy(),
             "self_check": self.last_selfcheck(),
         })
+        try:
+            # Where its own 3D geometry (motion/body.py) puts the camera.
+            model, pose = body_mod.load(), self.snapshot()
+            out["camera"] = {"azimuth": round(model.azimuth(pose)),
+                             "elevation": round(model.elevation(pose)),
+                             "clearance_cm": round(model.clearance(pose) * 100)}
+        except Exception:
+            pass
         host = getattr(self, "brain_host", None)
         if host is not None:
             brain = host._brain
@@ -1185,9 +1193,11 @@ class Arm:
             return
         self.hearing_commands += 1
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
-        if kind == "followup" and self.mind.said_last and self.mind.alive():
+        if (kind == "followup" and self.mind.said_last and self.mind.alive()
+                and not (host is not None and host.reads_as_command(text))):
             # His answer to something the mind said: the mind asked, so the
-            # mind hears it. Spoken nowhere else.
+            # mind hears it. Spoken nowhere else. "Can you move up" is a
+            # request, not an answer, and takes the command path.
             self.mind.said_last = False
             self.bus.publish("reply", {"text": text})
             return

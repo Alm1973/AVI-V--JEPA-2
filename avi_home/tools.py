@@ -32,14 +32,21 @@ def _s(desc):
 
 
 SCHEMAS = [
-    _tool("say", "Say something out loud to the room.", {"text": _s("the words")}, ["text"]),
+    _tool("say", "Say something out loud to the room. That ends this thought, so you can see "
+          "how he reacts. Set keep_going if you're about to do something more right away.",
+          {"text": _s("the words"), "keep_going": {"type": "boolean"}}, ["text"]),
     _tool("ask", "Ask him something out loud. His answer comes back as a reply event, and "
           "needs no wake word.", {"question": _s("the question"),
-                                  "about": _s("belief key this would settle, if any")},
+                                  "about": _s("belief key this would settle, if any"),
+                                  "keep_going": {"type": "boolean"}},
           ["question"]),
-    _tool("wait", "Do nothing for now. Say when to think again, and which events shouldn't "
-          "wake you.", {"minutes": {"type": "number"},
-                        "ignore": {"type": "array", "items": {"type": "string"}},
+    _tool("wait", "Do nothing for now. Say when to think again. You can also change which "
+          "events wake you. Leave those out to keep things as they are.",
+          {"minutes": {"type": "number"},
+                        "ignore": {"type": "array", "items": {"type": "string"},
+                                   "description": "event names that should stop waking you"},
+                        "notice": {"type": "array", "items": {"type": "string"},
+                                   "description": "event names that should wake you again"},
                         "why": _s("why, for your own record")}),
     _tool("robot", "Use your body: name is one of your starter tools (nudge, play_emotion, "
           "perform, look_at, go_to_pose, set_timer, set_reminder, lamp, media, weather, "
@@ -195,18 +202,18 @@ class Tools:
             pass
 
     # --- talking and the body ------------------------------------------------
-    def t_say(self, text):
+    def t_say(self, text, keep_going=False):
         return json.dumps(self.body.say(text))
 
-    def t_ask(self, question, about=None):
+    def t_ask(self, question, about=None, keep_going=False):
         out = self.body.say(question)
         if about:
             self.memory.asked(about)
         return json.dumps(out) + " (his answer will arrive as a reply event)"
 
-    def t_wait(self, minutes=None, ignore=None, why=None):
+    def t_wait(self, minutes=None, ignore=None, notice=None, why=None):
         if self.mind is not None:
-            self.mind.plan_wait(minutes, ignore, why)
+            self.mind.plan_wait(minutes, ignore, notice, why)
         return "waiting"
 
     def t_robot(self, name, args=None):

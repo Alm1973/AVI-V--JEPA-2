@@ -54,6 +54,17 @@ def describe(state, extra=None):
         bits.append("he asked for quiet")
     if state.get("speech_on") is False:
         bits.append("your voice is switched off")
+    camera = state.get("camera")
+    if camera:
+        bits.append(f"your camera aims azimuth {camera['azimuth']}, elevation "
+                    f"{camera['elevation']}, {camera['clearance_cm']} cm clear of the desk")
+    check = state.get("self_check") or {}
+    stuck = [j for j, v in (check.get("joints") or {}).items() if v.get("ok") is False]
+    if stuck:
+        bits.append(f"your self-check on {check.get('day')} found these joints didn't move: "
+                    + ", ".join(stuck))
+    elif check.get("day"):
+        bits.append(f"your joints all moved in the self-check on {check['day']}")
     if state.get("arm") not in (None, "ok"):
         bits.append(f"arm problem: {state['arm']}")
     if state.get("coming_up"):

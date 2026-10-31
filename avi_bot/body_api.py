@@ -156,7 +156,7 @@ def plain(result):
     raise ValueError(f"unknown model result: {type(result).__name__}")
 
 
-def think(chain, thinking, messages, tools=None):
+def think(chain, thinking, messages, tools=None, prefer=None):
     """One model call for the mind, through the same chain and keys as his
     commands. Refuses at the reserve, so the mind can't spend his last thoughts."""
     left = thinking.left()["thoughts_left"]
@@ -164,7 +164,8 @@ def think(chain, thinking, messages, tools=None):
         return {"error": "budget", "left": left}
     from avi_bot.brain.providers import ProviderError
     try:
-        name, result = chain.ask(messages, tools=tools or None)
+        name, result = chain.ask(messages, tools=tools or None,
+                                 **({"prefer": prefer} if prefer else {}))
     except ProviderError as exc:
         return {"error": "provider", "why": str(exc)[:300]}
     out = plain(result)
@@ -294,7 +295,8 @@ class API:
             return self.body["look"](str(body.get("question") or ""))
         if path == "/model":
             return think(self.body["chain"], self.body["thinking"],
-                         body.get("messages") or [], body.get("tools"))
+                         body.get("messages") or [], body.get("tools"),
+                         body.get("prefer"))
         if path == "/feed":
             self.feed.add(body.get("kind") or "note", body.get("text") or "")
             return {"ok": True}

@@ -10,10 +10,13 @@ WINDOW_S = 90.0        # how long after an action a reaction can belong to it
 THANKS = re.compile(r"\b(thanks?|thank you|good (job|boy|robot)|nice|great|awesome|"
                     r"love (it|that)|perfect|well done|cool|yes)\b", re.I)
 ANNOYED = re.compile(r"\b(shut up|be quiet|stop|go away|not now|leave me|annoying|"
-                     r"bad (robot|boy)|no\b|don'?t)\b", re.I)
+                     r"bad (robot|boy)|don'?t (do|say|talk|ask|bother|interrupt))\b", re.I)
+# "No, I'm good" answers the question. It isn't a complaint about asking it.
+DECLINED = re.compile(r"^\W*no\b|\b(no thanks|i'?m (good|fine|ok|okay)|you'?re (good|fine|ok|okay)|"
+                      r"don'?t need|nothing)\b", re.I)
 UNDO = re.compile(r"\b(cancel|undo|never ?mind|forget it|put it back)\b", re.I)
 REWARD = {"thanks": 1.0, "thumb_up": 1.0, "replied": 0.5, "looked": 0.2,
-          "ignored": -0.1, "undone": -0.5, "annoyed": -1.0, "thumb_down": -1.0,
+          "ignored": -0.1, "declined": -0.1, "undone": -0.5, "annoyed": -1.0, "thumb_down": -1.0,
           "stopped": -1.0, "nobody_there": 0.0}
 
 
@@ -22,6 +25,8 @@ def read_words(text):
         return "undone"
     if ANNOYED.search(text or ""):
         return "annoyed"
+    if DECLINED.search(text or ""):
+        return "declined"
     if THANKS.search(text or ""):
         return "thanks"
     return "replied"

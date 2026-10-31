@@ -80,7 +80,7 @@ class FakeBody:
     def vectors(self, kind, since=0.0, limit=500):
         return []
 
-    def model(self, messages, tools=None):
+    def model(self, messages, tools=None, prefer=None):
         self.seen.append(json.loads(json.dumps(messages)))
         return self.replies.pop(0) if self.replies else _text("nothing to do")
 
@@ -134,6 +134,13 @@ class Thinking(Base):
         m.tick()
         self.assertEqual(self.body.said, ["are you awake?"])
 
+    def test_it_knows_where_its_body_is_and_how_its_joints_did(self):
+        line = state_mod.describe({"camera": {"azimuth": -12, "elevation": 5, "clearance_cm": 20},
+                                   "self_check": {"day": "2026-10-31", "joints": {
+                                       "shoulder": {"ok": False}, "elbow": {"ok": True}}}})
+        self.assertIn("azimuth -12", line)
+        self.assertIn("didn't move: shoulder", line)
+
     def test_it_sees_what_it_needs_to_reason_about_sleep(self):
         m = self.mind()
         self.body.state_now.update(time="Sunday 03:12", lying=True, lights_on=False,
@@ -173,8 +180,65 @@ class Thinking(Base):
         self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "arrived", "detail": {}})
         self.assertIsNone(m.tick())
         self.body.events_out.append({"seq": 2, "ts": BASE, "kind": "looked_at_avi", "detail": {}})
-        self.body.replies.append(_calls(("wait", {"minutes": 60, "ignore": ["arrived"]})))
+        self.body.replies.append(_calls(("wait", {"minutes": 60, "notice": ["looked_at_avi"]})))
+        self.assertIsNone(m.tick())
+        self.body.events_out.append({"seq": 3, "ts": BASE, "kind": "lights_off", "detail": {}})
         self.assertEqual(m.tick(), "thought")
+        self.assertNotIn("looked_at_avi", m.ignore)
+
+    def test_a_wait_adds_to_what_it_ignores_and_keeps_the_rest(self):
+        """A small model passed ignore=[] and woke on every glance (first real run)."""
+        m = self.mind([_calls(("wait", {"minutes": 60, "ignore": []}))])
+        m.tick()
+        self.assertIn("looked_at_avi", m.ignore)
+
+    def test_his_words_always_wake_it(self):
+        """It once ignored "reply", and so stopped hearing him."""
+        m = self.mind([_calls(("wait", {"minutes": 60, "ignore": ["reply", "stopped"]}))])
+        m.tick()
+        self.body.replies.append(_calls(("wait", {"minutes": 60})))
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "can you look up"}})
+        self.assertEqual(m.tick(), "thought")
+        self.assertIn('He just said to you: "can you look up"', self.body.seen[-1][1]["content"])
+
+    def test_what_happened_before_it_existed_is_not_news(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        self.body.events_out.append({"seq": 1, "ts": BASE - 7200, "kind": "arrived", "detail": {}})
+        m.tick()
+        self.assertNotIn("What just happened", self.body.seen[0][1]["content"])
+        self.body.events_out.append({"seq": 2, "ts": BASE, "kind": "left", "detail": {}})
+        self.body.replies.append(_calls(("wait", {"minutes": 60})))
+        self.assertEqual(m.tick(), "thought")
+        self.assertIn("left (just now)", self.body.seen[-1][1]["content"])
+
+    def test_speaking_ends_the_thought(self):
+        m = self.mind([_calls(("say", {"text": "one"})), _calls(("say", {"text": "two"}))])
+        m.tick()
+        self.assertEqual(self.body.said, ["one"])
+
+    def test_it_can_keep_going_after_speaking(self):
+        m = self.mind([_calls(("say", {"text": "one", "keep_going": True})),
+                       _calls(("wait", {"minutes": 5}))])
+        m.tick()
+        self.assertEqual(len(self.body.seen), 2)
+
+    def test_one_breath_says_one_thing_and_can_still_wait(self):
+        m = self.mind([_calls(("say", {"text": "one"}), ("say", {"text": "two"}),
+                              ("wait", {"minutes": 7}))])
+        m.tick()
+        self.assertEqual(self.body.said, ["one"])
+        self.assertEqual(m.next_think, BASE + 420)
+
+    def test_it_does_not_parrot_him(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.tick()
+        words = "Um I don't need any help right now. I'm good."
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": words}})
+        self.body.replies.extend([_calls(("say", {"text": words.upper()})),
+                                  _calls(("say", {"text": "Okay."}))])
+        m.tick()
+        self.assertEqual(self.body.said, ["Okay."])
 
     def test_it_can_work_across_several_steps_with_results(self):
         m = self.mind([_calls(("shell", {"command": "echo hello"})),
@@ -277,7 +341,9 @@ class Reactions(Base):
 
     def test_words(self):
         for text, want in (("thank you", "thanks"), ("that's great", "thanks"),
-                           ("shut up", "annoyed"), ("cancel that", "undone"),
+                           ("shut up", "annoyed"), ("No, I'm good right now", "declined"),
+                           ("There's nothing, I don't need help with anything", "declined"),
+                           ("no thanks", "declined"), ("don't do that", "annoyed"), ("cancel that", "undone"),
                            ("it's at 3", "replied")):
             self.assertEqual(outcomes.read_words(text), want, text)
 

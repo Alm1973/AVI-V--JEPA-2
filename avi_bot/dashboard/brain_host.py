@@ -221,6 +221,19 @@ class Host:
     # Tools that play their own motion over seconds.
     OWN_MOTION = ("perform", "motion_sequence")
 
+    def reads_as_command(self, text):
+        """Do the quick rules or a learned shortcut read these words as something
+        to do, with no model? Then they're a request, whoever spoke last."""
+        router = getattr(self.brain, "router", None)
+        if router is None:
+            return False
+        try:
+            local = router._local(text)
+            return (bool(local is not None and local.calls)
+                    or router._shortcut(text) is not None)
+        except Exception:
+            return False
+
     def ask(self, text):
         """One text turn. Never raises."""
         text = (text or "").strip()
