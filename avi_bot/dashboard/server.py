@@ -301,7 +301,8 @@ class Arm:
 
     def check_moves(self):
         """Off since 2026-10-31, his call: checking every move cost GPU and
-        time. /verify_move and motion_check still test on demand."""
+        time. /verify_move still tests one on demand; the setting brings back
+        the rest, which motion_check's dance checks need."""
         return bool(settings_mod.load(settings_mod.path()).get(
             "check_moves", False))
 
