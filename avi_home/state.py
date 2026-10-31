@@ -1,0 +1,94 @@
+"""Right now, as one line of text and as numbers for the models."""
+import time
+
+
+def _ago(now, ts):
+    if not ts:
+        return None
+    m = (now - ts) / 60.0
+    if m < 1:
+        return "just now"
+    if m < 90:
+        return f"{m:.0f} min ago"
+    return f"{m / 60:.1f} h ago"
+
+
+def part_of_day(hour):
+    return ("night" if hour < 6 else "morning" if hour < 12
+            else "afternoon" if hour < 18 else "evening" if hour < 23 else "night")
+
+
+def describe(state, extra=None):
+    """The state line. Facts only, no advice: what to make of them is AVI's."""
+    now = state.get("now") or time.time()
+    bits = [state.get("time") or time.strftime("%A %H:%M", time.localtime(now))]
+    if state.get("here"):
+        since = state.get("here_since")
+        bits.append("someone at the desk" + (
+            f" for {(now - since) / 60:.0f} min" if since else ""))
+    else:
+        seen = _ago(now, state.get("last_seen"))
+        bits.append("nobody seen" + (f" since {seen}" if seen else " yet"))
+    if state.get("lying"):
+        bits.append("lying down")
+    if state.get("eyes_closed"):
+        bits.append("eyes closed")
+    if state.get("looking_at_avi"):
+        bits.append("looking at you")
+    if (state.get("faces") or 0) >= 2:
+        bits.append(f"{state['faces']} faces in view")
+    if state.get("lights_on") is not None:
+        bits.append("lights on" if state["lights_on"] else "lights off")
+    voices = _ago(now, state.get("voices_at"))
+    if voices:
+        bits.append(f"voices heard {voices}")
+    gesture = state.get("last_gesture")
+    if gesture:
+        bits.append(f"last gesture {gesture.get('name')} {_ago(now, gesture.get('ts'))}")
+    command = _ago(now, state.get("last_command_at"))
+    if command:
+        bits.append(f"last command {command}")
+    if state.get("view") and state["view"] != "his chair":
+        bits.append(f"camera pointed {state['view']}, so you can't see his chair")
+    if state.get("muted"):
+        bits.append("he asked for quiet")
+    if state.get("speech_on") is False:
+        bits.append("your voice is switched off")
+    if state.get("arm") not in (None, "ok"):
+        bits.append(f"arm problem: {state['arm']}")
+    if extra:
+        bits += [e for e in extra if e]
+    return " · ".join(str(b) for b in bits)
+
+
+def features(state, memory_view=None):
+    """Numbers for the decision copy and the what-helps stats."""
+    now = state.get("now") or time.time()
+    lt = time.localtime(now)
+    since = state.get("here_since")
+    voices = state.get("voices_at")
+    view = memory_view or {}
+    return {
+        "hour": lt.tm_hour,
+        "part": part_of_day(lt.tm_hour),
+        "weekend": int(lt.tm_wday >= 5),
+        "here": int(bool(state.get("here"))),
+        "minutes_here": round((now - since) / 60.0, 1) if since else 0.0,
+        "lying": int(bool(state.get("lying"))),
+        "eyes_closed": int(bool(state.get("eyes_closed"))),
+        "lights": int(bool(state.get("lights_on"))),
+        "faces": int(state.get("faces") or 0),
+        "looking": int(bool(state.get("looking_at_avi"))),
+        "voices_recent": int(bool(voices and now - voices < 300)),
+        "since_spoke_min": view.get("since_spoke_min", 9999.0),
+        "last_reward": view.get("last_reward", 0.0),
+    }
+
+
+def situation_key(f):
+    """A coarse bucket for "how has this gone before"."""
+    where = ("asleep?" if f.get("lying") or f.get("eyes_closed")
+             else "others here" if f.get("faces", 0) >= 2
+             else "on a call?" if f.get("voices_recent") and f.get("here")
+             else "at desk" if f.get("here") else "away")
+    return f"{f.get('part')}, {where}"

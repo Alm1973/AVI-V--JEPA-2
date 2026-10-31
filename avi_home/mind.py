@@ -1,0 +1,300 @@
+"""AVI's mind: reads what happened, thinks when it's worth it, acts, learns.
+
+It runs in AVI's own Windows account. The body keeps the camera, the keys, the
+goal and his off switch; everything in this folder is AVI's to change.
+
+    python mind.py [--home DIR]
+"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+HOME = Path(__file__).resolve().parent
+sys.path.insert(0, str(HOME))
+
+import outcomes as outcomes_mod                       # noqa: E402
+import state as state_mod                             # noqa: E402
+import tools as tools_mod                             # noqa: E402
+from body import Body, BodyError                      # noqa: E402
+from connectors import Connectors                     # noqa: E402
+from learn import helps, reflect as reflect_mod       # noqa: E402
+from memory import Memory                             # noqa: E402
+from skills import Skills                             # noqa: E402
+
+POLL_S = 2.0
+HEARTBEAT_S = 20.0
+CHECK_IN_MIN = 30.0         # when it gave no time of its own
+BACKOFF_S = 120.0           # the models are unreachable
+# These happen a lot and rarely need a thought. They still reach the state line
+# and count as reactions. AVI changes this list through `wait`.
+QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
+                "woke_me", "learned_decoy", "mind_note")
+MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
+MAIL_CHECK_S = 300.0        # how often to look for new mail, once it has an account
+
+
+class Mind:
+    def __init__(self, body, memory, home, clock=time.time, sleep=time.sleep, log=print):
+        self.body = body
+        self.memory = memory
+        self.home = str(home)
+        self.clock = clock
+        self.sleep = sleep
+        self.log = log
+        self.skills = Skills(os.path.join(self.home, "skills"))
+        self.connectors = Connectors(os.path.join(self.home, "connectors"))
+        self.tools = tools_mod.Tools(body, memory, self.skills, self.connectors,
+                                     self.home, mind=self)
+        self.outcomes = outcomes_mod.Outcomes(memory, clock)
+        self.models = reflect_mod.Models().load(memory)
+        self.after = memory.get("after", 0)
+        self.next_think = clock()         # think once on waking up
+        self.ignore = set(memory.get("ignore", list(QUIET_EVENTS)))
+        self.pending = []                 # events that should wake it
+        self.restart_wanted = None
+        self.last_beat = 0.0
+        self.waited = False
+        self.state = {}
+        self.next_mail = clock()
+        self.mail_seen = set(memory.get("mail_seen", []))
+
+    # --- what wait sets ---------------------------------------------------
+    def plan_wait(self, minutes=None, ignore=None, why=None):
+        minutes = CHECK_IN_MIN if minutes is None else max(0.5, float(minutes))
+        self.next_think = self.clock() + minutes * 60.0
+        self.waited = True
+        if ignore is not None:
+            self.ignore = set(ignore)
+            self.memory.put("ignore", sorted(self.ignore))
+
+    # --- reading the world ------------------------------------------------
+    def read_events(self):
+        got = self.body.events(self.after)
+        for ev in got["events"]:
+            self.memory.event(ev)
+            self.outcomes.on_event(ev)
+            if ev["kind"] not in self.ignore:
+                self.pending.append(ev)
+        self.after = got["head"]
+        self.memory.put("after", self.after)
+
+    def check_mail(self):
+        """New mail wakes it, like anything else that happens."""
+        now = self.clock()
+        if now < self.next_mail or not self.tools.mail.ready():
+            return
+        self.next_mail = now + MAIL_CHECK_S
+        try:
+            fresh = self.tools.mail.read(limit=10)
+        except Exception as exc:
+            self.log(f"couldn't read mail: {exc!r}")
+            return
+        for m in fresh:
+            key = f"{m['from']}|{m['date']}|{m['subject']}"
+            if key in self.mail_seen:
+                continue
+            self.mail_seen.add(key)
+            ev = {"ts": now, "kind": "email",
+                  "detail": {"from": m["from"], "subject": m["subject"]}}
+            self.memory.event(ev)
+            self.pending.append(ev)
+        self.memory.put("mail_seen", sorted(self.mail_seen)[-500:])
+
+    def memory_view(self):
+        now = self.clock()
+        recent = self.memory.actions(limit=20)
+        spoke = [a for a in recent if a["kind"] in tools_mod.SPOKEN]
+        rewards = [a["reward"] for a in recent if a["reward"] is not None]
+        return {"since_spoke_min": (now - spoke[-1]["ts"]) / 60.0 if spoke else 9999.0,
+                "last_reward": rewards[-1] if rewards else 0.0}
+
+    def predictions(self):
+        return self.models.routine.predictions(self.clock())
+
+    # --- deciding whether to think ------------------------------------------
+    def wants_to_think(self):
+        now = self.clock()
+        if self.pending:
+            return ", ".join(sorted({e["kind"] for e in self.pending}))
+        if now >= self.next_think:
+            return "your check-in"
+        return None
+
+    def tick(self):
+        now = self.clock()
+        if now - self.last_beat >= HEARTBEAT_S:
+            self.last_beat = now
+            answer = self.body.heartbeat(os.getpid())
+            if answer.get("enabled") is False:
+                return "off"
+        self.read_events()
+        self.check_mail()
+        try:
+            self.state = self.body.state()
+        except BodyError:
+            return "body"
+        self.outcomes.expire(here=bool(self.state.get("here")))
+        if reflect_mod.due(self.memory, now):
+            self.reflect_now()
+        trigger = self.wants_to_think()
+        if trigger is None:
+            return None
+        features = state_mod.features(self.state, self.memory_view())
+        strong = any(e["kind"] in ("reply", "stopped") for e in self.pending)
+        if not strong and self.models.copy.should_skip(features):
+            # An obvious moment: nothing to do, and a thought saved.
+            self.memory.decision(trigger, features, False, by="copy")
+            self.pending = []
+            self.next_think = now + CHECK_IN_MIN * 60.0
+            return "skipped"
+        self.think(trigger, features)
+        return "thought"
+
+    # --- thinking -----------------------------------------------------------
+    def context(self, trigger, features):
+        lines = [f"Why you're thinking now: {trigger}.",
+                 "Right now: " + state_mod.describe(self.state, self.predictions()) + "."]
+        if self.pending:
+            lines.append("What just happened: " + "; ".join(
+                f"{e['kind']} {json.dumps(e.get('detail') or {})}" for e in self.pending[-12:]))
+        recent = self.memory.actions(limit=6)
+        if recent:
+            lines.append("What you did lately, and how he reacted:\n" + "\n".join(
+                f"- {time.strftime('%H:%M', time.localtime(a['ts']))} {a['kind']}: "
+                f"{a['detail'][:100]} -> {a['reaction'] or 'no reaction yet'}" for a in recent))
+        seen = helps.experience(self.memory.actions(limit=400),
+                                state_mod.situation_key(features))
+        if seen:
+            lines.append("Your experience so far:\n" + "\n".join("- " + s for s in seen))
+        lessons = self.memory.lessons(limit=8)
+        if lessons:
+            lines.append("Lessons you wrote:\n" + "\n".join("- " + s for s in lessons))
+        beliefs = self.memory.beliefs(limit=12)
+        if beliefs:
+            lines.append("What you believe:\n" + "\n".join(
+                f"- {b['key']}: {b['value']} ({b['confidence']:.0%})" for b in beliefs))
+        goals = self.memory.goals()
+        if goals:
+            lines.append("Your goals: " + "; ".join(f"[{g['id']}] {g['text']}" for g in goals))
+        wants = reflect_mod.questions(self.models, self.memory)
+        if wants:
+            lines.append("What you want to find out:\n" + "\n".join("- " + s for s in wants))
+        skills = self.skills.words()
+        if skills:
+            lines.append("Skills you made:\n" + "\n".join("- " + s for s in skills))
+        links = self.connectors.words()
+        if links:
+            lines.append("Connections you made:\n" + "\n".join("- " + s for s in links))
+        left = (self.state.get("thinking") or {}).get("thoughts_left")
+        if left is not None:
+            lines.append(f"Thinking left today: about {left} thoughts.")
+        return "\n\n".join(lines)
+
+    def system(self):
+        with open(os.path.join(self.home, "prompt.md"), encoding="utf-8") as f:
+            return "Your goal: " + str(self.state.get("goal")) + "\n\n" + f.read()
+
+    @staticmethod
+    def trim(messages):
+        """Drop the oldest tool output once a thought grows long. A free model
+        has a small per-minute token allowance, and this is what fills it."""
+        total = sum(len(str(m.get("content") or "")) for m in messages)
+        for m in messages[2:]:
+            if total <= MAX_MESSAGE_CHARS:
+                break
+            if m.get("role") == "tool" and len(m.get("content") or "") > 200:
+                total -= len(m["content"]) - 40
+                m["content"] = "(older output dropped)"
+        return messages
+
+    def think(self, trigger, features):
+        messages = [{"role": "system", "content": self.system()},
+                    {"role": "user", "content": self.context(trigger, features)}]
+        self.pending = []
+        self.waited = False
+        acted, steps, ended = False, 0, "done"
+        while True:
+            reply = self.body.model(self.trim(messages), tools_mod.SCHEMAS)
+            steps += 1
+            if "error" in reply:
+                ended = str(reply["error"])
+                self.next_think = self.clock() + BACKOFF_S
+                self.log(f"can't think right now: {reply}")
+                break
+            message = reply["result"]["choices"][0]["message"]
+            calls = message.get("tool_calls") or []
+            if not calls:
+                note = (message.get("content") or "").strip()
+                if note:
+                    self.log(f"thought: {note[:200]}")
+                break
+            messages.append({"role": "assistant", "content": message.get("content") or "",
+                             "tool_calls": calls})
+            for call in calls:
+                name = call["function"]["name"]
+                try:
+                    args = json.loads(call["function"].get("arguments") or "{}")
+                except ValueError:
+                    args = None
+                if not isinstance(args, dict):
+                    out = "those arguments weren't valid JSON"
+                else:
+                    if self._acts(name, args):
+                        acted = True
+                        self.memory.action(self._kind(name, args), json.dumps(args)[:400],
+                                           situation=features, trigger=trigger)
+                    self.log(f"{name} {json.dumps(args)[:160]}")
+                    out = self.tools.run(name, args)
+                messages.append({"role": "tool", "tool_call_id": call.get("id"),
+                                 "content": out})
+            if self.waited or self.restart_wanted:
+                break
+        if not self.waited and not ended.startswith(("budget", "provider")):
+            self.next_think = self.clock() + CHECK_IN_MIN * 60.0
+        self.memory.decision(trigger, features, acted)
+        self.memory.thought(trigger, steps, ended)
+
+    @staticmethod
+    def _acts(name, args):
+        if name == "robot":
+            return args.get("name") not in tools_mod.QUIET_ROBOT
+        return name in tools_mod.ACTIONS
+
+    @staticmethod
+    def _kind(name, args):
+        return f"robot:{args.get('name')}" if name == "robot" else name
+
+    def reflect_now(self):
+        report = reflect_mod.reflect(self.models, self.memory, self.body, now=self.clock())
+        self.log(f"reflected: {json.dumps(report, default=str)[:300]}")
+        return json.dumps(report, default=str)
+
+    def run(self):
+        reflect_mod.retrain(self.models, self.memory, body=None, now=self.clock())
+        while not self.restart_wanted:
+            try:
+                if self.tick() == "off":
+                    self.log("he turned me off")
+                    return 0
+            except BodyError as exc:
+                self.log(f"can't reach the body: {exc}")
+                self.sleep(10.0)
+            self.sleep(POLL_S)
+        self.log(f"restarting: {self.restart_wanted}")
+        return 3
+
+
+def main():
+    home = HOME
+    if "--home" in sys.argv:
+        home = Path(sys.argv[sys.argv.index("--home") + 1])
+    memory = Memory(str(home / "mind.db"))
+    mind = Mind(Body(), memory, home,
+                log=lambda m: print(f"[mind {time.strftime('%m-%d %H:%M:%S')}] {m}", flush=True))
+    return mind.run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

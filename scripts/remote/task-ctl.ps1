@@ -8,7 +8,7 @@
   task but works over plain SSH, switch -LogonType to Interactive (needs him logged on).
 #>
 param(
-  [Parameter(Mandatory=$true)][ValidateSet("start","stop","status","logs","daily","undaily")][string]$Action,
+  [Parameter(Mandatory=$true)][ValidateSet("start","stop","status","logs","daily","undaily","always")][string]$Action,
   [string]$TaskName = "AVI observer",
   [string]$Script   = "observer.py",
   [string]$ScriptArgs = "--no-preview",
@@ -85,6 +85,26 @@ switch ($Action) {
       -Settings $st -Trigger $tr -Description "AVI desk, daily at ${At}: $Script $ScriptArgs" `
       -Force | Out-Null
     Write-Output "registered '$TaskName (daily)' at ${At}: $Script $ScriptArgs"
+  }
+  "always" {
+    # Started by Windows at boot and kept running, not on a schedule. No time
+    # limit: AVI runs day and night now. This is for the watchdog and the
+    # dashboard, which the watchdog starts by this task's name.
+    if (-not (Test-Path "$Assistant\$Script")) { throw "$Assistant\$Script not found - deploy first" }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Log) | Out-Null
+    $cmd = "/c `"`"$Python`" -u `"$Assistant\$Script`" $ScriptArgs >> `"$Log`" 2>&1`""
+    $act = New-ScheduledTaskAction -Execute "cmd.exe" -Argument $cmd -WorkingDirectory $Assistant
+    $me  = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $pr  = New-ScheduledTaskPrincipal -UserId $me -LogonType S4U -RunLevel Highest
+    $st  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+             -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+    $tr  = New-ScheduledTaskTrigger -AtStartup
+    Register-ScheduledTask -TaskName $TaskName -Action $act -Principal $pr -Settings $st `
+      -Trigger $tr -Description "AVI desk, always on: $Script $ScriptArgs" -Force | Out-Null
+    Start-ScheduledTask -TaskName $TaskName
+    Start-Sleep -Seconds 3
+    Write-Output "always on: $Script $ScriptArgs"
+    Show-Status
   }
   "undaily" {
     if (Get-ScheduledTask -TaskName "$TaskName (daily)" -ErrorAction SilentlyContinue) {

@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # The AVI dashboard: camera, joints, poses, gestures, in one page.
 # Usage: dashboard.sh start [minutes] | sim [minutes] | stop | status | logs [n]
-#        dashboard.sh restart   (stop, then run until 22:00 / $AVI_DAY_END)
-#        dashboard.sh daily [HH:MM] [minutes] | undaily
-#   daily: Windows starts it every day at HH:MM (default 08:10) for [minutes]
-#   (default 830, i.e. to ~22:00), keeping the MSI awake only while it runs.
+#        dashboard.sh restart   (stop, then run: AVI is always on, day and night)
+#        dashboard.sh always    (Windows starts it at boot; the watchdog keeps it up)
 set -uo pipefail
 cd "$(dirname "$0")"
 source ./common.sh
 ACTION="${1:-status}"; shift || true
 MINUTES="${1:-60}"
 PORT="${AVI_DASH_PORT:-8000}"
+FOREVER_MIN=5256000            # ten years: AVI has no end of day
 
 ctl() {
   local argpart=""
@@ -41,20 +40,17 @@ case "$ACTION" in
   sim)    start_it "--backend sim" ;;
   stop)   ctl stop ""; echo "stopped." ;;
   restart)
-    # A redeploy mid-day: run to the daily end (22:00), not a fixed hour --
-    # "start 300" at 08:27 cut the day's run off at 13:27.
-    END="${AVI_DAY_END:-22:00}"
-    now=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
-    end=$(( 10#${END%:*} * 60 + 10#${END#*:} ))
-    MINUTES=$(( end - now )); [ "$MINUTES" -lt 60 ] && MINUTES=60
-    ctl stop "" >/dev/null; echo "restarting for $MINUTES min (to $END)"
-    start_it "" ;;
-  daily)
-    AT="${1:-08:10}"; MIN="${2:-830}"
+    ctl stop "" >/dev/null; echo "restarting, always on"
+    MINUTES=$FOREVER_MIN
+    start_it "--keep-awake" ;;
+  always)
     ssh -n "${SSH_OPTS[@]}" "$MSI_HOST" \
-      "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\task-ctl.ps1\" -Action daily -TaskName 'AVI dashboard' -Script dashboard.py -At '$AT' -ScriptArgs '--port $PORT --minutes $MIN --keep-awake'" ;;
-  undaily) ctl undaily "" ;;
+      "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\task-ctl.ps1\" -Action always -TaskName 'AVI dashboard' -Script dashboard.py -ScriptArgs '--port $PORT --minutes $FOREVER_MIN --keep-awake'"
+    ssh -n "${SSH_OPTS[@]}" "$MSI_HOST" \
+      "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\task-ctl.ps1\" -Action always -TaskName 'AVI watchdog' -Script watchdog.py -ScriptArgs ''"
+    ssh -n "${SSH_OPTS[@]}" "$MSI_HOST" \
+      "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\task-ctl.ps1\" -Action undaily -TaskName 'AVI dashboard'" ;;
   status) ctl status "" ;;
   logs)   ctl logs "" "${1:-40}" ;;
-  *) echo "usage: dashboard.sh start|sim [minutes]|stop|restart|status|logs [n]|daily [HH:MM] [minutes]|undaily" >&2; exit 2 ;;
+  *) echo "usage: dashboard.sh start|sim [minutes]|stop|restart|always|status|logs [n]" >&2; exit 2 ;;
 esac

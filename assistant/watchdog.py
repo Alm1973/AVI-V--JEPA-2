@@ -1,0 +1,137 @@
+"""Keeps AVI running: starts the body at boot, restarts the mind, saves the mind's
+history outside its reach, rolls back a version that keeps dying.
+
+Runs as his account, elevated, from a task that starts at boot. See
+avi_bot/body_watch.py for the decisions.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "assistant"))
+from avi_bot.body_watch import Watch                  # noqa: E402
+from avi_bot.dashboard import settings as settings_mod  # noqa: E402
+
+REMOTE = Path(os.environ["USERPROFILE"]) / "avi-remote"
+HISTORY = REMOTE / "avi-home.git"
+PROD_HOME = Path(r"C:\AVI\home")
+DEV_HOME = REMOTE / "avi-home-dev"
+SEED = ROOT / "avi_home"
+HEALTH = "http://127.0.0.1:8765/health"
+EXCLUDE = ["python/", "outputs/", "*.db", "*.db-wal", "*.db-shm", "__pycache__/",
+           "connectors/vault.json", "*.log"]
+PERIOD_S = 15.0
+
+
+def log(msg):
+    print(f"[watch {time.strftime('%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+def is_prod():
+    return bool(settings_mod.load(settings_mod.path()).get("mind_user"))
+
+
+def home():
+    return PROD_HOME if is_prod() else DEV_HOME
+
+
+def git(*args, check=False):
+    cmd = ["git", "-c", "safe.directory=*", f"--git-dir={HISTORY}", f"--work-tree={home()}",
+           "-c", "user.name=AVI body", "-c", "user.email=body@avi.local"] + list(args)
+    return subprocess.run(cmd, capture_output=True, text=True, check=check)
+
+
+def ensure_home():
+    """The seed goes in once. After that the home is AVI's."""
+    h = home()
+    if not (h / "mind.py").exists():
+        log(f"planting the seed in {h}")
+        shutil.copytree(SEED, h, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+    if not HISTORY.exists():
+        subprocess.run(["git", "init", "--bare", str(HISTORY)], capture_output=True)
+        (HISTORY / "info").mkdir(exist_ok=True)
+        (HISTORY / "info" / "exclude").write_text("\n".join(EXCLUDE) + "\n")
+        snapshot("seed")
+        mark_good()
+
+
+def snapshot(why="autosave"):
+    git("add", "-A")
+    r = git("commit", "-m", why)
+    if r.returncode == 0:
+        log(f"saved AVI's home: {why}")
+
+
+def mark_good():
+    git("tag", "-f", "last-good")
+    log("this version of the mind works: marked")
+
+
+def rollback():
+    snapshot("before rollback")
+    r = git("reset", "--hard", "last-good")
+    log(f"mind kept dying: put back the last version that worked ({r.returncode})")
+    try:
+        req = urllib.request.Request(HEALTH.replace("/health", "/feed"),
+                                     data=json.dumps({"kind": "rolled back",
+                                                      "text": "its own change kept crashing it"}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).close()
+    except OSError:
+        pass
+
+
+def start_mind():
+    if is_prod():
+        subprocess.run(["schtasks", "/Run", "/TN", "AVI mind"], capture_output=True)
+        log("started the mind (its own account)")
+        return
+    python = Path(os.environ["USERPROFILE"]) / "avi-desk" / ".conda312" / "python.exe"
+    out = open(REMOTE / "AVI_mind.log", "a")
+    subprocess.Popen([str(python), "-u", str(DEV_HOME / "mind.py"), "--home", str(DEV_HOME)],
+                     stdout=out, stderr=subprocess.STDOUT, cwd=str(DEV_HOME),
+                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+    log("started the mind (dev, in this account)")
+
+
+def start_body():
+    subprocess.run(["schtasks", "/Run", "/TN", "AVI dashboard"], capture_output=True)
+    log("the body wasn't answering: started the dashboard")
+
+
+def look():
+    try:
+        with urllib.request.urlopen(HEALTH, timeout=5) as r:
+            mind = json.load(r)["mind"]
+        return True, mind["alive"], mind["enabled"]
+    except (OSError, ValueError, KeyError):
+        return False, False, True
+
+
+ACTIONS = {"start_body": start_body, "snapshot": snapshot, "mark_good": mark_good,
+           "rollback": rollback, "start_mind": start_mind}
+
+
+def main():
+    log("watching")
+    ensure_home()
+    watch = Watch()
+    while True:
+        try:
+            for action in watch.step(*look()):
+                ACTIONS[action]()
+        except Exception as exc:
+            log(f"error (continuing): {exc!r}")
+        time.sleep(PERIOD_S)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
