@@ -35,19 +35,24 @@ start_it() {
   echo "  open  http://${MSI_HOST}:${PORT}/"
 }
 
+always_task() {
+  ssh -n "${SSH_OPTS[@]}" "$MSI_HOST" \
+    "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\task-ctl.ps1\" -Action always -TaskName '$1' -Script $2 -ScriptArgs '$3'"
+}
+
 case "$ACTION" in
   start)  start_it "" ;;
   sim)    start_it "--backend sim" ;;
   stop)   ctl stop ""; echo "stopped." ;;
   restart)
+    # Through "always", not "start": a plain start re-registers the task with
+    # no boot trigger, and AVI would stop coming back after a reboot.
     ctl stop "" >/dev/null; echo "restarting, always on"
-    MINUTES=$FOREVER_MIN
-    start_it "--keep-awake" ;;
+    sleep 3
+    always_task 'AVI dashboard' dashboard.py "--port $PORT --minutes $FOREVER_MIN --keep-awake" ;;
   always)
-    ssh -n "${SSH_OPTS[@]}" "$MSI_HOST" \
-      "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\task-ctl.ps1\" -Action always -TaskName 'AVI dashboard' -Script dashboard.py -ScriptArgs '--port $PORT --minutes $FOREVER_MIN --keep-awake'"
-    ssh -n "${SSH_OPTS[@]}" "$MSI_HOST" \
-      "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\task-ctl.ps1\" -Action always -TaskName 'AVI watchdog' -Script watchdog.py -ScriptArgs ''"
+    always_task 'AVI dashboard' dashboard.py "--port $PORT --minutes $FOREVER_MIN --keep-awake"
+    always_task 'AVI watchdog' watchdog.py ""
     ssh -n "${SSH_OPTS[@]}" "$MSI_HOST" \
       "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\task-ctl.ps1\" -Action undaily -TaskName 'AVI dashboard'" ;;
   status) ctl status "" ;;
