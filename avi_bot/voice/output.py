@@ -18,6 +18,9 @@ import wave
 import numpy as np
 
 
+TAIL_S = 0.4       # silence after each sound on a named device
+
+
 def to_wav(samples, rate):
     """float samples in [-1, 1] -> 16-bit mono WAV bytes."""
     a = np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0)
@@ -56,7 +59,11 @@ def device_play(sd, device):
     """
     def play(wav_bytes):
         a, rate = from_wav(wav_bytes)
-        sd.play(a, rate, device=device)
+        # Closing the stream drops what the driver has not played yet: "10:32"
+        # ended at the start of "two" (2026-10-31). The padding is what gets
+        # dropped instead.
+        tail = np.zeros((int(TAIL_S * rate),) + a.shape[1:], dtype=a.dtype)
+        sd.play(np.concatenate([a, tail]), rate, device=device)
         sd.wait()
     return play
 

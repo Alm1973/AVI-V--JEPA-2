@@ -238,7 +238,8 @@ class DeviceTest(unittest.TestCase):
         sd = FakeSD([], [])
         wav = output_mod.to_wav([0.0, 0.5, -0.5] * 100, 22050)
         output_mod.device_play(sd, 5)(wav)
-        self.assertEqual(sd.played, [(300, 22050, 5)])
+        pad = int(output_mod.TAIL_S * 22050)      # so the end is not cut off
+        self.assertEqual(sd.played, [(300 + pad, 22050, 5)])
 
     def test_from_wav_round_trip(self):
         a, rate = output_mod.from_wav(output_mod.to_wav([0.0, 1.0], 16000))
