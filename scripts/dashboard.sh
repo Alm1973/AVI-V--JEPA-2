@@ -52,7 +52,7 @@ case "$ACTION" in
     always_task 'AVI dashboard' dashboard.py "--port $PORT --minutes $FOREVER_MIN --keep-awake" ;;
   always)
     always_task 'AVI dashboard' dashboard.py "--port $PORT --minutes $FOREVER_MIN --keep-awake"
-    always_task 'AVI watchdog' watchdog.py ""
+    always_task 'AVI watchdog' watchdog.py "--run"
     ssh -n "${SSH_OPTS[@]}" "$MSI_HOST" \
       "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\task-ctl.ps1\" -Action undaily -TaskName 'AVI dashboard'" ;;
   status) ctl status "" ;;

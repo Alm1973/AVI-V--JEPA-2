@@ -8,6 +8,7 @@
    - copies a Python there for it to use and change
    - shares Desktop, Documents and Downloads with it (change $Shared to adjust)
    - lets it pass through the profile folder to reach those, and nothing else
+   - lets that account run background tasks ("Log on as a batch job")
    - registers the mind's task, and turns on the check that keeps the mind's
      account away from the dashboard's camera
 #>
@@ -44,6 +45,22 @@ foreach ($f in $Shared) {
     Write-Output "Shared with AVI: $p"
   }
 }
+# Windows only runs a background task as an account that has "Log on as a batch
+# job". Registering the task doesn't grant it, and without it the task never starts.
+$sid = (Get-LocalUser avi).SID.Value
+$tmp = Join-Path $env:TEMP "avi-rights"
+$ErrorActionPreference = "Continue"
+secedit /export /cfg "$tmp.inf" /areas USER_RIGHTS 2>&1 | Out-Null
+$line = Get-Content "$tmp.inf" | Where-Object { $_ -match '^SeBatchLogonRight' } | Select-Object -First 1
+if ($line -notmatch [regex]::Escape($sid)) {
+  $now = if ($line) { ($line -split '=', 2)[1].Trim() + "," } else { "" }
+  @("[Unicode]", "Unicode=yes", "[Version]", 'signature="$CHICAGO$"', "Revision=1",
+    "[Privilege Rights]", "SeBatchLogonRight = $now*$sid") | Set-Content "$tmp.inf" -Encoding Unicode
+  secedit /configure /db "$tmp.sdb" /cfg "$tmp.inf" /areas USER_RIGHTS 2>&1 | Out-Null
+  Write-Output "Allowed the avi account to run background tasks."
+}
+Remove-Item "$tmp.*" -ErrorAction SilentlyContinue
+$ErrorActionPreference = "Stop"
 $cmd = "/c `"`"$root\home\python\python.exe`" -u `"$root\home\mind.py`" --home `"$root\home`" >> `"$root\home\mind.log`" 2>&1`""
 $act = New-ScheduledTaskAction -Execute "cmd.exe" -Argument $cmd -WorkingDirectory "$root\home"
 $st  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
@@ -59,4 +76,9 @@ $settings = "$Profile\avi-remote\dashboard-settings.json"
 $s = if (Test-Path $settings) { Get-Content $settings -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
 $s | Add-Member -Force -NotePropertyName mind_user -NotePropertyValue "avi"
 $s | ConvertTo-Json | Set-Content $settings
+Start-ScheduledTask -TaskName "AVI mind"
+Start-Sleep -Seconds 8
+$i = Get-ScheduledTaskInfo -TaskName "AVI mind"
+if ($i.LastTaskResult -eq 267011) { Write-Output "AVI's task did not start. Paste this whole window to Claude." }
+else { Write-Output "AVI's mind started." }
 Write-Output "Done. AVI has its home at $root."
