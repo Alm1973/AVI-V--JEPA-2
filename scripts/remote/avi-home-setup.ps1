@@ -23,14 +23,15 @@ if ((Get-LocalGroupMember Administrators | Where-Object { $_.Name -like "*\avi" 
 }
 $root = "C:\AVI"
 New-Item -ItemType Directory -Force -Path "$root\home" | Out-Null
-Write-Output "Copying a Python for AVI (a minute or two)..."
 if (-not (Test-Path "$root\home\python\python.exe")) {
+  Write-Output "Copying a Python for AVI (a minute or two)..."
   robocopy "$Profile\avi-desk\.conda312" "$root\home\python" /E /NFL /NDL /NJH /NJS /NP | Out-Null
 }
 # The rule goes on the folder alone, and everything inside inherits it. icacls drops
 # (OI)(CI) grants on plain files, so /T here would leave every file with no
 # permissions at all, and nobody could run them.
 icacls $root /inheritance:r /grant:r "avi:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" /Q | Out-Null
+Write-Output "Fixing the permissions on AVI's files (about a minute)..."
 $ErrorActionPreference = "Continue"
 icacls "$root\*" /reset /T /C /Q 2>&1 | Out-Null
 $ErrorActionPreference = "Stop"
@@ -87,7 +88,7 @@ if ($have -and $have.Principal.UserId -match 'avi$' -and $have.Principal.LogonTy
 $settings = "$Profile\avi-remote\dashboard-settings.json"
 $s = if (Test-Path $settings) { Get-Content $settings -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
 $s | Add-Member -Force -NotePropertyName mind_user -NotePropertyValue "avi"
-$s | ConvertTo-Json | Set-Content $settings
+$s | ConvertTo-Json -Depth 10 | Set-Content $settings
 Start-ScheduledTask -TaskName "AVI mind"
 Start-Sleep -Seconds 15
 # A task that launched and died right away reads as finished, not as "never started".
