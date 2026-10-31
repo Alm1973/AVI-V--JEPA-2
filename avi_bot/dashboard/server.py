@@ -4771,9 +4771,12 @@ def main():
     # For the daily run: hold the MSI awake for as long as THIS process lives,
     # and no longer. Windows drops the request when the process exits.
     ap.add_argument("--keep-awake", action="store_true")
+    ap.add_argument("--wait-min", type=float, default=30.0,
+                    help="how long to wait for Tailscale and the arm")
     args = ap.parse_args()
 
-    host = args.bind or tailscale_ip()
+    host = args.bind or health_mod.wait_until(
+        tailscale_ip, args.wait_min, "a Tailscale address", note=log)
     if not host:
         log("no Tailscale address to bind to; refusing 0.0.0.0, which would "
             "put the camera on the whole LAN")
@@ -4781,7 +4784,13 @@ def main():
 
     config = poses.load()
     if args.backend == "serial":
-        backend = backends.SerialBackend(args.port_name, config).open()
+        # Retried only while the port cannot be opened, so nothing moves:
+        # the Uno resets and the servos stir on the open that succeeds.
+        backend = health_mod.wait_until(
+            lambda: backends.SerialBackend(args.port_name, config).open(),
+            args.wait_min, f"the arm on {args.port_name}", note=log)
+        if backend is None:
+            return 2
         state = backend.read_state()
         start = state[0] if state else poses.get_pose("HOME")
         if state:

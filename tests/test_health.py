@@ -61,6 +61,42 @@ class ArmLink(unittest.TestCase):
         h = health.check(NOW, presence_last_ts=NOW, arm_link="ok")
         self.assertEqual(h["arm"], {"state": "ok"})
 
+class WaitUntil(unittest.TestCase):
+    def run_it(self, fn, minutes=1.0):
+        t = [0.0]
+        notes = []
+
+        def sleep(s):
+            t[0] += s
+        got = health.wait_until(fn, minutes, "the arm", note=notes.append,
+                                every_s=20.0, clock=lambda: t[0], sleep=sleep)
+        return got, t[0], notes
+
+    def test_ready_at_once_says_nothing(self):
+        self.assertEqual(self.run_it(lambda: "COM5"), ("COM5", 0.0, []))
+
+    def test_retries_through_errors_until_it_works(self):
+        tries = []
+
+        def fn():
+            tries.append(1)
+            if len(tries) < 3:
+                raise OSError("no COM5")
+            return "open"
+        got, waited, notes = self.run_it(fn)
+        self.assertEqual((got, waited, len(notes)), ("open", 40.0, 1))
+        self.assertIn("no COM5", notes[0])
+
+    def test_gives_up_and_says_why(self):
+        def fn():
+            raise OSError("no COM5")
+        got, waited, notes = self.run_it(fn)
+        self.assertIsNone(got)
+        self.assertEqual(waited, 60.0)
+        self.assertIn("gave up", notes[-1])
+        self.assertIn("no COM5", notes[-1])
+
+
 if __name__ == "__main__":
     unittest.main()
 

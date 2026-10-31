@@ -6,9 +6,40 @@ Each check reports ok / stale / off with the evidence, so "is it learning?"
 has an answer that does not depend on reading logs.
 """
 
+import time
+
 # A loop that has not produced anything for this long is not running.
 PRESENCE_STALE_S = 120          # samples every 20 s
 LATENT_STALE_S = 120            # one latent every 15 s
+
+
+def wait_until(fn, minutes, what, note=print, every_s=20.0,
+               clock=time.time, sleep=time.sleep):
+    """fn()'s first truthy result, retried for `minutes`; else None.
+
+    The 08:10 start quit on the first try: no Tailscale address yet on Oct
+    14 and 15, COM5 not there on other days, and that was the whole day gone.
+    Exceptions count as "not yet"; the last one is said when it gives up.
+    """
+    end = clock() + minutes * 60.0
+    last, said = None, False
+    while True:
+        try:
+            got = fn()
+            if got:
+                return got
+            last = None
+        except Exception as exc:
+            last = exc
+        if clock() >= end:
+            note(f"gave up waiting for {what} after {minutes:g} min"
+                 + (f": {last!r}" if last else ""))
+            return None
+        if not said:
+            note(f"waiting up to {minutes:g} min for {what}"
+                 + (f": {last!r}" if last else ""))
+            said = True
+        sleep(every_s)
 
 
 def check(now, presence_last_ts=None, latents_on=False, latent_last_ts=None,
