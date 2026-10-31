@@ -1,7 +1,7 @@
 <#
   Gives AVI its own home. Shaurya runs this once, on the MSI, as administrator,
-  after creating the account (net user avi * /add). It needs no password: the mind
-  runs as a background task of that account.
+  after creating the account (net user avi * /add). It asks for that account's
+  password once, because Windows needs it to run the mind's background task.
 
   What it does, all visible below:
    - makes C:\AVI, which AVI's account owns
@@ -31,15 +31,23 @@ icacls "$Profile" /grant "avi:(X)" /Q | Out-Null          # pass through, can't 
 foreach ($f in $Shared) {
   $p = Join-Path $Profile $f
   if (Test-Path $p) {
-    icacls "$p" /grant "avi:(OI)(CI)M" /T /Q | Out-Null
+    # /C: Documents holds old links like "My Music" that always say Access is
+    # denied. They're not real folders, and they shouldn't stop the rest.
+    icacls "$p" /grant "avi:(OI)(CI)M" /T /C /Q 2>$null | Out-Null
     Write-Output "Shared with AVI: $p"
   }
 }
 $cmd = "/c `"`"$root\home\python\python.exe`" -u `"$root\home\mind.py`" --home `"$root\home`" >> `"$root\home\mind.log`" 2>&1`""
 $act = New-ScheduledTaskAction -Execute "cmd.exe" -Argument $cmd -WorkingDirectory "$root\home"
-$pr  = New-ScheduledTaskPrincipal -UserId "avi" -LogonType S4U -RunLevel Limited
 $st  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName "AVI mind" -Action $act -Principal $pr -Settings $st -Description "AVI's mind, in its own account" -Force | Out-Null
+# Windows won't let an administrator register a passwordless (S4U) task for a
+# different account: "Access is denied". So it takes the password, once, and only
+# Windows keeps it. Nothing here writes it down or shows it.
+$sec = Read-Host "Type the password you made for the avi account (nothing shows)" -AsSecureString
+$plain = [Net.NetworkCredential]::new("", $sec).Password
+Register-ScheduledTask -TaskName "AVI mind" -Action $act -User "avi" -Password $plain -RunLevel Limited -Settings $st -Description "AVI's mind, in its own account" -Force | Out-Null
+$plain = $null
+Write-Output "Registered AVI's background task."
 $settings = "$Profile\avi-remote\dashboard-settings.json"
 $s = if (Test-Path $settings) { Get-Content $settings -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
 $s | Add-Member -Force -NotePropertyName mind_user -NotePropertyValue "avi"
