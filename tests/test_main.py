@@ -216,6 +216,25 @@ class FreeMotion(unittest.TestCase):
         self.assertEqual(seen, [("left", 75.0), ("left", 60.0)])
         self.assertEqual(r.data["steps"], 2)
 
+    def test_the_3d_model_keeps_it_off_the_desk(self):
+        from avi_bot.motion import body as body_mod
+
+        class Body:
+            def clearance(self, pose):
+                return pose.get("shoulder", 90) / 1000.0
+
+            def safe(self, pose):
+                return self.clearance(pose) >= 0.06
+        real = body_mod.load
+        body_mod.load = lambda config=None: Body()
+        self.addCleanup(setattr, body_mod, "load", real)
+        r = self.run_call("move_joints", shoulder=40)
+        self.assertTrue(r.data["too_low"], r)
+        self.assertIn("cm of the desk", r.text)
+        r = self.run_call("motion_sequence", steps=[{"wrist": 80}, {"shoulder": 40}])
+        self.assertTrue(r.data["too_low"], r)
+        self.assertFalse(self.run_call("move_joints", shoulder=70).data.get("too_low"))
+
     def test_move_joints_is_clamped_by_the_arm(self):
         self.run_call("move_joints", wrist=5)
         self.assertEqual(self.arm.pose["wrist"], 20.0)

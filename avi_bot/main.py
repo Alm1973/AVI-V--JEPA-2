@@ -394,6 +394,22 @@ class Avi:
                       "degrees": round(abs(target - start), 1),
                       "steps": steps, "verdict": _combined(verdicts)}
 
+    def _too_low(self, target):
+        """Words if this pose would bring the arm down onto the desk, by the 3D body
+        model. Joint limits alone don't know where the desk is. A pose that's low but
+        higher than where the arm already is stays allowed, so it can always climb out."""
+        from avi_bot.motion import body as body_mod
+        body = body_mod.load()
+        if body is None:
+            return None
+        here = dict(self.arm.snapshot())
+        pose = {**here, **target}
+        low = body.clearance(pose)
+        if body.safe(pose) or low >= body.clearance(here):
+            return None
+        return (f"That pose would bring me within {low * 100:.0f} cm of the desk, "
+                "so I didn't move.")
+
     def _move_joints(self, **joints):
         if self.arm is None:
             return "I have no arm attached.", None
@@ -411,6 +427,9 @@ class Avi:
         for j, deg in moved.items():
             lo, hi = lo_hi(j) if callable(lo_hi) else (-1e9, 1e9)
             expect[j] = max(lo, min(hi, deg))
+        low = self._too_low(expect)
+        if low:
+            return low, {"moved": {}, "too_low": True}
         direction = verify_mod.dominant(before, expect)
         # Like a big nudge, a big move goes in judged steps: base_yaw 90 ->
         # 60 in one go came back blind on the robot (2026-10-08).
@@ -449,6 +468,12 @@ class Avi:
         holds = [min(3.0, max(0.1, float(st.get("hold_s") or 0.5)))
                  for st in steps]
         start = dict(self.arm.snapshot())
+        reached = {}
+        for st in steps:
+            reached.update({j: float(st[j]) for j in tools.JOINT_NAMES if st.get(j) is not None})
+            low = self._too_low(reached)
+            if low:
+                return low, {"steps": 0, "too_low": True}
         self._hold(sum(holds) + 30.0)
 
         def run():

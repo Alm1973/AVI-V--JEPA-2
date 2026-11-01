@@ -805,8 +805,13 @@ class Arm:
         out = []
         for t in tools_mod.TOOLS:
             f = t["function"]
+            params = f.get("parameters")
+            if f["name"] == "go_to_pose":
+                # The poses it can actually ask for: taught ones can change.
+                params = json.loads(json.dumps(params))
+                params["properties"]["name"]["enum"] = sorted(poses.POSES)
             out.append({"name": f["name"], "description": f.get("description"),
-                        "parameters": f.get("parameters")})
+                        "parameters": params})
         return out
 
     def body_look(self, question):

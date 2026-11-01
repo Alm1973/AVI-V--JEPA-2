@@ -54,6 +54,9 @@ def describe(state, extra=None):
         bits.append("he asked for quiet")
     if state.get("speech_on") is False:
         bits.append("your voice is switched off")
+    pose = state.get("pose")
+    if pose:
+        bits.append("your joints: " + ", ".join(f"{j} {v:.0f}" for j, v in pose.items()))
     camera = state.get("camera")
     if camera:
         bits.append(f"your camera aims azimuth {camera['azimuth']}, elevation "
