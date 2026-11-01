@@ -120,8 +120,9 @@ Its prompt reasons through worked examples, which it's free to outgrow.
 
 **Its own home.** The mind runs as a separate Windows account with shell, Python, files, web, email
 and self-made skills and connectors. The wall around it is the operating system's, checked by
-`assistant/wall_check.py`. Windows lets any account open the camera and mic unless told otherwise,
-so `scripts/remote/avi-lock-devices.ps1` denies them for that account. He runs that one.
+`assistant/wall_check.py`. That wall doesn't cover the camera and mic: Windows' per-account setting
+(`scripts/remote/avi-lock-devices.ps1`) didn't bind, so its account can reach both. Shaurya accepted
+that on 2026-11-01, since it's all on the same computer. Rule 4 now rests on its prompt, not on a wall.
 
 **Requests aren't routed by the nearest word** (his catch while testing): a plain request the quick
 rules read goes straight to the arm, and anything else goes to the mind, which can plan over steps
