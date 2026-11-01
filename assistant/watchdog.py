@@ -177,7 +177,7 @@ def soak_row():
 def main():
     log("watching")
     ensure_home()
-    watch = Watch()
+    watch = Watch(settle_s=60.0)
     last_soak = 0.0
     while True:
         try:

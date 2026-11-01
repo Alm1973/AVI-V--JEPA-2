@@ -19,8 +19,9 @@ BODY_BACK_S = 60.0         # a restarted body hasn't heard from the mind yet
 
 
 class Watch:
-    def __init__(self, clock=time.time):
+    def __init__(self, clock=time.time, settle_s=0.0):
         self.clock = clock
+        self.settle_until = clock() + settle_s   # just started: look before acting
         self.restarts = []
         self.alive_since = None
         self.marked_good = False
@@ -61,7 +62,8 @@ class Watch:
             return out
         self.alive_since = None
         self.marked_good = False
-        if self.body_back_at is not None and now - self.body_back_at < BODY_BACK_S:
+        if now < self.settle_until or (self.body_back_at is not None
+                                       and now - self.body_back_at < BODY_BACK_S):
             return out                 # silence here isn't the mind's fault
         self.restarts = [t for t in self.restarts if now - t < RESTART_WINDOW_S]
         if self.restarts and now - self.restarts[-1] < RESTART_AFTER_S:

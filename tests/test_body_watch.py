@@ -72,6 +72,14 @@ class WatchTest(unittest.TestCase):
 
 
 class ABodyRestart(unittest.TestCase):
+    def test_a_watchdog_just_started_does_not_end_a_healthy_mind(self):
+        """Its first look can come before the mind's next heartbeat (seen on the robot)."""
+        now = [0.0]
+        w = W.Watch(clock=lambda: now[0], settle_s=60.0)
+        self.assertNotIn("start_mind", w.step(True, False, True))
+        now[0] += 61.0
+        self.assertIn("start_mind", w.step(True, False, True))
+
     def test_it_is_not_counted_against_the_mind(self):
         """A dashboard restart means a moment with no heartbeat. Enough of those used to
         look like a mind that kept dying, and rolled back work that was fine."""
