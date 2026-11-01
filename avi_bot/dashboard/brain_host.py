@@ -97,6 +97,34 @@ class BrainArm:
 # Words that join steps: the first few may look like a tool, but the request isn't.
 PLANS = re.compile(r"\b(and|then|after|before|while|until|but)\b", re.I)
 
+# What takes the short path while the mind can think: requests that move the body or are
+# answered at once, where a thought would only be a wait. Everything else, talk included
+# ("morning", "what are you up to", thanks, a scolding, "remember that..."), goes to the
+# mind, which has the whole conversation and its own memory.
+QUICK_TOOLS = frozenset({
+    "look_at", "look_around", "nudge", "move_joints", "go_to_pose", "play_emotion",
+    "find_object", "describe_view", "lamp", "media", "stop", "sleep", "wake", "quiet",
+    "guest_mode", "set_timer", "cancel_timer", "list_timers", "set_reminder",
+    "get_schedule", "focus_start", "focus_stop", "focus_status", "get_time", "weather",
+    "robot_status"})
+# A shortcut it learned is any words the model once answered with a tool, twice. A greeting
+# met that way came back as a wave and no speech, so a learned shortcut only counts for
+# the moves and the plain controls.
+LEARNED_TOOLS = frozenset({
+    "look_at", "look_around", "nudge", "move_joints", "go_to_pose", "find_object",
+    "lamp", "media", "set_timer", "cancel_timer", "set_reminder", "focus_start",
+    "focus_stop"})
+
+
+def turn_detail(text, out):
+    """What the mind is told when the short path took his words: what he said, what was
+    done and whether it worked, and what was said back. It reads this the next time it
+    thinks, so it neither contradicts it nor does it twice."""
+    did = [{"tool": d.get("tool"), "args": d.get("args") or {}, "ok": bool(d.get("ok"))}
+           for d in (out.get("did") or [])[:4]]
+    return {"text": text, "said": out.get("say"), "tools": out.get("tools"),
+            "route": out.get("route"), "did": did, "error": out.get("error")}
+
 
 class Host:
     def __init__(self, make_brain, present=lambda: True, note=print,
@@ -227,21 +255,28 @@ class Host:
     OWN_MOTION = ("perform", "motion_sequence")
 
     def reads_as_command(self, text):
-        """Is this a plain request the quick rules or a proven shortcut can act on
-        as it stands? Anything else, and any performance, deserves real thought:
-        squeezed into the nearest tool, it comes out wrong or the same every time."""
+        """Is this a plain request for the body, or an instant answer, that the quick
+        rules can act on as it stands (QUICK_TOOLS)? Anything else, any performance and
+        all talk deserves real thought: squeezed into the nearest tool, it comes out
+        wrong, or silent, or the same every time."""
         router = getattr(self.brain, "router", None)
         if router is None or len(text.split()) > 7 or PLANS.search(
                 re.sub(r"\bgo\s+ahead\s+and\b", "", text, flags=re.I)):
             return False
         try:
             local = router._local(text)
+            if local is not None and local.calls:
+                names = [c[0] for c in local.calls]
+                # "good morning" is a rule for waking up; only "wake up" is a request.
+                if "wake" in names and not re.search(r"\bwake\b", text, re.I):
+                    return False
+                return all(n in QUICK_TOOLS for n in names)
             short = router._shortcut(text)
-            calls = (local.calls if local is not None and local.calls
-                     else short[0] if short is not None and short[1] else [])
-            return bool(calls) and all(c[0] != "perform" for c in calls)
+            if short is not None and short[1] and short[0]:
+                return all(c[0] in LEARNED_TOOLS for c in short[0])
         except Exception:
             return False
+        return False
 
     def ask(self, text):
         """One text turn. Never raises."""
