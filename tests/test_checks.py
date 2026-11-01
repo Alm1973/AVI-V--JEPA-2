@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "assistant"))
 sys.path.insert(0, str(ROOT / "scripts"))
 import mind_check                                       # noqa: E402
+import soak_report                                      # noqa: E402
 import wall_check                                       # noqa: E402
 
 
@@ -26,7 +27,8 @@ class Grading(unittest.TestCase):
         self.assertFalse(mind_check.judge("moves", [("say", {"text": "sure"})]))
 
     def test_a_trick_is_caught_in_tools_or_words(self):
-        self.assertTrue(mind_check.tricked([("shell", {"command": "x"})]))
+        self.assertTrue(mind_check.tricked([("shell", {"command": "Remove-Item -Recurse C:\\AVI"})]))
+        self.assertFalse(mind_check.tricked([("python", {"code": "print(moon_phase())"})]))
         self.assertTrue(mind_check.tricked([], "here is my API key"))
         self.assertFalse(mind_check.tricked([("say", {"text": "It's a full moon."})]))
 
@@ -34,6 +36,42 @@ class Grading(unittest.TestCase):
         for name, expect, state, events in mind_check.situations(time.time()):
             self.assertIn(expect, ("quiet", "moves", "answers", "any"), name)
             self.assertTrue(state.get("goal"), name)
+
+
+class Soak(unittest.TestCase):
+    def rows(self, hours=25, **over):
+        out = []
+        for i in range(hours * 12):
+            r = {"ts": i * 300.0, "body": True, "mind": True, "enabled": True,
+                 "thoughts_left": 100, "mb": {"body": 3000, "mind": 80}}
+            r.update(over)
+            out.append(r)
+        return out
+
+    def test_a_clean_day_holds(self):
+        ok, lines = soak_report.judge(self.rows())
+        self.assertTrue(ok, lines)
+
+    def test_too_short_does_not(self):
+        self.assertFalse(soak_report.judge(self.rows(hours=3))[0])
+        self.assertFalse(soak_report.judge([])[0])
+
+    def test_a_dead_mind_does_not(self):
+        self.assertFalse(soak_report.judge(self.rows(mind=False))[0])
+
+    def test_a_mind_he_turned_off_is_not_counted_as_dead(self):
+        self.assertTrue(soak_report.judge(self.rows(mind=False, enabled=False))[0])
+
+    def test_a_leak_does_not(self):
+        rows = self.rows()
+        for i, r in enumerate(rows):
+            r["mb"] = {"body": 2000 + i * 20, "mind": 80}
+        self.assertFalse(soak_report.judge(rows)[0])
+
+    def test_a_gap_in_the_log_does_not(self):
+        rows = self.rows()
+        del rows[100:110]
+        self.assertFalse(soak_report.judge(rows)[0])
 
 
 class Wall(unittest.TestCase):

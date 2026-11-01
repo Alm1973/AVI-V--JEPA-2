@@ -44,7 +44,9 @@ SCHEMAS = [
           "events wake you. Leave those out to keep things as they are.",
           {"minutes": {"type": "number"},
                         "ignore": {"type": "array", "items": {"type": "string"},
-                                   "description": "event names that should stop waking you"},
+                                   "description": "event names that should stop waking you: arrived, left, "
+                                                  "lights_on, lights_off, gesture, new_object, others_present, "
+                                                  "eyes_closed, eyes_opened, looked_at_avi, yawn, email, room_surprise"},
                         "notice": {"type": "array", "items": {"type": "string"},
                                    "description": "event names that should wake you again"},
                         "why": _s("why, for your own record")}),

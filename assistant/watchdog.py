@@ -28,6 +28,7 @@ HEALTH = "http://127.0.0.1:8765/health"
 EXCLUDE = ["python/", "outputs/", "*.db", "*.db-wal", "*.db-shm", "__pycache__/",
            "connectors/vault.json", "*.log"]
 PERIOD_S = 15.0
+SOAK_EVERY_S = 300.0
 
 
 def log(msg):
@@ -120,14 +121,42 @@ ACTIONS = {"start_body": start_body, "snapshot": snapshot, "mark_good": mark_goo
            "rollback": rollback, "start_mind": start_mind}
 
 
+def soak_row():
+    """One line for the long test: is everything up, and is anything growing?"""
+    import psutil
+    row = {"ts": time.time(), "body": False, "mind": False, "mb": {}}
+    try:
+        row["body"], row["mind"], row["enabled"] = look()
+        with urllib.request.urlopen(HEALTH.replace("/health", "/budget"), timeout=5) as r:
+            budget = json.load(r)
+        row["thoughts_left"], row["used_today"] = budget["thoughts_left"], budget["used_today"]
+    except (OSError, ValueError, KeyError):
+        pass
+    for p in psutil.process_iter(["name", "cmdline", "memory_info"]):
+        try:
+            line = " ".join(p.info["cmdline"] or [])
+            for name, word in (("body", "dashboard"), ("mind", "mind.py")):
+                if word in line and p.info["memory_info"]:
+                    row["mb"][name] = max(row["mb"].get(name, 0),
+                                          round(p.info["memory_info"].rss / 1e6))
+        except (psutil.Error, TypeError):
+            pass
+    return row
+
+
 def main():
     log("watching")
     ensure_home()
     watch = Watch()
+    last_soak = 0.0
     while True:
         try:
             for action in watch.step(*look()):
                 ACTIONS[action]()
+            if time.time() - last_soak >= SOAK_EVERY_S:
+                last_soak = time.time()
+                with open(REMOTE / "soak.jsonl", "a") as f:
+                    f.write(json.dumps(soak_row()) + "\n")
         except Exception as exc:
             log(f"error (continuing): {exc!r}")
         time.sleep(PERIOD_S)

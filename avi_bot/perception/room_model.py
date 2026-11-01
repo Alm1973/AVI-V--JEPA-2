@@ -9,7 +9,7 @@ knows anything. Three nulls keep it honest:
 
     still    next = now
     average  next = the room's training average
-    shrunk   next = now, pulled toward the average by one fitted number
+    shrunk   next = now, pulled toward the average by a fitted amount on each axis
 
 Held-out data is always a later block of time, never random rows: neighbouring
 latents are nearly identical, so a random split would score copying as learning.
@@ -30,7 +30,8 @@ MIN_SPAN_S = 12 * 3600.0
 MAX_ROWS = 40000
 DIMS = 32
 RIDGE = 1.0
-MARGIN = 0.02               # must beat the best null by this share of its error
+RIDGES = (1.0, 1e2, 1e4, 1e5, 1e6, 1e7, 1e8, 1e10)
+MARGIN = 0.05               # must beat the best null by this share of its error to matter
 BLOCK_S = 3600.0            # held-out errors resampled by the hour
 BOOTSTRAPS = 200
 
@@ -98,14 +99,30 @@ def fit_predictor(z, t, y, ridge=RIDGE):
     return np.linalg.solve(a, f.T @ (y - z))
 
 
+def fit_tuned(z, t, y, ts):
+    """How much to hold the model back, chosen on the last part of the training time
+    and never on the test. Unheld, it chases views that don't come back."""
+    cut = ts[0] + (ts[-1] - ts[0]) * 0.8
+    fit, check = ts < cut, ts >= cut
+    best, chosen = float("inf"), RIDGES[-1]
+    if fit.sum() >= MIN_PAIRS and check.sum() >= 50:
+        for ridge in RIDGES:
+            w = fit_predictor(z[fit], t[fit], y[fit], ridge)
+            err = errors(predict(w, z[check], t[check]), y[check]).mean()
+            if err < best:
+                best, chosen = err, ridge
+    return fit_predictor(z, t, y, chosen), chosen
+
+
 def predict(w, z, t):
     return z + np.hstack([z, t, np.ones((len(z), 1))]) @ w
 
 
 def fit_shrink(z, y, centre):
-    """The one number: how far `now` is pulled toward the average."""
+    """How far `now` is pulled toward the average, one number per axis. Averaging
+    away noise can look like skill, so this null gets to do all of that."""
     zc, yc = z - centre, y - centre
-    return float(np.clip((zc * yc).sum() / max((zc * zc).sum(), 1e-9), 0.0, 1.0))
+    return np.clip((zc * yc).sum(axis=0) / np.maximum((zc * zc).sum(axis=0), 1e-9), 0.0, 1.0)
 
 
 def errors(pred, y):
@@ -138,7 +155,8 @@ def one_horizon(ts, x, horizon_s, cut):
     mean, axes = fit_pca(x[ts < cut])
     z = (x - mean) @ axes
     za, ya, ta = z[a[train]], z[b[train]], time_features(ts[a[train]])
-    w = fit_predictor(za, ta, ya)
+    w, ridge = fit_tuned(za, ta, ya, ts[a[train]])
+    out["ridge"] = ridge
     centre = za.mean(axis=0)
     alpha = fit_shrink(za, ya, centre)
     zt, yt, tt = z[a[test]], z[b[test]], time_features(ts[a[test]])
@@ -202,7 +220,7 @@ def words(report):
     for o in report.get("horizons", []):
         if "skill" in o:
             bits.append(f"{o['horizon_s'] / 60:.0f} min: {o['skill'] * 100:+.1f}% against {o['best_null']}")
-    head = "can predict the room" if report.get("verdict") == "beats_null" else "no better than its null tests"
+    head = "beats its null tests" if report.get("verdict") == "beats_null" else "no better than its null tests"
     return f"room model: {head} on {report['rows']} latents over {report.get('days')} days. " + "; ".join(bits)
 
 
