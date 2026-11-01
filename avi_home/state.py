@@ -78,6 +78,9 @@ def describe(state, extra=None):
                     "move, which may no longer be true: " + ", ".join(stuck))
     elif check.get("at"):
         bits.append(f"your joints all moved in the self-check {_ago(now, check['at'])}")
+    if state.get("stopped_for_s"):
+        bits.append(f"he pressed stop: your voice and arm are held for {state['stopped_for_s'] / 60:.0f} "
+                    "more min unless he talks to you")
     if state.get("arm") not in (None, "ok"):
         bits.append(f"arm problem: {state['arm']}")
     if state.get("coming_up"):

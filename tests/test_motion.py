@@ -266,6 +266,17 @@ class TestEngine(unittest.TestCase):
             max(abs(first[j] - poses.get_pose("REST")[j]) for j in poses.JOINTS),
             self.c.speed_cap / self.c.tick_hz + 1e-9)
 
+    def test_after_his_stop_nothing_starts_until_he_speaks(self):
+        """A turn already under way started a second dance one second after he pressed stop,
+        and the restarted mind started another (robot, 2026-11-01)."""
+        e = engine.MotionEngine(self.c, self.sim, start_pose="HOME")
+        e.hold(300.0)
+        self.assertTrue(e.held())
+        e.push(object())
+        self.assertFalse(e.busy())
+        e.release()
+        self.assertFalse(e.held())
+
     def test_crossfade_has_no_discontinuity(self):
         """Interrupt a gesture mid-flight and the output must stay smooth."""
         e = engine.MotionEngine(self.c, self.sim, drive_undriven=True)

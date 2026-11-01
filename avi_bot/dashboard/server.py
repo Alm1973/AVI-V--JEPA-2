@@ -695,7 +695,7 @@ class Arm:
         now, without asking anything. The mind can't edit this: it lives in
         the body, outside its account."""
         t0 = time.time()
-        self.engine.clear()
+        self.engine.hold(STOP_HOLD_S)
         host = getattr(self, "brain_host", None)
         if host is not None and host.speaker is not None:
             host.speaker.halt()
@@ -758,6 +758,7 @@ class Arm:
                     ("his chair" if seat else "elsewhere"),
             "pose": {j: round(float(v), 1) for j, v in self.snapshot().items()},
             "arm": self.link_status(), "moving": self.engine.busy(),
+            "stopped_for_s": round(max(0.0, self.engine.held_until - now)),
             "self_check": self.last_selfcheck(),
             "born_at": birth_mod.load().get("born_at"),
         })
@@ -786,6 +787,8 @@ class Arm:
             return {"said": False, "why": "no speaker"}
         if not host.speaker.enabled():
             return {"said": False, "why": "speech is switched off"}
+        if self.engine.held():
+            return {"said": False, "why": "he pressed stop, so stay quiet until he talks to you"}
         sched = getattr(host._brain, "scheduler", None)
         if sched is not None and sched.muted():
             # Quiet, asleep or guest mode. The mind may have chosen it itself.
@@ -797,6 +800,8 @@ class Arm:
         host = getattr(self, "brain_host", None)
         if host is None:
             return {"error": "no brain yet"}
+        if self.engine.held():
+            return {"ok": False, "error": "he pressed stop, so stay still until he talks to you"}
         out = host.run_tool(name, args)
         self.hold(60.0)
         return out
@@ -1212,6 +1217,8 @@ class Arm:
             self.note(f"heard {text!r}")
             self.halt("he said stop")
             return
+        if kind != "wake":
+            self.engine.release()    # he's talking to it again
         if kind == "wake":
             self.note("heard \"hey AVI\", waiting for the command")
             self.bus.publish("woke_me")
@@ -1250,7 +1257,8 @@ class Arm:
                 "last": latest[-1] if latest else None, "now": now,
                 "hearing": (getattr(self, "hearing", None) or {}).get("state"),
                 "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30),
-                "arm": self.link_status(), "moving": self.engine.busy()}
+                "arm": self.link_status(), "moving": self.engine.busy(),
+                "held_s": round(max(0.0, self.engine.held_until - now))}
 
     def did_today(self):
         start = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
@@ -1839,6 +1847,7 @@ PAGE = b"""<!doctype html>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
    <button id="avi-stop" style="background:#b91c1c;color:#fff;border:0;border-radius:8px;padding:10px 26px;font-size:16px;font-weight:700">STOP</button>
    <button id="avi-mind" style="border-radius:8px;padding:10px 14px"></button>
+   <button id="avi-resume" hidden style="border-radius:8px;padding:10px 14px">Let it move again</button>
   </div>
   <details style="margin-top:8px"><summary>What AVI did today</summary><div id="avi-did" style="font-size:13px;max-height:320px;overflow:auto;overflow-wrap:anywhere"></div></details>
   <details style="margin-top:4px"><summary>What it's learning</summary><div id="avi-curves" style="font-size:13px;overflow-x:auto"></div></details>
@@ -2389,7 +2398,9 @@ micSetup();
     }
     if (a.last) bits.push("Last: " + a.last.kind + " " + ago(a.now, a.last.ts) + ".");
     bits.push("Hearing " + (a.hearing || "off") + ", senses " + (a.senses ? "ok" : "off") + ", arm " + a.arm + ".");
+    if (a.held_s > 0) bits.unshift("Stopped: AVI stays still and quiet for " + Math.ceil(a.held_s / 60) + " more min, or until you talk to it.");
     el("avi-line").textContent = bits.join(" ");
+    el("avi-resume").hidden = !(a.held_s > 0);
     el("avi-mind").textContent = a.enabled ? "Turn AVI's mind off" : "Turn AVI's mind on";
   }
   async function did() {
@@ -2417,6 +2428,9 @@ micSetup();
   el("avi-stop").onclick = async () => {
     const r = await (await fetch("/halt", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})).json();
     el("avi-line").textContent = "Stopped in " + r.ms + " ms."; };
+  el("avi-resume").onclick = async () => {
+    await fetch("/resume", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    line(); };
   el("avi-mind").onclick = async () => {
     await fetch("/mind", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({on: !on})});
     line(); };
@@ -2725,8 +2739,12 @@ def make_handler(st):
                     arm.note("listening: "
                              + ("on" if body["listen"] else "off"))
                 self._json(settings_mod.load(path))
+            elif self.path == "/resume":
+                arm.engine.release()
+                self._json({"held_s": 0})
             elif self.path == "/talk":
                 # The page's chat box, routed like his voice.
+                arm.engine.release()
                 text = str(body.get("text") or "").strip()
                 if (text and arm.mind_can_think()
                         and not (brain is not None and brain.reads_as_command(text))):
@@ -2736,6 +2754,7 @@ def make_handler(st):
                 else:
                     self._json(brain.ask(text))
             elif self.path == "/ask":
+                arm.engine.release()
                 if brain is None:
                     self._json({"error": "no brain in this process"}, 503)
                 else:
@@ -3607,6 +3626,9 @@ def _quietly(arm, fn, what):
         arm.note(f"{what}: done")
     except Exception as exc:
         arm.note(f"{what} failed: {exc!r}")
+
+
+STOP_HOLD_S = 300.0
 
 
 class QuietServer(ThreadingHTTPServer):

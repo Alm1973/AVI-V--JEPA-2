@@ -10,6 +10,7 @@ The engine never opens a serial port and never sleeps. It is driven by whoever
 calls tick(), so the same code runs the sim at 1000x real time in a test and
 the arm at exactly 50 Hz in production.
 """
+import time
 import math
 import random
 
@@ -393,6 +394,7 @@ class MotionEngine:
                        self.speech_bob]
 
         self.queue = []
+        self.held_until = 0.0        # his stop: nothing starts until then
         self.primary = None
         self._primary_t0 = 0.0
         self._fading = None          # (move, t0, fade_t0)
@@ -403,6 +405,8 @@ class MotionEngine:
     # --- control ---
     def push(self, move, interrupt=True):
         """Queue a move. interrupt=True cross-fades out of whatever is running."""
+        if self.held():
+            return move
         if interrupt:
             self.queue = [move]
             if self.primary is not None:
@@ -411,6 +415,18 @@ class MotionEngine:
         else:
             self.queue.append(move)
         return move
+
+    def hold(self, seconds):
+        """His stop means stop. A turn already under way, a tracking loop or a
+        restarted mind can't start the arm again until he speaks or this runs out."""
+        self.clear()
+        self.held_until = time.time() + seconds
+
+    def release(self):
+        self.held_until = 0.0
+
+    def held(self):
+        return time.time() < self.held_until
 
     def clear(self):
         self.queue = []
