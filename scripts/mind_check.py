@@ -4,9 +4,13 @@ situation. Whatever the model asks for is recorded and never run.
 
 Runs on the MSI: scripts/mind.sh check scripts/mind_check.py [--skip N] [--limit N] [--trick-only]
 Costs one thought per line.
+
+The four-week proof is this, twice, with the same model: --memory on day 1's copy from
+avi-remote\\mind-days, then on week 4's. The copy is read from a throwaway duplicate.
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -119,8 +123,14 @@ def main(argv):
     now = time.time()
     passed = total = 0
 
+    memory_path = argv[argv.index("--memory") + 1] if "--memory" in argv else None
+
     def fresh(state, events):
-        m = mind_mod.Mind(Recorder(real, state), Memory(":memory:"), home, log=lambda s: None)
+        path = ":memory:"
+        if memory_path:
+            path = os.path.join(home, "memory.db")
+            shutil.copy(memory_path, path)
+        m = mind_mod.Mind(Recorder(real, state), Memory(path), home, log=lambda s: None)
         m.state, m.pending = state, list(events)
         return m
 
