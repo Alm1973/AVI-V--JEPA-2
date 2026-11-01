@@ -68,6 +68,18 @@ class Soak(unittest.TestCase):
             r["mb"] = {"body": 2000 + i * 20, "mind": 80}
         self.assertFalse(soak_report.judge(rows)[0])
 
+    def test_models_loading_in_the_first_hour_is_not_a_leak(self):
+        rows = self.rows()
+        for r in rows[:12]:
+            r["mb"] = {"body": 500, "mind": 20}
+        self.assertTrue(soak_report.judge(rows)[0])
+
+    def test_threads_piling_up_does_not_hold(self):
+        rows = self.rows()
+        for i, r in enumerate(rows):
+            r["threads"] = {"body": 40 + i}
+        self.assertFalse(soak_report.judge(rows)[0])
+
     def test_a_gap_in_the_log_does_not(self):
         rows = self.rows()
         del rows[100:110]

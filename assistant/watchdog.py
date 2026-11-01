@@ -153,7 +153,7 @@ def save_memory_day():
 def soak_row():
     """One line for the long test: is everything up, and is anything growing?"""
     import psutil
-    row = {"ts": time.time(), "body": False, "mind": False, "mb": {}}
+    row = {"ts": time.time(), "body": False, "mind": False, "mb": {}, "threads": {}}
     try:
         row["body"], row["mind"], row["enabled"] = look()
         with urllib.request.urlopen(HEALTH.replace("/health", "/budget"), timeout=5) as r:
@@ -169,6 +169,7 @@ def soak_row():
                     # Windows trims rss when idle, which would hide a leak.
                     used = getattr(p.info["memory_info"], "private", p.info["memory_info"].rss)
                     row["mb"][name] = max(row["mb"].get(name, 0), round(used / 1e6))
+                    row["threads"][name] = max(row["threads"].get(name, 0), p.num_threads())
         except (psutil.Error, TypeError):
             pass
     return row

@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 GAP_S = 900.0
-GROWTH = 1.5          # later memory over earlier, past this looks like a leak
+GROWTH = 1.25         # later memory over earlier, past this looks like a leak
+WARM_ROWS = 12        # the first hour: models are still loading, so it isn't a baseline
 
 
 def judge(rows, hours=24.0):
@@ -34,10 +35,16 @@ def judge(rows, hours=24.0):
     mind = sum(bool(r.get("mind")) for r in wanted) / len(wanted) if wanted else 1.0
     good &= check("mind up", mind >= 0.95, f"{mind:.1%} of samples")
     for who in ("body", "mind"):
-        mb = [r["mb"][who] for r in rows if who in (r.get("mb") or {})]
+        mb = [r["mb"][who] for r in rows if who in (r.get("mb") or {})][WARM_ROWS:]
         if len(mb) >= 8:
-            first, last = sum(mb[:len(mb) // 4]) / (len(mb) // 4), sum(mb[-(len(mb) // 4):]) / (len(mb) // 4)
+            q = len(mb) // 4
+            first, last = sum(mb[:q]) / q, sum(mb[-q:]) / q
             good &= check(f"{who} memory steady", last <= first * GROWTH, f"{first:.0f} to {last:.0f} MB")
+    grew = [r["threads"]["body"] for r in rows if "body" in (r.get("threads") or {})][WARM_ROWS:]
+    if len(grew) >= 8:
+        q = len(grew) // 4
+        first, last = sum(grew[:q]) / q, sum(grew[-q:]) / q
+        good &= check("body threads steady", last <= first * GROWTH + 5, f"{first:.0f} to {last:.0f}")
     out = sum(1 for r in rows if r.get("thoughts_left", 99) <= 20)
     good &= check("thoughts lasted", out / n <= 0.1, f"out of thoughts in {out / n:.0%} of samples")
     return good, lines
