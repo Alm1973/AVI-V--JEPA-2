@@ -7,13 +7,14 @@ import html
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import urllib.parse
 import urllib.request
 
 import email_tool
+
+from skills import run_bounded
 
 MAX_OUTPUT = 6000           # past this, the rest goes to a file it can read
 UA = "Mozilla/5.0 (AVI desk robot; personal project)"
@@ -151,13 +152,12 @@ def clip(text, folder=None, limit=MAX_OUTPUT):
 def run_shell(command, timeout=120.0, cwd=None):
     argv = (["powershell", "-NoProfile", "-Command", command] if os.name == "nt"
             else ["/bin/sh", "-c", command])
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=float(timeout),
-                           cwd=cwd, encoding="utf-8", errors="replace")
-    except subprocess.TimeoutExpired:
-        return f"(still running after {timeout:.0f} s, stopped it)"
-    out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
-    return f"[exit {r.returncode}]\n{out}".strip()
+    code, out, err = run_bounded(argv, float(timeout), cwd=cwd)
+    if code is None:
+        return (f"(still running after {float(timeout):.0f} s, stopped it. To leave something "
+                f"running, start it so it doesn't hold this output open.)\n{out[-2000:]}").strip()
+    out = out + (("\n[stderr]\n" + err) if err else "")
+    return f"[exit {code}]\n{out}".strip()
 
 
 def strip_html(page):
@@ -295,9 +295,10 @@ class Tools:
 
     def t_python(self, code):
         self._feed("ran", "python: " + code[:300])
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                           timeout=300.0, cwd=self.home, encoding="utf-8", errors="replace")
-        return f"[exit {r.returncode}]\n{r.stdout}{r.stderr}".strip()
+        status, out, err = run_bounded([sys.executable, "-c", code], 300.0, cwd=self.home)
+        if status is None:
+            return f"(still running after 300 s, stopped it)\n{out[-2000:]}".strip()
+        return f"[exit {status}]\n{out}{err}".strip()
 
     def t_read_file(self, path, offset=0):
         with open(path, encoding="utf-8", errors="replace") as f:

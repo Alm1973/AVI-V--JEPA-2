@@ -18,6 +18,7 @@ this is testable on a Mac.
 """
 import json
 import os
+import sys
 import threading
 import time
 from collections import deque
@@ -261,6 +262,13 @@ class Feed:
             return list(self.items)[-n:]
 
 
+class QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # The mind hanging up mid-call is normal, as when it's stopped or restarted.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
 class API:
     """The door. `body` is a dict of plain functions the dashboard hands in:
 
@@ -377,7 +385,7 @@ class API:
                     return self._send({"error": "bad json"}, 400)
                 self._run(lambda: api.post(self.path, body))
 
-        srv = ThreadingHTTPServer((host, port), Handler)
+        srv = QuietServer((host, port), Handler)
         srv.daemon_threads = True
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         return srv

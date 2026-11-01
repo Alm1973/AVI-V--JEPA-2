@@ -71,5 +71,23 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.w.step(False, False, True), [])
 
 
+class ABodyRestart(unittest.TestCase):
+    def test_it_is_not_counted_against_the_mind(self):
+        """A dashboard restart means a moment with no heartbeat. Enough of those used to
+        look like a mind that kept dying, and rolled back work that was fine."""
+        now = [0.0]
+        w = W.Watch(clock=lambda: now[0])
+        seen = []
+        for _ in range(6):
+            now[0] += 200.0
+            seen += w.step(False, False, True)     # the body is down
+            now[0] += 15.0
+            seen += w.step(True, False, True)      # back, nothing heard yet
+            now[0] += 15.0
+            seen += w.step(True, True, True)
+        self.assertNotIn("rollback", seen)
+        self.assertNotIn("start_mind", seen)
+
+
 if __name__ == "__main__":
     unittest.main()

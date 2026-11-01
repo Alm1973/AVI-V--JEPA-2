@@ -21,6 +21,28 @@ print("\\n@@RESULT@@" + json.dumps(skill.run(json.loads(sys.stdin.read())), defa
 """
 
 
+def run_bounded(argv, timeout, cwd=None, stdin=None):
+    """(returncode or None if it was stopped, stdout, stderr). Always comes back. Plain
+    subprocess.run can wait forever if the command left something running that holds its
+    output open, and on a timeout it only stops the first process, not what that started."""
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else None,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
+                         text=True, encoding="utf-8", errors="replace")
+    try:
+        out, err = p.communicate(input=stdin, timeout=float(timeout))
+        return p.returncode, out or "", err or ""
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        else:
+            p.kill()
+        try:
+            out, err = p.communicate(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            out, err = "", ""
+        return None, out or "", err or ""
+
+
 class Skills:
     def __init__(self, folder, clock=time.time, python=None):
         self.folder = folder
@@ -56,14 +78,12 @@ class Skills:
             f.write(code)
         with open(os.path.join(trial, "test_skill.py"), "w", encoding="utf-8") as f:
             f.write(test)
-        try:
-            r = subprocess.run([self.python, "test_skill.py"], cwd=trial, text=True,
-                               capture_output=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
+        code_, out, err = run_bounded([self.python, "test_skill.py"], timeout, cwd=trial)
+        if code_ is None:
             shutil.rmtree(trial, ignore_errors=True)
             return False, f"its test ran longer than {timeout:.0f} s"
-        if r.returncode != 0:
-            why = (r.stderr or r.stdout or "").strip()[-800:]
+        if code_ != 0:
+            why = (err or out or "").strip()[-800:]
             shutil.rmtree(trial, ignore_errors=True)
             return False, f"its test failed, so it wasn't kept:\n{why}"
         old = self._meta(name) if had else {}
@@ -82,21 +102,19 @@ class Skills:
         meta = self._meta(name)
         meta["uses"] += 1
         meta["last_used"] = self.clock()
-        try:
-            r = subprocess.run([self.python, "-c", RUNNER, self._dir(name)], text=True,
-                               capture_output=True, timeout=timeout,
-                               input=json.dumps(args or {}))
-        except subprocess.TimeoutExpired:
+        code_, out, err = run_bounded([self.python, "-c", RUNNER, self._dir(name)], timeout,
+                                      stdin=json.dumps(args or {}))
+        if code_ is None:
             meta["failed"] += 1
             self._save(name, meta)
             return False, f"it ran longer than {timeout:.0f} s"
         marker = "@@RESULT@@"
-        ok = r.returncode == 0 and marker in r.stdout
+        ok = code_ == 0 and marker in out
         meta["worked" if ok else "failed"] += 1
         self._save(name, meta)
         if not ok:
-            return False, (r.stderr or r.stdout or "no output").strip()[-800:]
-        return True, r.stdout.split(marker, 1)[1].strip()
+            return False, (err or out or "no output").strip()[-800:]
+        return True, out.split(marker, 1)[1].strip()
 
     def drop(self, name):
         if name not in self.names():

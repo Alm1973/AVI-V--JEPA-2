@@ -38,6 +38,7 @@ QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
 # His own words and his off switch. No `wait` can drop these: it's how he reaches it.
 ALWAYS_WAKE = ("reply", "stopped")
 RUN_ONCE_S = 900.0
+STUCK_S = 1800.0            # past any job it would run on purpose
 THINK_RETRIES = 2
 RETRY_S = 20.0
 BAD_CALL = ("That tool call wasn't valid. Your body's tools go through `robot`, like "
@@ -73,6 +74,7 @@ class Mind:
         self._robot_words = None
         self.restart_wanted = None
         self.last_beat = 0.0
+        self.last_tick = clock()
         self.waited = False
         self.state = {}
         self.next_mail = clock()
@@ -180,6 +182,7 @@ class Mind:
 
     def tick(self):
         now = self.clock()
+        self.last_tick = now
         if now - self.last_beat >= HEARTBEAT_S:
             self.last_beat = now
             answer = self.body.heartbeat(os.getpid())
@@ -392,6 +395,18 @@ class Mind:
             self.log(f"couldn't show my curves: {exc}")
         return json.dumps(report, default=str)
 
+    def beat_forever(self, wait=time.sleep):
+        """The body's watchdog takes silence to mean this process died. A long job isn't
+        that, so this beats from its own thread. If the main loop really is stuck, the
+        beating stops and the watchdog does what it's for."""
+        while True:
+            if self.clock() - self.last_tick < STUCK_S:
+                try:
+                    self.body.heartbeat(os.getpid())
+                except BodyError:
+                    pass
+            wait(HEARTBEAT_S)
+
     def run(self):
         reflect_mod.retrain(self.models, self.memory, body=None, now=self.clock())
         while not self.restart_wanted:
@@ -416,6 +431,7 @@ def main():
     memory = Memory(str(home / "mind.db"))
     mind = Mind(Body(), memory, home,
                 log=lambda m: print(f"[mind {time.strftime('%m-%d %H:%M:%S')}] {m}", flush=True))
+    threading.Thread(target=mind.beat_forever, daemon=True).start()
     return mind.run()
 
 

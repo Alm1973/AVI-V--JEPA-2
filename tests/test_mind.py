@@ -262,6 +262,44 @@ class Thinking(Base):
         source = (HOME / "mind.py").read_text(encoding="utf-8")
         self.assertIn('sys.stdout.reconfigure(encoding="utf-8", errors="replace")', source)
 
+    def test_a_long_job_does_not_look_like_death(self):
+        m = self.mind()
+        beats = []
+        self.body.heartbeat = lambda pid, note=None: beats.append(pid) or {"enabled": True}
+
+        class Stop(Exception):
+            pass
+
+        def wait(s):
+            if len(beats) >= 2:
+                raise Stop
+        with self.assertRaises(Stop):
+            m.beat_forever(wait=wait)
+        self.assertEqual(len(beats), 2)
+
+    def test_a_stuck_mind_stops_beating_so_the_watchdog_can_act(self):
+        m = self.mind()
+        self.now[0] += mind_mod.STUCK_S + 1
+        beats = []
+        self.body.heartbeat = lambda pid, note=None: beats.append(pid)
+
+        class Stop(Exception):
+            pass
+
+        def wait(s):
+            raise Stop
+        with self.assertRaises(Stop):
+            m.beat_forever(wait=wait)
+        self.assertEqual(beats, [])
+
+    def test_a_command_that_leaves_something_running_comes_back(self):
+        out = tools_mod.run_shell("sleep 30 &\nsleep 30", timeout=0.5)
+        self.assertIn("stopped it", out)
+
+    def test_odd_characters_in_output_can_not_break_a_tool(self):
+        out = tools_mod.run_shell("printf 'caf\\303\\251 \\342\\200\\221 ok'", timeout=10)
+        self.assertIn("ok", out)
+
     def test_a_script_left_for_it_runs_once_as_itself(self):
         m = self.mind([_calls(("wait", {"minutes": 60}))])
         folder = Path(self.dir) / "run_once"

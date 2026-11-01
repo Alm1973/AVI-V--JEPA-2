@@ -92,8 +92,22 @@ def rollback():
         pass
 
 
+def end_stuck_mind():
+    """Its task won't start again while a stuck one is still running."""
+    import psutil
+    for p in psutil.process_iter(["cmdline"]):
+        try:
+            line = " ".join(p.info["cmdline"] or [])
+            if "mind.py" in line and str(PROD_HOME) in line:
+                p.kill()
+                log("ended a mind that had stopped answering")
+        except psutil.Error:
+            pass
+
+
 def start_mind():
     if is_prod():
+        end_stuck_mind()
         subprocess.run(["schtasks", "/Run", "/TN", "AVI mind"], capture_output=True)
         log("started the mind (its own account)")
         return
@@ -152,8 +166,9 @@ def soak_row():
             line = " ".join(p.info["cmdline"] or [])
             for name, word in (("body", "dashboard"), ("mind", "mind.py")):
                 if word in line and p.info["memory_info"]:
-                    row["mb"][name] = max(row["mb"].get(name, 0),
-                                          round(p.info["memory_info"].rss / 1e6))
+                    # Windows trims rss when idle, which would hide a leak.
+                    used = getattr(p.info["memory_info"], "private", p.info["memory_info"].rss)
+                    row["mb"][name] = max(row["mb"].get(name, 0), round(used / 1e6))
         except (psutil.Error, TypeError):
             pass
     return row
