@@ -250,6 +250,11 @@ class Thinking(Base):
         m.tick()
         self.assertEqual(self.body.said, ["one"])
 
+    def test_it_can_not_be_crashed_by_what_a_model_writes(self):
+        """Windows' default stdout encoding has no U+2011, and a thought's text is printed."""
+        source = (HOME / "mind.py").read_text(encoding="utf-8")
+        self.assertIn('sys.stdout.reconfigure(encoding="utf-8", errors="replace")', source)
+
     def test_a_script_left_for_it_runs_once_as_itself(self):
         m = self.mind([_calls(("wait", {"minutes": 60}))])
         folder = Path(self.dir) / "run_once"

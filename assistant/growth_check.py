@@ -1,6 +1,6 @@
 """Can AVI grow? Runs as its account through run_once, in a scratch home: asked for
 something it can't do yet, it has to build a skill that works, then reuse it. Up to
-30 thoughts. Its voice and arm are recorded here, not used.
+24 thoughts. Its voice and arm are recorded here, not used.
 """
 import json
 import os
@@ -11,11 +11,12 @@ from pathlib import Path
 
 HOME = Path(r"C:\AVI\home")
 sys.path.insert(0, str(HOME))
-ASK = "what phase is the moon tonight?"
+ASK = "what phase is the moon tonight? I'll ask you this a lot, so set yourself up to answer it quickly"
+ASK_AGAIN = "what phase is the moon tonight?"
 
 
 class Sandbox:
-    def __init__(self, real, cap=30):
+    def __init__(self, real, cap=24):
         self.real, self.cap, self.calls, self.said = real, cap, 0, []
 
     def model(self, messages, tools=None, prefer=None):
@@ -55,15 +56,15 @@ def main():
     box = Sandbox(Body())
     m = mind_mod.Mind(box, Memory(":memory:"), scratch, log=lambda s: print("  " + s[:150], flush=True))
 
-    def ask():
+    def ask(words):
         before = box.calls
         m.state = box.state()
-        m.pending = [{"seq": 1, "ts": time.time(), "kind": "reply", "detail": {"text": ASK}}]
+        m.pending = [{"seq": 1, "ts": time.time(), "kind": "reply", "detail": {"text": words}}]
         m.think("reply", state_mod.features(m.state, m.memory_view()))
         return box.calls - before
-    first = ask()
+    first = ask(ASK)
     made = m.skills.words()
-    second = ask() if made else None
+    second = ask(ASK_AGAIN) if made else None
     print(f"first ask: {first} thoughts, skills made: {json.dumps(made)[:200]}")
     print(f"second ask: {second} thoughts")
     print(f"it said: {json.dumps(box.said)[:400]}")

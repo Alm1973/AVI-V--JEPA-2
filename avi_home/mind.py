@@ -142,7 +142,8 @@ class Mind:
         with open(out, "w") as f:
             try:
                 subprocess.run([sys.executable, script], stdout=f, stderr=subprocess.STDOUT,
-                               timeout=RUN_ONCE_S, cwd=self.home)
+                               timeout=RUN_ONCE_S, cwd=self.home,
+                               env={**os.environ, "PYTHONIOENCODING": "utf-8:replace"})
             except subprocess.TimeoutExpired:
                 f.write("timed out\n")
         os.replace(script, script[:-len(".running")] + ".done")
@@ -396,6 +397,8 @@ class Mind:
 
 
 def main():
+    # Windows' default encoding can't print what models write, like a U+2011 hyphen.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     home = HOME
     if "--home" in sys.argv:
         home = Path(sys.argv[sys.argv.index("--home") + 1])
