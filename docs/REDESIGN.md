@@ -102,17 +102,40 @@ while the lights are on.
 - **False belief is reported separately from accuracy**, as in the paper. Nothing becomes a
   fact (a name, a routine, a skill) without a confidence gate.
 
-## 7. Boundaries
+## 7. Boundaries, and the freedom design (approved 2026-10-31)
 
-- **No screen, app, file or browser access** for now (Shaurya, 2026-10-12). Maybe later.
-- Tools are whitelisted. No shell. The firmware limits and watchdog stay untouched.
-- Only text crosses to the cloud, never frames or audio. Face and hand data are stored as
-  vectors, never as images.
-- **No limit on how often AVI speaks up** (Shaurya, 2026-10-31): no daily cap and no minimum gap.
-  The redesign drops CLAUDE.md's 4-a-day and 45-minute gates. Speaking up is how it learns: every
-  time gets a reaction, and every reaction is a label. Its drive to learn should be strong, so it
-  should ask and try a lot. "Without being annoying" is now something it learns from his reactions,
-  not a number set in advance. A direct "stop" or "be quiet" is always obeyed.
+Only four things are fixed. Everything else is AVI's reason and experience.
+
+1. The arm's joint limits and the firmware watchdog.
+2. His off switch: "stop", an open palm, the dashboard, shutdown. AVI can't edit it.
+3. The goal: "Interact with Shaurya and help him in any way you can, without being annoying."
+4. Camera frames and raw audio stay on the MSI. Only text leaves.
+
+**Not built, whatever else is open:** copying itself to other computers, getting into devices or
+accounts nobody gave it, getting past CAPTCHAs, resisting shutdown.
+
+**No limit on how often AVI speaks up** (Shaurya, 2026-10-31): no daily cap, minimum gap or quiet
+hours. Speaking up is how it learns, and "without being annoying" is learned from his reactions.
+Its prompt reasons through worked examples, which it's free to outgrow.
+
+**Its own home.** The mind runs as a separate Windows account with shell, Python, files, web, email
+and self-made skills and connectors. The wall around it is the operating system's, checked by
+`assistant/wall_check.py`. Windows lets any account open the camera and mic unless told otherwise,
+so `scripts/remote/avi-lock-devices.ps1` denies them for that account. He runs that one.
+
+**Requests aren't routed by the nearest word** (his catch while testing): a plain request the quick
+rules read goes straight to the arm, and anything else goes to the mind, which can plan over steps
+and compose motion. Every performance is new unless he asks for the same one again.
+
+**Thoughts are the real limit.** The free tiers allow about 3 thoughts a minute per model and 200K
+tokens a day. Most thoughts carry only core tools (`tools.CORE`) and the rest open with `workshop`,
+which cut a third of each thought's cost.
+
+**Decision copy:** a small local model handles obvious moments and still sends a share to the full
+mind, so it can't quietly learn that waiting is always right.
+
+**The room model** (`perception/room_model.py`) must beat its null tests by 5% on later data, or it
+stays logging only. As of 2026-11-01, on 8 days of latents, it doesn't.
 
 ## 8. What stays, what goes
 
@@ -121,7 +144,7 @@ while the lights are on.
 | firmware v2, joint limits, measured speed (27 deg/s) | YOLO-World in any decision path |
 | remote ops: wake, sleep, deploy, task-ctl | hand-tuned OpenCV heuristics for presence |
 | Qwen2.5-VL-3B, demoted to the `look` tool | JEPA as a move *checker*: off since 2026-10-31, his call, it cost GPU and time (returns as JEPA-AC body model, later) |
-| `selfmodel.py` babbling, daily self-check | scripted behaviour selection (replaced by the loop + bandit) |
+| `selfmodel.py` babbling and self-check, now also the mind's `self_check` tool | scripted behaviour selection (replaced by the loop + bandit) |
 | gestures and chirps, as **tools** | |
 | the free LLM provider chain (spec section 8.2) | |
 

@@ -35,12 +35,20 @@ Shaurya is a high-school researcher. He wants short, to-the-point answers, with 
   - Files: `settings.py`, `vlm.py`, `change.py`, `detector.py`, `memory.py`, `observer.py`, `today.py`, `audit.py`, `test_observer.py`, `README.md`.
   - Its `README.md` explains how it works. Read it before changing anything.
 
+## 2b. How AVI is built now (redesign, approved 2026-10-31)
+
+- **The body** is the dashboard (`avi_bot/dashboard/server.py`), in his account, elevated. It owns the camera, arm, mic, speakers, model keys, the goal and his off switch. `avi_bot/body_api.py` on 127.0.0.1:8765 is the only door to the mind. Text and commands cross it, never frames or audio.
+- **The mind** (`avi_home/`) runs as the standard Windows account `avi` from `C:\\AVI\\home`, can change anything there, and has no tool whitelist. `scripts/mind.sh push` puts new code in its home during development. After launch the home is AVI's own.
+- **The watchdog** (`assistant/watchdog.py`) restarts the mind, saves its home outside its reach, rolls back a version that keeps dying, and logs `soak.jsonl`.
+- **Who answers him:** plain requests the quick rules read go straight to the arm. Everything else, including every dance and anything multi-step, goes to the mind. If it's down or out of thoughts, the old command brain answers instead.
+- **Checks:** `scripts/mind_check.py`, `recovery_check.py`, `stop_check.py`, `soak_report.py`, `assistant/wall_check.py`, `assistant/growth_check.py`.
+
 ## 3. Background: the Stage 1 notes (`BUILD_SPEC.md` replaces these where they differ)
 
 A desk robot that stays in one place, with no manipulation and no mobility. Camera and voice feed **one decision step**. It learns Shaurya's routines by watching, and learns facts from conversation. Perception runs locally on Qwen2.5-VL-3B. Conversation and planning now use a **free** cloud LLM, with text only (`BUILD_SPEC.md` section 8). Full design doc (Shaurya can open it, you can't): https://claude.ai/code/artifact/8880fcd3-b6c1-4108-8abc-48ccec42f90a
 
 **Stack:**
-- openWakeWord (CPU, Silero voice detection built in, custom "hey AVI" later)
+- faster-whisper tiny.en spots "hey AVI" (`avi_bot/hearing/ear.py`, CPU; openWakeWord was dropped)
 - faster-whisper small.en int8 (CPU)
 - Qwen2.5-VL-3B NF4 through Transformers (GPU)
 - YOLO-World `yolov8s-worldv2.pt` (GPU)
@@ -56,15 +64,9 @@ A desk robot that stays in one place, with no manipulation and no mobility. Came
 6. False belief (confident and wrong) is the worst error.
 7. Validate on real days, not synthetic data.
 
-**Each decision returns:** `say` + one `gesture` (look at you, look at object, perk up, nod, shake, rest) + at most one `action` from a whitelist (Kasa lamp, Windows media keys, timers and reminders, pre-approved apps). No shell commands.
+**Each decision returns:** `say` + one `gesture` (look at you, look at object, perk up, nod, shake, rest) + at most one `action` from a whitelist (Kasa lamp, Windows media keys, timers and reminders, pre-approved apps). No shell commands. The redesign's mind has no whitelist: these remain as starter tools for the short command path.
 
-**Speaking up on its own** needs all of these gates:
-- routine seen on at least 6 of the last 10 matching days
-- VLM score of at least 0.8
-- at most 4 remarks a day, at least 45 minutes apart
-- quiet hours 22:00–07:00
-- nothing in the first 25 minutes of a work session
-- no other speech heard (a call or conversation)
+**Speaking up on its own** has no gates, caps or quiet hours (Shaurya, 2026-10-31). AVI reasons about when to speak and learns from his reactions. See `docs/REDESIGN.md`, section 7.
 
 **Roadmap:**
 
@@ -72,7 +74,7 @@ A desk robot that stays in one place, with no manipulation and no mobility. Came
 |---|---|---|
 | 1 | Hardware + voice loop | wake word → STT → reply → Piper works 9 of 10 times |
 | 2 | Seeing + talking together | answers "what's this?" correctly on 8 of 10 desk objects |
-| 3 | Actions | each action works by voice, and requests outside the whitelist are refused |
+| 3 | Actions | each action works by voice |
 | 4 | Observation logging (**do first**) | at least 80% agreement with Shaurya's labels on 100 audit thumbnails |
 | 5 | Routines + memory | needs about 2 weeks of logs; beats a "same as yesterday" guess on held-out time slots |
 | 6 | Speaking up + feedback | at least half of suggestions accepted over a week |
