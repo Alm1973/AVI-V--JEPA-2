@@ -381,7 +381,7 @@ class Mind:
                 break
             messages.append({"role": "assistant", "content": message.get("content") or "",
                              "tool_calls": calls})
-            spoke = False
+            spoke, tried = False, False
             for call in calls:
                 name = call["function"]["name"]
                 if name not in tools_mod.CORE_NAMES or name == "workshop":
@@ -406,11 +406,15 @@ class Mind:
                     out = self.tools.run(name, args)
                     self.log(f"  -> {str(out)[:120]}")
                     said_any = said_any or name in tools_mod.SPOKEN
+                    tried = tried or name != "wait"
                     if name in tools_mod.SPOKEN and not args.get("keep_going"):
                         spoke = True
                 messages.append({"role": "tool", "tool_call_id": call.get("id"),
                                  "content": out})
-            if self.waited or self.restart_wanted or spoke:
+            # A `wait` next to a tool, with his words unanswered, must not throw away
+            # what the tool found: he's still waiting to hear it.
+            holding = self.waited and hurry and tried and not said_any
+            if (self.waited and not holding) or self.restart_wanted or spoke:
                 break
         if not self.waited and not ended.startswith(("budget", "provider")):
             self.next_think = self.clock() + CHECK_IN_MIN * 60.0

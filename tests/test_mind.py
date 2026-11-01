@@ -499,6 +499,27 @@ class WhatItSaid(Base):
         m.pending = [{"kind": "reply", "ts": BASE, "detail": {"text": "yeah go ahead"}}]
         self.assertNotIn("right after you said", self.context(m))
 
+    def test_a_wait_beside_a_tool_does_not_throw_away_what_he_asked_for(self):
+        self.body = FakeBody([
+            _calls(("wait", {"minutes": 30}), ("get_schedule", {"day": "today"})),
+            _calls(("say", {"text": "Chemistry at ten."}))])
+        m = mind_mod.Mind(self.body, self.memory, self.dir, clock=lambda: self.now[0],
+                          sleep=lambda s: None, log=lambda m: None)
+        m.seen_bus = True
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "yeah go ahead"}})
+        m.tick()
+        self.assertEqual(self.body.said, ["Chemistry at ten."])
+        self.assertEqual(m.next_think, BASE + 30 * 60)
+
+    def test_a_lone_wait_still_ends_a_thought_even_for_his_words(self):
+        m = self.mind([_calls(("wait", {"minutes": 30}))])
+        m.seen_bus = True
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "no thanks"}})
+        m.tick()
+        self.assertEqual(len(self.body.seen), 1)
+
     def test_the_prompt_does_not_tell_it_how_to_phrase_things(self):
         text = (HOME / "prompt.md").read_text()
         for leak in ("no announcement", "no reply", "chat assistant", "chit-chat"):
