@@ -83,7 +83,7 @@ class FakeBody:
     def vectors(self, kind, since=0.0, limit=500):
         return []
 
-    def model(self, messages, tools=None, prefer=None):
+    def model(self, messages, tools=None):
         self.seen.append(json.loads(json.dumps(messages)))
         return self.replies.pop(0) if self.replies else _text("nothing to do")
 
@@ -149,7 +149,7 @@ class Thinking(Base):
         m = self.mind([_calls(("wait", {"minutes": 5}))])
         seen = []
         model = self.body.model
-        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        self.body.model = lambda msgs, tools=None: (seen.append(tools), model(msgs, tools))[1]
         m.tick()
         self.assertEqual(seen, [tools_mod.CORE])
 
@@ -157,7 +157,7 @@ class Thinking(Base):
         m = self.mind([_calls(("workshop", {})), _calls(("wait", {"minutes": 5}))])
         seen = []
         model = self.body.model
-        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        self.body.model = lambda msgs, tools=None: (seen.append(tools), model(msgs, tools))[1]
         m.tick()
         self.assertEqual(seen, [tools_mod.CORE, tools_mod.SCHEMAS])
 

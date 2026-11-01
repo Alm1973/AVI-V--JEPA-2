@@ -20,7 +20,7 @@ sys.path.insert(0, str(HOME))
 import outcomes as outcomes_mod                       # noqa: E402
 import state as state_mod                             # noqa: E402
 import tools as tools_mod                             # noqa: E402
-from body import Body, BodyError                      # noqa: E402
+from body import MODELS, Body, BodyError              # noqa: E402,F401
 from connectors import Connectors                     # noqa: E402
 from learn import helps, reflect as reflect_mod       # noqa: E402
 from memory import Memory                             # noqa: E402
@@ -36,8 +36,6 @@ QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
                 "woke_me", "learned_decoy", "mind_note")
 # His own words and his off switch. No `wait` can drop these: it's how he reaches it.
 ALWAYS_WAKE = ("reply", "stopped")
-# The models it would rather think with, best first. Each has its own free allowance.
-MODELS = ("openrouter", "openrouter-super", "groq-120b", "groq-qwen", "groq")
 RUN_ONCE_S = 900.0
 THINK_RETRIES = 2
 RETRY_S = 20.0
@@ -300,7 +298,7 @@ class Mind:
         acted, steps, ended, retries = False, 0, "done", 0
         schemas = tools_mod.CORE
         while True:
-            reply = self.body.model(self.trim(messages), schemas, prefer=MODELS)
+            reply = self.body.model(self.trim(messages), schemas)
             steps += 1
             if "error" in reply:
                 why = str(reply.get("why") or "")

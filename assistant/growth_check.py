@@ -19,11 +19,11 @@ class Sandbox:
     def __init__(self, real, cap=24):
         self.real, self.cap, self.calls, self.said = real, cap, 0, []
 
-    def model(self, messages, tools=None, prefer=None):
+    def model(self, messages, tools=None):
         self.calls += 1
         if self.calls > self.cap:
             return {"error": "the check's cap"}
-        return self.real.model(messages, tools, prefer=prefer)
+        return self.real.model(messages, tools)
 
     def tools(self):
         return self.real.tools()

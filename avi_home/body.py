@@ -4,6 +4,8 @@ import urllib.error
 import urllib.request
 
 BASE = "http://127.0.0.1:8765"
+# The models it would rather think with, best first. Each has its own free allowance.
+MODELS = ("openrouter", "openrouter-super", "groq-120b", "groq-qwen", "groq")
 
 
 class BodyError(Exception):
@@ -63,7 +65,7 @@ class Body:
     def self_check(self):
         return self._call("/self_check", {}, timeout=180.0)
 
-    def model(self, messages, tools=None, prefer=None):
+    def model(self, messages, tools=None, prefer=MODELS):
         return self._call("/model", {"messages": messages, "tools": tools,
                                      "prefer": list(prefer or ())}, timeout=120.0)
 
