@@ -295,6 +295,12 @@ class Talking(unittest.TestCase):
 
 
 class Preferring(unittest.TestCase):
+    def test_every_openrouter_model_is_free(self):
+        """A paid slug here would spend his money without anyone deciding to."""
+        for name, url, model, _, _ in P.CHAIN:
+            if name.startswith("openrouter"):
+                self.assertTrue(model.endswith(":free"), model)
+
     def test_the_mind_can_choose_which_model_goes_first(self):
         asked = []
 

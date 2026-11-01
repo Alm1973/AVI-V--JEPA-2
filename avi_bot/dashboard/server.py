@@ -788,8 +788,8 @@ class Arm:
             return {"said": False, "why": "speech is switched off"}
         sched = getattr(host._brain, "scheduler", None)
         if sched is not None and sched.muted():
-            # He told it to be quiet, or to sleep, or that a guest is here.
-            return {"said": False, "why": "he asked for quiet"}
+            # Quiet, asleep or guest mode. The mind may have chosen it itself.
+            return {"said": False, "why": "quiet mode is on: robot wake ends it, if he didn't ask for it"}
         self.note(f"AVI says: {text}")
         return {"said": bool(host.speaker.say(text))}
 

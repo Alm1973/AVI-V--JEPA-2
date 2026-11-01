@@ -37,7 +37,7 @@ QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
 # His own words and his off switch. No `wait` can drop these: it's how he reaches it.
 ALWAYS_WAKE = ("reply", "stopped")
 # The models it would rather think with, best first. Each has its own free allowance.
-MODELS = ("groq-120b", "groq-qwen", "groq")
+MODELS = ("openrouter", "openrouter-super", "groq-120b", "groq-qwen", "groq")
 RUN_ONCE_S = 900.0
 THINK_RETRIES = 2
 RETRY_S = 20.0

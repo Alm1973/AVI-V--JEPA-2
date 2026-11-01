@@ -57,7 +57,7 @@ def describe(state, extra=None):
     if state.get("view") and state["view"] != "his chair":
         bits.append(f"camera pointed {state['view']}, so you can't see his chair")
     if state.get("muted"):
-        bits.append("he asked for quiet")
+        bits.append("quiet mode is on")
     if state.get("speech_on") is False:
         bits.append("your voice is switched off")
     pose = state.get("pose")
