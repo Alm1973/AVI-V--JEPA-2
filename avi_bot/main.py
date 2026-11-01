@@ -488,7 +488,7 @@ class Avi:
 
         if self.background:
             import threading
-            threading.Thread(target=run, daemon=True).start()
+            threading.Thread(target=run, name="move-steps", daemon=True).start()
         else:
             run()
         return None, {"steps": len(steps), "seconds": round(sum(holds), 1)}
@@ -581,7 +581,7 @@ class Avi:
 
         if self.background:
             import threading
-            threading.Thread(target=run, daemon=True).start()
+            threading.Thread(target=run, name="perform", daemon=True).start()
         else:
             run()
         return None, {"performing": name, "made": made, "idea": idea,

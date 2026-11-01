@@ -32,5 +32,38 @@ class Handler(unittest.TestCase):
         self.assertEqual(bad, [], "use `arm.` inside Handler")
 
 
+def handler_class():
+    for cls in ast.walk(ast.parse(SRC.read_text())):
+        if isinstance(cls, ast.ClassDef) and cls.name == "Handler":
+            return cls
+
+
+def method(cls, name):
+    return next(n for n in cls.body
+                if isinstance(n, ast.FunctionDef) and n.name == name)
+
+
+class Threads(unittest.TestCase):
+    def test_a_silent_connection_times_out(self):
+        """No timeout = a viewer that vanished holds its thread for good."""
+        assigned = {t.id for n in handler_class().body
+                    if isinstance(n, ast.Assign)
+                    for t in n.targets if isinstance(t, ast.Name)}
+        self.assertIn("timeout", assigned)
+
+    def test_the_thread_count_is_behind_the_same_guard(self):
+        get = method(handler_class(), "do_GET")
+        first = get.body[0]
+        self.assertIn("_refused", ast.dump(first))
+        self.assertIn("/threads", ast.get_source_segment(SRC.read_text(), get))
+
+    def test_a_stream_ends_on_any_dead_viewer(self):
+        """Windows says aborted, not reset; a stalled peer says timed out."""
+        stream = method(handler_class(), "stream")
+        caught = [ast.unparse(h.type) for n in ast.walk(stream)
+                  if isinstance(n, ast.ExceptHandler) for h in [n] if h.type]
+        self.assertIn("OSError", caught)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PORT = 8765
+# A connection silent this long is dropped. Each connection holds a thread, and
+# a client that vanished without closing it would hold that thread for good.
+HANDLER_TIMEOUT_S = 60.0
 GOAL = ("Interact with Shaurya and help him in any way you can, "
         "without being annoying.")
 # Thoughts held back so his own commands still work when the day runs out.
@@ -352,6 +355,7 @@ class API:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = HANDLER_TIMEOUT_S
 
             def log_message(self, fmt, *a):
                 pass
@@ -387,7 +391,8 @@ class API:
 
         srv = QuietServer((host, port), Handler)
         srv.daemon_threads = True
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, name="body-api",
+                         daemon=True).start()
         return srv
 
 

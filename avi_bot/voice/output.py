@@ -146,11 +146,11 @@ class Speaker:
     def say_later(self, text):
         """Speak without holding up the caller (an HTTP reply, a tick)."""
         threading.Thread(target=self._safely, args=(self.say, text),
-                         daemon=True).start()
+                         name="say-later", daemon=True).start()
 
     def chirp_later(self, emotion):
         threading.Thread(target=self._safely, args=(self.chirp, emotion),
-                         daemon=True).start()
+                         name="chirp-later", daemon=True).start()
 
     def _safely(self, fn, arg):
         try:
