@@ -317,6 +317,27 @@ class Thinking(Base):
         m.tick()
         self.assertEqual(self.body.tool_calls, [("nudge", {"direction": "up"})])
 
+    def test_an_answer_written_as_text_is_still_spoken_to_him(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.tick()
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "how are you"}})
+        self.body.replies.append(_text("I'm **doing** well."))
+        m.tick()
+        self.assertEqual(self.body.said, ["I'm doing well."])
+
+    def test_text_nobody_asked_for_stays_a_private_thought(self):
+        m = self.mind([_text("Nothing to do right now.")])
+        m.tick()
+        self.assertEqual(self.body.said, [])
+
+    def test_it_does_not_say_it_twice(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.tick()
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "how are you"}})
+        self.body.replies.extend([_calls(("say", {"text": "Good.", "keep_going": True})), _text("All done.")])
+        m.tick()
+        self.assertEqual(self.body.said, ["Good."])
+
     def test_it_can_keep_going_after_speaking(self):
         m = self.mind([_calls(("say", {"text": "one", "keep_going": True})),
                        _calls(("wait", {"minutes": 5}))])

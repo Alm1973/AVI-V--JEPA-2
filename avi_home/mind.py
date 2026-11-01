@@ -8,6 +8,7 @@ goal and his off switch; everything in this folder is AVI's to change.
 import difflib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -295,7 +296,7 @@ class Mind:
                     {"role": "user", "content": self.context(trigger, features)}]
         woke_for, self.pending = self.pending, []
         self.waited = False
-        acted, steps, ended, retries = False, 0, "done", 0
+        acted, steps, ended, retries, said_any = False, 0, "done", 0, False
         schemas = tools_mod.CORE
         while True:
             reply = self.body.model(self.trim(messages), schemas)
@@ -325,6 +326,14 @@ class Mind:
                 note = (message.get("content") or "").strip()
                 if note:
                     self.log(f"thought: {note[:200]}")
+                if note and not said_any and any(e["kind"] == "reply" for e in woke_for):
+                    # He spoke to it and it answered in text, which goes nowhere.
+                    # Stronger models do this. He shouldn't get silence for it.
+                    words = re.sub(r"[*_`#]+", "", note)
+                    self.memory.action("say", json.dumps({"text": words})[:400],
+                                       situation=features, trigger=trigger)
+                    acted = True
+                    self.log(f"  -> said it: {self.tools.run('say', {'text': words})[:80]}")
                 break
             messages.append({"role": "assistant", "content": message.get("content") or "",
                              "tool_calls": calls})
@@ -352,6 +361,7 @@ class Mind:
                     self.log(f"{name} {json.dumps(args)[:160]}")
                     out = self.tools.run(name, args)
                     self.log(f"  -> {str(out)[:120]}")
+                    said_any = said_any or name in tools_mod.SPOKEN
                     if name in tools_mod.SPOKEN and not args.get("keep_going"):
                         spoke = True
                 messages.append({"role": "tool", "tool_call_id": call.get("id"),

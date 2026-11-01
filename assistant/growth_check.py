@@ -4,6 +4,7 @@ something it can't do yet, it has to build a skill that works, then reuse it. Up
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -70,6 +71,8 @@ def main():
     print(f"it said: {json.dumps(box.said)[:400]}")
     ok = bool(made) and second is not None and second < first
     print(f"{'PASS' if ok else 'FAIL'}  it built something and the second time took less")
+    print("(Whether the answer was right isn't graded here: read it.)")
+    shutil.rmtree(scratch, ignore_errors=True)
     return 0
 
 
