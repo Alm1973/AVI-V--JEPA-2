@@ -76,6 +76,7 @@ from avi_bot.motion import body as body_mod                      # noqa: E402
 from avi_bot import birth as birth_mod                             # noqa: E402
 from avi_bot.perception import room_model as room_mod             # noqa: E402
 from avi_bot.perception import selfmodel as selfmodel_mod          # noqa: E402
+from avi_bot.perception import feel as feel_mod                    # noqa: E402
 from avi_bot.perception import spatial as spatial_mod             # noqa: E402
 from avi_bot.perception import observations as observations_mod   # noqa: E402
 from avi_bot.motion import backlash as backlash_mod               # noqa: E402
@@ -252,6 +253,14 @@ class Arm:
         self.vlm = None
         self._vlm_lock = threading.Lock()
         self.desk = desk_mod.DeskLog(self.store_path(desk_mod.PROFILES))
+        # Whether its moves move the picture the way the 3D model says (feel_loop).
+        try:
+            felt_body = body_mod.load()
+        except Exception:
+            felt_body = None
+        self.feel = feel_mod.Feel(felt_body)
+        self.feel_ran_at = 0.0
+        self.feel_said = False
         self.load_roommap()
         # Live-tunable, so a value can be changed and watched without a push
         # and a restart. Chasing a confidence floor through a deploy cycle each
@@ -620,6 +629,75 @@ class Arm:
             except Exception as exc:
                 self.note(f"self-check loop: {exc!r}")
 
+    def feel_loop(self, latest, deadline, hz=5.0):
+        """A background sense of its own movement (perception/feel.py). The
+        servos report nothing, and with the power off moves still reported
+        fine; the camera is the only thing that can tell. About 5 times a
+        second it notes the pose and the latest picture, and after a move has
+        finished and settled it asks ORB, on the CPU, whether the picture slid
+        the way the body model says. It never moves, holds or waits for the
+        arm, and a failure is said once."""
+        if self.feel.body is None:
+            self.note("move feel: no body model, so it stays off")
+            return
+        watch = feel_mod.Watch(speed_deg_s=self.config.achievable)
+        while not self.stop.is_set() and time.time() < deadline:
+            time.sleep(1.0 / hz)
+            try:
+                self.feel_step(watch, latest)
+            except Exception as exc:
+                watch.reset()
+                self.feel_say(f"move feel: {exc!r}")
+
+    def feel_say(self, what):
+        """Once. A loop at 5 Hz that fails the same way fills the log."""
+        if not self.feel_said:
+            self.feel_said = True
+            self.note(what + " (said once)")
+
+    def feel_step(self, watch, latest):
+        # A survey, babbling and the self-check hold survey_lock: they move the
+        # arm on purpose and measure it themselves. Only looked at, never taken.
+        if self.paused.is_set() or self.survey_lock.locked():
+            watch.reset()
+            return
+        jpeg, seq = latest.get_after(-1, timeout=0.2)
+        # A copy, not snapshot(): the arm's lock is never taken here.
+        pair = watch.poll(time.time(), dict(self.target), self.engine.busy(),
+                          self.sent, (jpeg, seq))
+        if pair is not None:
+            self.feel_measure(*pair)
+
+    def feel_measure(self, before, after):
+        """One finished move: (pose, picture) before and after."""
+        (p0, s0), (p1, s1) = before, after
+        now = time.time()
+        measured, why = None, "too small"
+        if self.feel.worth(p0, p1):
+            if now - self.feel_ran_at < feel_mod.MIN_GAP_S:
+                return
+            self.feel_ran_at = now
+            measured, why = feel_mod.slide(s0, s1, _felt_decode,
+                                           horizon_mod.register)
+        row = self.feel.add(p0, p1, measured, why=why, at=now)
+        if row is None:
+            return
+        try:
+            feel_mod.log_row(self.store_path(
+                {"dev": "felt-moves-dev.jsonl", "live": "felt-moves.jsonl"}),
+                row, p0, p1)
+        except Exception as exc:
+            self.feel_say(f"move feel could not write its log: {exc!r}")
+        if row["event"] == "arm_not_moving":
+            n = self.feel.dead_run
+            said = f"the last {n} moves didn't move the picture"
+            self.bus.publish("arm_not_moving", {"moves": n, "why": said})
+            self.note("move feel: the arm doesn't seem to be moving: " + said)
+        elif row["event"] == "arm_moving_again":
+            self.bus.publish("arm_moving_again",
+                             {"why": "a move moved the picture again"})
+            self.note("move feel: the picture moves with the arm again")
+
     def view_now(self):
         """What the wrist camera holds: (label, at the seat?). The label names
         a held view, because a poster's box only means something in the view
@@ -771,6 +849,7 @@ class Arm:
                              "clearance_cm": round(model.clearance(pose) * 100)}
         except Exception:
             pass
+        out["feel"] = self.feel.brief()
         host = getattr(self, "brain_host", None)
         if host is not None:
             brain = host._brain
@@ -1289,6 +1368,7 @@ class Arm:
                 "hearing": (getattr(self, "hearing", None) or {}).get("state"),
                 "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30),
                 "arm": self.link_status(), "moving": self.engine.busy(),
+                "feel": self.feel.summary(),
                 "held_s": round(max(0.0, self.engine.held_until - now))}
 
     def did_today(self):
@@ -2440,6 +2520,10 @@ micSetup();
     }
     if (a.last) bits.push("Last: " + a.last.kind + " " + ago(a.now, a.last.ts) + ".");
     bits.push("Hearing " + (a.hearing || "off") + ", senses " + (a.senses ? "ok" : "off") + ", arm " + a.arm + ".");
+    const f = a.feel;
+    if (f && f.judged) bits.push("Move check: " + f.agreed + " of " + f.judged + " agree.");
+    else if (f && f.cant_tell) bits.push("Move check: can't tell yet (dark, or nothing to see).");
+    if (f && f.not_moving) bits.unshift("Warning: AVI's arm doesn't seem to be moving. The last " + f.dead_run + " moves didn't change the camera picture.");
     if (a.held_s > 0) bits.unshift("Stopped: AVI stays still and quiet for " + Math.ceil(a.held_s / 60) + " more min, or until you talk to it.");
     el("avi-line").textContent = bits.join(" ");
     el("avi-resume").hidden = !(a.held_s > 0);
@@ -3674,6 +3758,17 @@ def _settle(latest, timeout=2.5):
         f, seq["s"] = _frame(latest, after=seq["s"])
         return f
     return look_check_mod.wait_still(next_frame, timeout=timeout)
+
+
+def _felt_decode(jpeg):
+    """A frame as a grey picture no wider than ORB works on (perception/feel)."""
+    import cv2
+    import numpy as np
+    g = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if g is not None and g.shape[1] > feel_mod.ORB_WIDTH:
+        k = feel_mod.ORB_WIDTH / float(g.shape[1])
+        g = cv2.resize(g, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    return g
 
 
 def _quietly(arm, fn, what):
@@ -5227,6 +5322,8 @@ def main():
                      name="seat", daemon=True).start()
     threading.Thread(target=arm.selfcheck_loop, args=(latest, deadline),
                      name="selfcheck", daemon=True).start()
+    threading.Thread(target=arm.feel_loop, args=(latest, deadline),
+                     name="feel", daemon=True).start()
     arm.latest = latest
     brain = arm.make_brain_host(latest)
     threading.Thread(target=brain.loop, args=(deadline,),
