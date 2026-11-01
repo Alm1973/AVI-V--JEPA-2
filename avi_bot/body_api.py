@@ -32,6 +32,9 @@ GOAL = ("Interact with Shaurya and help him in any way you can, "
 # His commands come first; this is the body's bookkeeping, not AVI's behaviour.
 RESERVE_THOUGHTS = 20
 MIND_STALE_S = 90.0       # no heartbeat this long = the mind isn't running
+# Robot tools that only read something: not worth listing in what AVI did today.
+QUIET_ROBOT = ("robot_status", "get_time", "list_timers", "what_do_you_know",
+               "focus_status", "get_schedule")
 # A thought's size, measured 2026-10-08, until real usage replaces it.
 TOKENS_PER_THOUGHT = 2600
 # Groq's free tier, per model (console.groq.com/docs/rate-limits, 2026-10-31).
@@ -287,10 +290,16 @@ class API:
             if out.get("said"):
                 self.mind.said_last = True
                 self.bus.publish("avi_said", {"text": text})
+                self.feed.add("said", text)
             return out
         if path == "/tool":
-            return self.body["tool"](str(body.get("name") or ""),
-                                     body.get("args") or {})
+            name = str(body.get("name") or "")
+            if name not in QUIET_ROBOT:
+                self.feed.add("robot", f"{name} {json.dumps(body.get('args') or {})}")
+            return self.body["tool"](name, body.get("args") or {})
+        if path == "/curves":
+            self.body["save_curves"](body.get("rows") or [])
+            return {"ok": True}
         if path == "/look":
             return self.body["look"](str(body.get("question") or ""))
         if path == "/self_check":

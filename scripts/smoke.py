@@ -37,6 +37,9 @@ def main(argv):
         if not ok:
             fails.append(name)
 
+    a = json.load(urllib.request.urlopen(HOST + "/avi", timeout=20))
+    check("mind running", a["mind"]["alive"] or not a["enabled"], str(a["mind"].get("beat_s")))
+    check("senses", a["senses"])
     h = post("/health")
     check("health", h.get("summary") == "all running", h.get("summary", ""))
     if "voice" in h:

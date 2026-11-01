@@ -855,7 +855,7 @@ class Arm:
             "state": self.body_state, "say": self.body_say,
             "tool": self.body_tool, "tools": self.body_tools,
             "look": self.body_look, "vectors": self.body_vectors,
-            "self_check": self.body_self_check,
+            "self_check": self.body_self_check, "save_curves": self.save_curves,
             "chain": brain.chain, "thinking": thinking,
         }, bus=self.bus, mind=self.mind, feed=self.feed)
         self.body_api = api
@@ -1220,6 +1220,40 @@ class Arm:
             return
         if host is not None:
             host.ask(text)
+
+    def avi_status(self):
+        """Is AVI okay? For the line at the top of the page."""
+        thinking = getattr(self, "thinking", None)
+        left = thinking.left() if thinking is not None else {}
+        loop = self.senses
+        now = time.time()
+        latest = self.feed.latest(1)
+        return {"mind": self.mind.status(), "enabled": self.mind_enabled(),
+                "thoughts_left": left.get("thoughts_left"),
+                "used_today": left.get("used_today"),
+                "reserved": body_api_mod.RESERVE_THOUGHTS,
+                "last": latest[-1] if latest else None, "now": now,
+                "hearing": (getattr(self, "hearing", None) or {}).get("state"),
+                "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30),
+                "arm": self.link_status(), "moving": self.engine.busy()}
+
+    def did_today(self):
+        start = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
+        return [i for i in self.feed.latest(500) if i["ts"] >= start]
+
+    def curves_path(self):
+        return self.store_path({"dev": "avi-curves-dev.json", "live": "avi-curves.json"})
+
+    def save_curves(self, rows):
+        with open(self.curves_path(), "w") as f:
+            json.dump(rows, f)
+
+    def load_curves(self):
+        try:
+            with open(self.curves_path()) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return []
 
     def mind_can_think(self):
         thinking = getattr(self, "thinking", None)
@@ -1713,6 +1747,15 @@ PAGE = b"""<!doctype html>
 </style></head>
 <body>
  <h1>AVI <span id="sub"></span></h1>
+ <div id="avi" style="border:1px solid #2a2a30;border-radius:10px;padding:10px 12px;margin:0 0 12px">
+  <div id="avi-line" style="margin-bottom:8px">Checking on AVI...</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+   <button id="avi-stop" style="background:#b91c1c;color:#fff;border:0;border-radius:8px;padding:10px 26px;font-size:16px;font-weight:700">STOP</button>
+   <button id="avi-mind" style="border-radius:8px;padding:10px 14px"></button>
+  </div>
+  <details style="margin-top:8px"><summary>What AVI did today</summary><div id="avi-did" style="font-size:13px;max-height:320px;overflow:auto;overflow-wrap:anywhere"></div></details>
+  <details style="margin-top:4px"><summary>What it's learning</summary><div id="avi-curves" style="font-size:13px;overflow-x:auto"></div></details>
+ </div>
  <div id="link"></div>
  <div class="cols">
   <div class="cam">
@@ -2235,6 +2278,65 @@ loadSettings();
 paintHealth();
 micSetup();
 </script>
+<script>
+(function () {
+  const el = id => document.getElementById(id);
+  const ago = (now, ts) => { const s = Math.max(0, now - ts);
+    return s < 90 ? Math.round(s) + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago"
+                  : (s / 3600).toFixed(1) + " h ago"; };
+  let on = true;
+  async function line() {
+    let a;
+    try { a = await (await fetch("/avi")).json(); }
+    catch (e) { el("avi-line").textContent = "Can't reach AVI's body."; return; }
+    on = a.enabled;
+    const bits = [];
+    if (!a.enabled) bits.push("AVI's mind is off.");
+    else if (!a.mind.alive) bits.push("AVI's mind isn't running. The watchdog should restart it soon.");
+    else bits.push("AVI's mind is running, last checked in " + a.mind.beat_s + " s ago.");
+    if (a.thoughts_left !== null) {
+      bits.push(a.thoughts_left <= a.reserved
+        ? "Out of thoughts for today, so only simple commands work."
+        : a.thoughts_left + " thoughts left today, " + a.used_today + " used.");
+    }
+    if (a.last) bits.push("Last: " + a.last.kind + " " + ago(a.now, a.last.ts) + ".");
+    bits.push("Hearing " + (a.hearing || "off") + ", senses " + (a.senses ? "ok" : "off") + ", arm " + a.arm + ".");
+    el("avi-line").textContent = bits.join(" ");
+    el("avi-mind").textContent = a.enabled ? "Turn AVI's mind off" : "Turn AVI's mind on";
+  }
+  async function did() {
+    const r = await (await fetch("/did")).json();
+    const box = el("avi-did"); box.textContent = "";
+    if (!r.items.length) { box.textContent = "Nothing yet today."; return; }
+    for (const i of r.items.slice().reverse()) {
+      const d = document.createElement("div");
+      d.textContent = new Date(i.ts * 1000).toLocaleTimeString() + "  " + i.kind + ": " + i.text;
+      box.append(d);
+    }
+  }
+  async function curves() {
+    const r = await (await fetch("/curves")).json();
+    const box = el("avi-curves"); box.textContent = "";
+    if (!r.rows.length) { box.textContent = "Nothing measured yet. It reports after its first nightly reflection."; return; }
+    const last = {}; for (const c of r.rows) (last[c.name] = last[c.name] || []).push(c);
+    for (const name of Object.keys(last)) {
+      const rows = last[name], c = rows[rows.length - 1], d = document.createElement("div");
+      d.textContent = name + ": " + c.value + (c.baseline !== null ? " (baseline " + c.baseline + ")" : "")
+        + ", " + rows.length + " measurements";
+      box.append(d);
+    }
+  }
+  el("avi-stop").onclick = async () => {
+    const r = await (await fetch("/halt", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})).json();
+    el("avi-line").textContent = "Stopped in " + r.ms + " ms."; };
+  el("avi-mind").onclick = async () => {
+    await fetch("/mind", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({on: !on})});
+    line(); };
+  document.querySelector("#avi details").addEventListener("toggle", did);
+  document.querySelectorAll("#avi details")[1].addEventListener("toggle", curves);
+  line(); setInterval(line, 5000);
+})();
+</script>
 </body></html>
 """
 
@@ -2360,6 +2462,12 @@ def make_handler(st):
                 self.send_header("Pragma", "no-cache")
                 self.end_headers()
                 self.wfile.write(PAGE_OUT)
+            elif self.path == "/avi":
+                self._json(arm.avi_status())
+            elif self.path == "/did":
+                self._json({"items": arm.did_today()})
+            elif self.path == "/curves":
+                self._json({"rows": arm.load_curves()})
             elif self.path == "/state":
                 self._json(self._state())
             elif self.path == "/stream.mjpg":
@@ -2452,6 +2560,11 @@ def make_handler(st):
                 arm.note("tuned " + " ".join(f"{k}={arm.tune[k]}"
                                              for k in sorted(body or {})))
                 self._json({"ok": True, "tune": arm.tune})
+            elif self.path == "/halt":
+                self._json(arm.halt("the dashboard"))
+            elif self.path == "/mind":
+                arm.set_mind_enabled(bool(body.get("on")))
+                self._json({"on": arm.mind_enabled()})
             elif self.path == "/reset_counts":
                 arm.track_hits = arm.track_misses = 0
                 arm.rejector.rejected = arm.rejector.accepted = 0

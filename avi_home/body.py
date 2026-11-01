@@ -57,6 +57,9 @@ class Body:
     def look(self, question):
         return self._call("/look", {"question": question}, timeout=180.0)
 
+    def curves(self, rows):
+        return self._call("/curves", {"rows": rows}, timeout=10.0)
+
     def self_check(self):
         return self._call("/self_check", {}, timeout=180.0)
 

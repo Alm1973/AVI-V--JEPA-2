@@ -8,7 +8,9 @@ goal and his off switch; everything in this folder is AVI's to change.
 import difflib
 import json
 import os
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -36,6 +38,7 @@ QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
 ALWAYS_WAKE = ("reply", "stopped")
 # The models it would rather think with, best first. Each has its own free allowance.
 MODELS = ("groq-120b", "groq-qwen", "groq")
+RUN_ONCE_S = 900.0
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 MAIL_CHECK_S = 300.0        # how often to look for new mail, once it has an account
 
@@ -115,6 +118,30 @@ class Mind:
             self.pending.append(ev)
         self.memory.put("mail_seen", sorted(self.mail_seen)[-500:])
 
+    def run_once(self):
+        """A script left in run_once/ runs once, as this account. It's how the body's
+        checks find out what this account can and can't reach."""
+        folder = os.path.join(self.home, "run_once")
+        try:
+            names = [n for n in os.listdir(folder) if n.endswith(".py")]
+        except OSError:
+            return
+        for name in names:
+            path = os.path.join(folder, name)
+            running = path + ".running"
+            os.replace(path, running)
+            threading.Thread(target=self._run_script, args=(running, path[:-3] + ".out"),
+                             daemon=True).start()
+
+    def _run_script(self, script, out):
+        with open(out, "w") as f:
+            try:
+                subprocess.run([sys.executable, script], stdout=f, stderr=subprocess.STDOUT,
+                               timeout=RUN_ONCE_S, cwd=self.home)
+            except subprocess.TimeoutExpired:
+                f.write("timed out\n")
+        os.replace(script, script[:-len(".running")] + ".done")
+
     def echoes_him(self, text):
         """Is this only his own words coming back? A small model will do that."""
         said = " ".join(str(text or "").lower().split())
@@ -148,6 +175,7 @@ class Mind:
             answer = self.body.heartbeat(os.getpid())
             if answer.get("enabled") is False:
                 return "off"
+        self.run_once()
         self.read_events()
         self.check_mail()
         try:
@@ -317,6 +345,10 @@ class Mind:
     def reflect_now(self):
         report = reflect_mod.reflect(self.models, self.memory, self.body, now=self.clock())
         self.log(f"reflected: {json.dumps(report, default=str)[:300]}")
+        try:
+            self.body.curves(self.memory.curves(limit=400))
+        except BodyError as exc:
+            self.log(f"couldn't show my curves: {exc}")
         return json.dumps(report, default=str)
 
     def run(self):

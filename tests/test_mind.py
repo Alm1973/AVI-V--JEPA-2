@@ -77,6 +77,9 @@ class FakeBody:
     def feed(self, kind, text):
         self.fed.append((kind, text))
 
+    def curves(self, rows):
+        self.curve_rows = rows
+
     def vectors(self, kind, since=0.0, limit=500):
         return []
 
@@ -241,6 +244,20 @@ class Thinking(Base):
         m = self.mind([_calls(("say", {"text": "one"})), _calls(("say", {"text": "two"}))])
         m.tick()
         self.assertEqual(self.body.said, ["one"])
+
+    def test_a_script_left_for_it_runs_once_as_itself(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        folder = Path(self.dir) / "run_once"
+        folder.mkdir()
+        (folder / "probe.py").write_text("print('from inside')")
+        m.tick()
+        self.assertFalse((folder / "probe.py").exists())
+        for _ in range(200):
+            if (folder / "probe.py.done").exists():
+                break
+            import time
+            time.sleep(0.02)
+        self.assertEqual((folder / "probe.out").read_text().strip(), "from inside")
 
     def test_it_can_keep_going_after_speaking(self):
         m = self.mind([_calls(("say", {"text": "one", "keep_going": True})),

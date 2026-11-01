@@ -238,6 +238,34 @@ class ServeTest(unittest.TestCase):
 
 
 
+class WhatAviDid(unittest.TestCase):
+    def api(self, said=True):
+        tools, saved = [], []
+        return B.API({"say": lambda text: {"said": said},
+                      "tool": lambda name, args: tools.append(name) or {"ok": True},
+                      "save_curves": saved.append}), tools, saved
+
+    def test_what_it_says_and_does_is_kept_for_him(self):
+        api, tools, _ = self.api()
+        api.post("/say", {"text": "hi"})
+        api.post("/tool", {"name": "nudge", "args": {"direction": "up"}})
+        got = [(i["kind"], i["text"]) for i in api.feed.latest()]
+        self.assertEqual(got, [("said", "hi"), ("robot", 'nudge {"direction": "up"}')])
+        self.assertEqual(tools, ["nudge"])
+
+    def test_something_it_did_not_say_or_only_read_is_not(self):
+        api, tools, _ = self.api(said=False)
+        api.post("/say", {"text": "hi"})
+        api.post("/tool", {"name": "get_time"})
+        self.assertEqual(api.feed.latest(), [])
+        self.assertEqual(tools, ["get_time"])
+
+    def test_it_can_show_its_curves(self):
+        api, _, saved = self.api()
+        api.post("/curves", {"rows": [{"name": "acceptance", "value": 0.5}]})
+        self.assertEqual(saved, [[{"name": "acceptance", "value": 0.5}]])
+
+
 class Preferring(unittest.TestCase):
     def test_the_mind_can_choose_which_model_goes_first(self):
         asked = []
