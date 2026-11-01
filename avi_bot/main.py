@@ -37,6 +37,8 @@ from .skills import (apps as apps_mod, calendar as cal_mod,
                      reminders as rem_mod, status as status_mod,
                      timers as timers_mod, weather as weather_mod)
 
+TURNS_KEEP = 50      # only the last few reach the prompt; the rest was dead weight
+
 
 from avi_bot.motion import backlash as backlash_mod             # noqa: E402
 
@@ -800,6 +802,7 @@ class Avi:
         self.turns.append({"who": "him", "text": utterance})
         if decision.reply.say:
             self.turns.append({"who": "avi", "text": decision.reply.say})
+        del self.turns[:-TURNS_KEEP]
         return decision, results
 
     def coming_up(self, now=None):

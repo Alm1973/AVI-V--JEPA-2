@@ -27,6 +27,7 @@ LEARNED = "learned"
 CLOUD = "cloud"
 FALLBACK = "local_model"
 CONFUSED = "confused"
+LOG_KEEP = 200
 
 SYSTEM = """You are AVI, a small desk robot: a 4-joint arm with a camera on
 the end, on Shaurya's desk. You are not a chat assistant: you act, and you
@@ -384,4 +385,5 @@ class Router:
             decision.latency_ms = (self.clock() - started) * 1000.0
         self.log.append((utterance, decision.route, decision.provider,
                          round(decision.latency_ms, 1)))
+        del self.log[:-LOG_KEEP]
         return decision
