@@ -49,12 +49,13 @@ CHAIN = [
     # free", 2026-10-08). Nemotron 3 Super is free, takes tools, and made
     # the right nudge call in 2.4 s from the MSI. Never a paid slug here.
     # Nemotron 3 Super stopped being free (404, 2026-11-01). On AVI's real prompt these
-    # two passed 4 of 4 and composed real dances, better than the Groq models. Free
-    # requests are 50 a day across the account until $10 of credit makes it 1,000.
+    # two passed 4 of 4 and composed real dances, better than the Groq models. $10 of
+    # credit (bought 2026-11-01) makes free requests 1,000 a day across the account; the
+    # credit itself isn't spent on these. The two limits here add up to that.
     ("openrouter", "https://openrouter.ai/api/v1",
-     "nvidia/nemotron-3-ultra-550b-a55b:free", 50, 20),
+     "nvidia/nemotron-3-ultra-550b-a55b:free", 700, 20),
     ("openrouter-super", "https://openrouter.ai/api/v1",
-     "nvidia/nemotron-3.5-super-vl:free", 12, 20),
+     "nvidia/nemotron-3.5-super-vl:free", 300, 20),
     ("github", "https://models.github.ai/inference", "openai/gpt-4o-mini",
      150, 15),
     ("local", None, "Qwen2.5-VL-3B-Instruct", None, None),

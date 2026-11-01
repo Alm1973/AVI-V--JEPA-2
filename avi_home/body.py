@@ -6,9 +6,9 @@ import urllib.request
 BASE = "http://127.0.0.1:8765"
 # The models it would rather think with, best first. Each has its own free allowance.
 MODELS = ("openrouter", "openrouter-super", "groq-120b", "groq-qwen", "groq")
-# When he's waiting for an answer, speed first. Groq answers in under a second, where the
-# big Nemotron took up to 14 s, and it does as well on plain requests.
-FAST = ("groq-qwen", "groq", "groq-120b", "openrouter-super", "openrouter")
+# When he's waiting for an answer. Super answers in 1-4 s where the big Nemotron took up to
+# 14, and it has the daily room for a conversation, which Groq's small allowance doesn't.
+FAST = ("openrouter-super", "groq-qwen", "groq", "groq-120b", "openrouter")
 
 
 class BodyError(Exception):

@@ -209,8 +209,8 @@ class Failover(unittest.TestCase):
             return FakeResult(content='{"beep": "happy"}')
 
         c = chain(send)
-        # OpenRouter's free tier is 50/day; 80% of that is 40.
-        for _ in range(40):
+        # 80% of OpenRouter's daily limit here.
+        for _ in range(int(next(p[3] for p in providers.CHAIN if p[0] == "openrouter") * 0.8)):
             c.budget.note("openrouter")
         self.assertFalse(c.budget.allows("openrouter", 50))
         avail = dict((n, ok) for n, ok, why in c.available())
