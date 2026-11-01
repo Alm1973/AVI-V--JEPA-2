@@ -74,4 +74,6 @@ def main():
 
 
 if __name__ == "__main__":
-    os._exit(main() or 0)
+    code = main() or 0
+    sys.stdout.flush()
+    os._exit(code)

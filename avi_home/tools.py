@@ -44,9 +44,9 @@ SCHEMAS = [
           "events wake you. Leave those out to keep things as they are.",
           {"minutes": {"type": "number"},
                         "ignore": {"type": "array", "items": {"type": "string"},
-                                   "description": "event names that should stop waking you: arrived, left, "
-                                                  "lights_on, lights_off, gesture, new_object, others_present, "
-                                                  "eyes_closed, eyes_opened, looked_at_avi, yawn, email, room_surprise"},
+                                   "description": "events to stop waking you: arrived, left, lights_on, "
+                                                  "lights_off, gesture, new_object, others_present, eyes_closed, "
+                                                  "eyes_opened, looked_at_avi, yawn, email, room_surprise"},
                         "notice": {"type": "array", "items": {"type": "string"},
                                    "description": "event names that should wake you again"},
                         "why": _s("why, for your own record")}),
@@ -55,7 +55,7 @@ SCHEMAS = [
     _tool("self_check", "Move each joint a little and see with the camera whether it really "
           "moved, against what your 3D body model and past moves say it should do."),
     _tool("workshop", "Open your other tools for the rest of this thought: shell, python, "
-          "files, web, screen, email, your skills and connectors, goals, reflect, restart."),
+          "files, web, screen, email, recall, self_check, skills, connectors, goals, reflect, restart."),
     _tool("robot_tools", "List your body's starter tools with their arguments."),
     _tool("look", "Ask the local vision model about what the camera sees now. The picture "
           "stays local; you get words.", {"question": _s("a narrow question")}, ["question"]),
@@ -109,8 +109,7 @@ SCHEMAS = [
 
 # Sent with every thought. The rest are one call away: their descriptions alone cost
 # 1,700 tokens a thought, and a free day is only about 50 thoughts per 200,000 tokens.
-CORE_NAMES = ("say", "ask", "wait", "robot", "look", "remember", "recall", "lesson",
-              "self_check", "workshop")
+CORE_NAMES = ("say", "ask", "wait", "robot", "look", "remember", "lesson", "workshop")
 CORE = [s for s in SCHEMAS if s["function"]["name"] in CORE_NAMES]
 SPOKEN = ("say", "ask")
 # Tools that reach him or the world: reactions to these are experience.
@@ -252,8 +251,8 @@ class Tools:
     def t_self_check(self):
         return json.dumps(self.body.self_check())
 
-    def t_workshop(self):
-        return "open"
+    def t_workshop(self, **_):
+        return "open: your other tools are available now"
 
     def t_robot_tools(self):
         lines = []

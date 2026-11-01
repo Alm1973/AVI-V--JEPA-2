@@ -2116,9 +2116,10 @@ async function ask(){
   CHAT.push(entry);
   paintChat();
   try {
-    const r = await api("/ask", {text: text});
+    const r = await api("/talk", {text: text});
     entry.avi = r.say || "";
-    entry.did = (r.did || []).map(didLine);
+    entry.did = r.to_mind ? r.did : (r.did || []).map(didLine);
+    if (r.to_mind && !r.say && !r.did.length) entry.avi = "(its mind heard you, and hasn't answered yet)";
     if (r.error && !r.say) entry.err = r.error;
     if (r.fallback) entry.note = "answered by the quick rules: the AI " +
       "model was unavailable, out of free requests, or did nothing";
@@ -2724,6 +2725,16 @@ def make_handler(st):
                     arm.note("listening: "
                              + ("on" if body["listen"] else "off"))
                 self._json(settings_mod.load(path))
+            elif self.path == "/talk":
+                # The page's chat box, routed like his voice.
+                text = str(body.get("text") or "").strip()
+                if (text and arm.mind_can_think()
+                        and not (brain is not None and brain.reads_as_command(text))):
+                    self._json(body_api_mod.talk(arm.bus, arm.feed, text))
+                elif brain is None:
+                    self._json({"error": "no brain in this process"}, 503)
+                else:
+                    self._json(brain.ask(text))
             elif self.path == "/ask":
                 if brain is None:
                     self._json({"error": "no brain in this process"}, 503)

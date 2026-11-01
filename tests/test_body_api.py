@@ -266,6 +266,34 @@ class WhatAviDid(unittest.TestCase):
         self.assertEqual(saved, [[{"name": "acceptance", "value": 0.5}]])
 
 
+class Talking(unittest.TestCase):
+    def run_talk(self, script):
+        """script: (at second, kind, text), arriving as the clock passes it."""
+        bus, feed, now = B.Bus(), B.Feed(), [100.0]
+        feed.clock = lambda: now[0]
+
+        def sleep(s):
+            now[0] += s
+            for item in [x for x in script if x[0] <= now[0] - 100.0]:
+                feed.add(item[1], item[2])
+                script.remove(item)
+        out = B.talk(bus, feed, "hello", clock=lambda: now[0], sleep=sleep)
+        return out, bus
+
+    def test_his_words_reach_the_mind_and_its_answer_comes_back(self):
+        out, bus = self.run_talk([(2.0, "said", "hi there")])
+        self.assertEqual(out["say"], "hi there")
+        self.assertEqual(bus.after(0)[0][0]["detail"], {"text": "hello"})
+
+    def test_doing_something_without_a_word_comes_back_too(self):
+        out, _ = self.run_talk([(2.0, "robot", "nudge {}")])
+        self.assertEqual((out["say"], out["did"]), ("", ["robot: nudge {}"]))
+
+    def test_a_silent_mind_does_not_hang_the_page(self):
+        out, _ = self.run_talk([])
+        self.assertEqual((out["say"], out["did"]), ("", []))
+
+
 class Preferring(unittest.TestCase):
     def test_the_mind_can_choose_which_model_goes_first(self):
         asked = []

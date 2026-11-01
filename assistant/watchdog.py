@@ -7,6 +7,7 @@ avi_bot/body_watch.py for the decisions.
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -16,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "assistant"))
+from avi_bot import birth as birth_mod                # noqa: E402
 from avi_bot.body_watch import Watch                  # noqa: E402
 from avi_bot.dashboard import settings as settings_mod  # noqa: E402
 
@@ -121,6 +123,19 @@ ACTIONS = {"start_body": start_body, "snapshot": snapshot, "mark_good": mark_goo
            "rollback": rollback, "start_mind": start_mind}
 
 
+def save_memory_day():
+    """A copy of what AVI knows, once a day. The four-week proof compares what the same
+    model does with day 1's memory and with week 4's, and day 1 only happens once."""
+    src, folder = home() / "mind.db", REMOTE / "mind-days"
+    out = folder / f"{time.strftime('%Y-%m-%d')}-{birth_mod.profile()}.db"
+    if out.exists() or not src.exists():
+        return
+    folder.mkdir(exist_ok=True)
+    with sqlite3.connect(src) as a, sqlite3.connect(out) as b:
+        a.backup(b)
+    log(f"kept today's memory: {out.name}")
+
+
 def soak_row():
     """One line for the long test: is everything up, and is anything growing?"""
     import psutil
@@ -157,6 +172,7 @@ def main():
                 last_soak = time.time()
                 with open(REMOTE / "soak.jsonl", "a") as f:
                     f.write(json.dumps(soak_row()) + "\n")
+                save_memory_day()
         except Exception as exc:
             log(f"error (continuing): {exc!r}")
         time.sleep(PERIOD_S)

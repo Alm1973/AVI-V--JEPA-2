@@ -27,5 +27,7 @@ case "${1:-log}" in
         f="$2"; name=$(basename "$f")
         printf 'put "%s" "avi-remote/%s"\nput "%s" "avi-remote/run-as-avi.ps1"\n' "$(cd .. && pwd)/$f" "$name" "$(pwd)/remote/run-as-avi.ps1" | sftp -q -b - "$MSI_HOST" >/dev/null
         ps "& powershell -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\run-as-avi.ps1\" \"\$env:USERPROFILE\\avi-remote\\$name\" ${3:-120}" ;;
-  *)    echo "usage: mind.sh log [n] | push [--fresh] | check <file> [args] | as-avi <file> [seconds]" >&2; exit 2 ;;
+  watchdog) # the task's cmd wrapper dies alone, and its python keeps the log locked
+        ps 'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*watchdog.py*" -and $_.Name -eq "python.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 2; Start-ScheduledTask -TaskName "AVI watchdog"; Start-Sleep 5; (Get-ScheduledTask -TaskName "AVI watchdog").State' ;;
+  *)    echo "usage: mind.sh log [n] | push [--fresh] | check <file> [args] | as-avi <file> [seconds] | watchdog" >&2; exit 2 ;;
 esac

@@ -31,6 +31,7 @@ GOAL = ("Interact with Shaurya and help him in any way you can, "
 # Thoughts held back so his own commands still work when the day runs out.
 # His commands come first; this is the body's bookkeeping, not AVI's behaviour.
 RESERVE_THOUGHTS = 20
+SPENT_COOL_S = 120.0
 MIND_STALE_S = 90.0       # no heartbeat this long = the mind isn't running
 # Robot tools that only read something: not worth listing in what AVI did today.
 QUIET_ROBOT = ("robot_status", "get_time", "list_timers", "what_do_you_know",
@@ -141,7 +142,9 @@ class Thinking:
                 cap = TOKENS_PER_DAY.get(name)
                 if cap:
                     n = min(n, max(0, int((cap - self.tokens.get(name, 0)) / avg)))
-                if self.chain.cool_until.get(name, 0.0) > self.clock():
+                # A wait of minutes means the day's tokens are gone. A few seconds
+                # is the per-minute limit, and shouldn't read as being out of thought.
+                if self.chain.cool_until.get(name, 0.0) > self.clock() + SPENT_COOL_S:
                     n = 0
                 per[name] = n
                 total += n
@@ -206,6 +209,25 @@ class Mind:
                 "note": self.note,
                 "beat_s": None if self.beat_at is None
                 else round(self.clock() - self.beat_at)}
+
+
+def talk(bus, feed, text, clock=time.time, sleep=time.sleep, wait_s=45.0, settle_s=6.0):
+    """His typed words to the mind, and what it did about them, for the page. Waits
+    for it to speak, or to go quiet after doing something, and gives up after wait_s."""
+    t0 = clock()
+    bus.publish("reply", {"text": text})
+    seen, changed_at = [], None
+    while clock() - t0 < wait_s:
+        new = [i for i in feed.latest(50) if i["ts"] >= t0]
+        if len(new) != len(seen):
+            seen, changed_at = new, clock()
+        if any(i["kind"] == "said" for i in seen):
+            break
+        if changed_at is not None and clock() - changed_at >= settle_s:
+            break
+        sleep(0.5)
+    return {"to_mind": True, "say": " ".join(i["text"] for i in seen if i["kind"] == "said"),
+            "did": [f"{i['kind']}: {i['text']}" for i in seen if i["kind"] != "said"]}
 
 
 class Feed:
