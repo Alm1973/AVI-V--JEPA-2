@@ -34,6 +34,7 @@ import json
 import math
 import os
 import sys
+import collections
 import threading
 import time
 from datetime import datetime
@@ -71,6 +72,7 @@ from avi_bot.senses import store as senses_store_mod              # noqa: E402
 from avi_bot.voice import tts as tts_mod                          # noqa: E402
 from avi_bot.perception import look_check as look_check_mod       # noqa: E402
 from avi_bot.motion import body as body_mod                      # noqa: E402
+from avi_bot.perception import room_model as room_mod             # noqa: E402
 from avi_bot.perception import selfmodel as selfmodel_mod          # noqa: E402
 from avi_bot.perception import spatial as spatial_mod             # noqa: E402
 from avi_bot.perception import observations as observations_mod   # noqa: E402
@@ -206,6 +208,9 @@ class Arm:
             self.latents.set()          # it was on before the restart
         self.latent_encoder = None
         self.latent_db = None
+        self.room_lock = threading.Lock()
+        self.room_recent = collections.deque()
+        self.room_fitted = None
         self.latent_count = 0
         self.latent_last_ts = None
         self.latent_ms = None
@@ -1255,6 +1260,67 @@ class Arm:
         except (OSError, ValueError):
             return []
 
+    # --- can it predict its room? (perception/room_model.py) ---------------
+    def room_paths(self):
+        return (self.store_path({"dev": "room-model-dev.json", "live": "room-model.json"}),
+                self.store_path({"dev": "room-model-dev.npz", "live": "room-model.npz"}))
+
+    def room_report(self):
+        try:
+            with open(self.room_paths()[0]) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def train_room(self):
+        """From saved latents, on the CPU. Only a model that beat its nulls is kept."""
+        import latent_log
+        if not self.room_lock.acquire(blocking=False):
+            return False
+        try:
+            report, fitted = room_mod.train(latent_log.PROFILES["dev"])
+            report_path, weights_path = self.room_paths()
+            room_mod.save(report_path, weights_path, report, fitted)
+            self.room_fitted = fitted
+            words = room_mod.words(report)
+            self.note(words)
+            self.feed.add("room model", words)
+            return True
+        except Exception as exc:
+            self.note(f"room model: {exc!r}")
+            return False
+        finally:
+            self.room_lock.release()
+
+    def room_loop(self, deadline, period=600.0):
+        """Once a day, while he's away and nothing is moving."""
+        self.room_fitted = room_mod.load_fitted(self.room_paths()[1])
+        while time.time() < deadline:
+            time.sleep(period)
+            try:
+                if (time.time() - self.room_report().get("at", 0) >= 86400.0
+                        and not self.presence.here and not self.engine.busy()):
+                    self.train_room()
+            except Exception as exc:
+                self.note(f"room loop: {exc!r}")
+
+    def room_surprise(self, now, vec):
+        """Tell the mind when the room isn't what the model expected, if it earned
+        the right to say so. Most days it won't have."""
+        fitted = getattr(self, "room_fitted", None)
+        if not fitted:
+            return
+        self.room_recent.append((now, vec))
+        horizon = float(fitted["horizon_s"])
+        while len(self.room_recent) > 1 and now - self.room_recent[1][0] >= horizon:
+            self.room_recent.popleft()
+        then, before = self.room_recent[0]
+        if abs(now - then - horizon) > max(30.0, horizon * 0.1):
+            return
+        score = room_mod.surprise(fitted, before, then, vec)
+        if score is not None and score > 4.0:
+            self.bus.publish("room_surprise", {"score": round(score, 1)})
+
     def mind_can_think(self):
         thinking = getattr(self, "thinking", None)
         return bool(self.mind.alive() and thinking is not None
@@ -1458,6 +1524,7 @@ class Arm:
                      self.latent_encoder.pool, int(vec.shape[0]),
                      vec.astype("float16").tobytes()))
                 self.latent_db.commit()
+                self.room_surprise(now, vec)
                 self.latent_count += 1
                 self.latent_ms = round(ms, 1)
                 self.latent_last_ts = time.time()
@@ -2468,6 +2535,8 @@ def make_handler(st):
                 self._json({"items": arm.did_today()})
             elif self.path == "/curves":
                 self._json({"rows": arm.load_curves()})
+            elif self.path == "/room_model":
+                self._json(arm.room_report())
             elif self.path == "/state":
                 self._json(self._state())
             elif self.path == "/stream.mjpg":
@@ -2560,6 +2629,9 @@ def make_handler(st):
                 arm.note("tuned " + " ".join(f"{k}={arm.tune[k]}"
                                              for k in sorted(body or {})))
                 self._json({"ok": True, "tune": arm.tune})
+            elif self.path == "/train_room":
+                threading.Thread(target=arm.train_room, daemon=True).start()
+                self._json({"started": True})
             elif self.path == "/halt":
                 self._json(arm.halt("the dashboard"))
             elif self.path == "/mind":
@@ -5035,6 +5107,8 @@ def main():
     threading.Thread(target=arm.senses_loop, args=(latest, deadline),
                      daemon=True).start()
     threading.Thread(target=arm.latent_loop, args=(latest, deadline),
+                     daemon=True).start()
+    threading.Thread(target=arm.room_loop, args=(deadline,),
                      daemon=True).start()
     threading.Thread(target=arm.seat_loop, args=(deadline,),
                      daemon=True).start()

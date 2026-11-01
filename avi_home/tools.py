@@ -122,7 +122,7 @@ def _arg(name, spec):
         return f"{name}:{'|'.join(str(v) for v in spec['enum'])}"
     inner = (spec.get("items") or {}).get("properties")
     if inner:
-        return f"{name}:[{', '.join(_arg(k, v) for k, v in inner.items())}]"
+        return f"{name}:[{{{', '.join(_arg(k, v) for k, v in inner.items())}}}]"
     return name
 
 

@@ -152,13 +152,25 @@ def menu():
     return "; ".join(f"{k} ({v[0]})" for k, v in PRIMITIVES.items())
 
 
+def _from_words(text):
+    """A model's shorthand for one move, like "spin slow 2x"."""
+    words = text.lower().split()
+    m = {"move": words[0] if words else ""}
+    for w in words[1:]:
+        if w in TEMPO:
+            m["speed"] = w
+        elif re.fullmatch(r"\d+x?", w):
+            m["times"] = w.rstrip("x")
+    return m
+
+
 def clean(moves):
     """The moves a model sent, made valid: unknown primitives dropped,
     numbers clamped. Returns (moves, dropped_names)."""
     out, dropped = [], []
     for m in (moves or [])[:MAX_MOVES]:
         if isinstance(m, str):
-            m = {"move": m}
+            m = _from_words(m)
         if not isinstance(m, dict):
             continue
         name = str(m.get("move") or m.get("name") or "").strip().lower()

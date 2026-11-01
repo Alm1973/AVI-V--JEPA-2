@@ -164,7 +164,7 @@ class Thinking(Base):
     def test_its_prompt_lists_its_body_tools_and_what_a_dance_can_be_made_of(self):
         words = tools_mod.compact([{"name": "perform", "parameters": {"properties": {
             "name": {}, "moves": {"items": {"properties": {"move": {"enum": ["wave", "leap"]}}}}}}}])
-        self.assertEqual(words, "perform(name, moves:[move:wave|leap])")
+        self.assertEqual(words, "perform(name, moves:[{move:wave|leap}])")
         m = self.mind()
         m.tick()
         self.assertIn("nudge(direction)", self.body.seen[0][0]["content"])

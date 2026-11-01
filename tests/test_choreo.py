@@ -234,6 +234,12 @@ class Performing(unittest.TestCase):
         self.assertEqual(kept["performed"], 1)
         self.assertEqual(kept["seen"], 1)
 
+    def test_a_models_shorthand_for_moves_still_works(self):
+        moves, dropped = choreo.clean(["spin slow 2x", "wave", "moonwalk fast"])
+        self.assertEqual([(m["move"], m["speed"], m["times"]) for m in moves],
+                         [("spin", "slow", 2), ("wave", "normal", 1)])
+        self.assertEqual(dropped, ["moonwalk"])
+
     def test_asked_for_again_it_is_remembered(self):
         self.avi.skills.run("perform", {"name": "robot dance"})
         r = self.avi.skills.run("perform", {"name": "do the robot dance", "again": True})
