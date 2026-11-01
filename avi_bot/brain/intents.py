@@ -277,7 +277,10 @@ def _wave(m):
 @rule(r"^(?:can\s+(?:you|u)\s+)?(?:act|move|pretend\s+to\s+be)\s+"
       r"(?:like\s+)?(?P<name>(?:a|an|the)\s+[a-z ]{1,25}?)[.!?]?$")
 def _perform(m):
-    return Intent("perform", {"name": " ".join(m.group("name").split())})
+    args = {"name": " ".join(m.group("name").split())}
+    if re.search(r"\bagain\b", m.group(0), re.I):
+        args["again"] = True
+    return Intent("perform", args)
 
 
 # "do it faster" right after a dance: the same dance, one notch changed.
@@ -391,6 +394,8 @@ def match(utterance):
         return None
     text = " ".join(utterance.split()).strip()
     text = re.sub(r"^(?:hey\s+)?(?:avi|jarvis)[,\s]+", "", text, flags=re.I)
+    text = re.sub(r"^(?:go\s+ahead\s+and|please|could\s+you|would\s+you)\s+", "", text.strip(),
+                  flags=re.I)
     text = text.strip().rstrip(".!")
     if not text:
         return None

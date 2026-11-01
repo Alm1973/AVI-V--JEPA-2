@@ -293,6 +293,8 @@ class API:
                                      body.get("args") or {})
         if path == "/look":
             return self.body["look"](str(body.get("question") or ""))
+        if path == "/self_check":
+            return self.body["self_check"]()
         if path == "/model":
             return think(self.body["chain"], self.body["thinking"],
                          body.get("messages") or [], body.get("tools"),

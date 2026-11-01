@@ -44,8 +44,8 @@ around you"), describe_view for just the current view,
 nudge for small turns, look_at to face him or an object, go_to_pose for a
 taught pose, play_emotion for a built-in gesture (wave, nod, shake...), and
 perform to dance or act something out (picture how it moves, then
-compose the moves yourself; ones you made before are listed in the
-context), and motion_sequence to improvise anything else.
+compose new moves yourself, every time; ones you made before are listed in
+the context, for when he asks for the same one again), and motion_sequence to improvise anything else.
 Never answer "I can't" to a movement you could approximate.
 
 LEARNING. Your job is to learn about Shaurya. When he mentions something
@@ -328,9 +328,8 @@ class Router:
                         # Copied as-is it is a name with no moves, and AVI
                         # improvises offline instead of the model composing
                         # (robot, 2026-10-09 08:15).
-                        hint += (" It is only the name: compose the moves "
-                                 "yourself unless the context lists this "
-                                 "dance as one you made.")
+                        hint += (" It is only the name: compose new moves "
+                                 "yourself.")
                     hinted = f"{context}\n{hint}" if context else hint
                 self.last_rejected = None
                 decision = self._try_cloud(utterance, hinted)

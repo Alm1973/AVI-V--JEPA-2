@@ -34,8 +34,7 @@ class Learning(unittest.TestCase):
         self.store = memdb.Store(clock=self.clock)
         self.addCleanup(self.store.close)
         self.short = sc.Shortcuts(self.store)
-        self.model = Model([("perform", '{"name": "dolphin", "moves": '
-                                        '[{"move": "leap"}]}')])
+        self.model = Model([("play_emotion", '{"name": "wave"}')])
         self.router = router_mod.Router(chain=chain(self.model),
                                         cloud_first=True, clock=self.clock,
                                         shortcuts=self.short)
@@ -43,18 +42,23 @@ class Learning(unittest.TestCase):
     def ask(self, text):
         return self.router.handle(text)
 
+    def test_a_performance_never_becomes_a_shortcut(self):
+        """It would come out the same every time."""
+        self.assertFalse(sc.learnable("swim like a dolphin", [("perform", {"name": "dolphin"})]))
+        self.assertFalse(sc.learnable("do a wiggle", [("motion_sequence", {"steps": []})]))
+
     def test_twice_the_same_and_the_third_time_is_instant(self):
         for _ in range(2):
             self.assertEqual(self.ask("Hey AVI, swim like a dolphin!").route,
                              router_mod.CLOUD)
         d = self.ask("swim like a dolphin")
         self.assertEqual(d.route, router_mod.LEARNED)
-        self.assertEqual(d.calls, [("perform", {"name": "dolphin"})])
+        self.assertEqual(d.calls, [("play_emotion", {"name": "wave"})])
         self.assertEqual(self.model.asked, 2)
 
     def test_different_answers_start_over(self):
         self.ask("swim like a dolphin")
-        self.model.calls = [("play_emotion", '{"name": "wave"}')]
+        self.model.calls = [("play_emotion", '{"name": "nod"}')]
         self.ask("swim like a dolphin")
         self.assertEqual(self.ask("swim like a dolphin").route,
                          router_mod.CLOUD)

@@ -83,6 +83,20 @@ def rms(frame):
     return float(np.sqrt((x * x).mean())) if x.size else 0.0
 
 
+# What Whisper writes for noise and for videos in the room, learned from its
+# training captions. Never a reply to AVI.
+NOT_SPEECH = re.compile(r"\b(for watching|subscribe|this video|see you (in the )?next)\b", re.I)
+ECHO_WINDOW_S = 20.0
+
+
+def echo_of(heard, said):
+    """Is this AVI's own voice coming back through the mic? Most of the words
+    heard are words it just said."""
+    words = re.findall(r"[a-z']+", (heard or "").lower())
+    spoken = set(re.findall(r"[a-z']+", (said or "").lower()))
+    return len(words) >= 2 and sum(w in spoken for w in words) / len(words) >= 0.75
+
+
 class Ear:
     """Utterances out of a stream of FRAME-sized int16 chunks."""
 
@@ -132,6 +146,12 @@ class Ear:
             self.voiced = self.loud
             self.silent = 0
             self.loud = 0
+            return None
+        if self.listener is not None and self.listener.deaf:
+            # AVI started talking over this, so the rest would be its own voice.
+            self.buf = None
+            self.pre.clear()
+            self.ignored += 1
             return None
         self.buf.append(frame)
         if loud:
@@ -202,7 +222,7 @@ class Hearing:
         if now < self.follow_until:
             self.follow_until = 0.0
             text = self._careful(samples)
-            return ("followup", text) if text else None
+            return ("followup", text) if text and not NOT_SPEECH.search(text) else None
         return None                       # not for AVI: dropped, unlogged
 
 
@@ -250,5 +270,5 @@ def load_asr(model=ASR_MODEL, hint=None):
                                    vad_filter=True, hotwords=hint,
                                    condition_on_previous_text=False)
         return " ".join(s.text.strip() for s in segments
-                        if s.no_speech_prob < 0.6).strip()
+                        if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
     return transcribe

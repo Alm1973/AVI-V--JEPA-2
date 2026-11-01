@@ -472,11 +472,12 @@ class Avi:
     # and the model says "it" or "that".
     LAST_DANCE = ("last", "it", "that", "again", "the last one", "this")
 
-    def _perform(self, name, idea=None, moves=None, adjust=None):
+    def _perform(self, name, idea=None, moves=None, adjust=None, again=False):
         """Dance or act something out (motion/choreo.py).
 
-        Composed by the model when it sent moves; otherwise the one kept
-        under this name; otherwise made up here from what the name evokes.
+        Composed by the model when it sent moves; the one kept under this
+        name only when he asked for it again; otherwise made up here, new each
+        time, from what the name evokes.
         Whatever is played is kept, and the dashboard judges it from the
         picture -- did the view move, did it come back -- which feeds the
         next performance (bigger if nothing visibly moved).
@@ -488,14 +489,7 @@ class Avi:
             name, _ = self.store.last_move()
             if not name:
                 return "I haven't danced yet.", {"missed": True}
-        if not moves and self.store.move_key(name) == "dance":
-            # Just "dance": one he liked, if he has liked any -- what AVI
-            # has learned of his taste, rather than something generic.
-            liked = [m for m in self.store.moves_known(limit=20)
-                     if m["score"] > 0]
-            if liked:
-                import random
-                name = random.choice(liked)["name"]
+            again = True
         known = self.store.get_move(name)
         scale = 1.0
         if moves:
@@ -508,13 +502,13 @@ class Avi:
         elif moves:
             made = "composed"
             self.store.save_move(name, moves, idea=idea, source=made)
-        elif known and known["score"] >= 0:
+        elif again and known and known["score"] >= 0:
             moves, idea, scale = known["moves"], known["idea"], known["scale"]
             made = "remembered"
         else:
-            # Never made, or he disliked the last one: a new one.
+            import random
             moves, idea = choreo.improvise(
-                name, variant=(known or {}).get("performed", 0))
+                name, variant=random.randint(1, 10 ** 6) if known else 0)
             made = "improvised"
             self.store.save_move(name, moves, idea=idea, source=made)
         config = getattr(self.arm, "config", None) or poses_mod.load()

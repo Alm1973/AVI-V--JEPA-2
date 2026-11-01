@@ -135,11 +135,36 @@ class Thinking(Base):
         self.assertEqual(self.body.said, ["are you awake?"])
 
     def test_it_knows_where_its_body_is_and_how_its_joints_did(self):
-        line = state_mod.describe({"camera": {"azimuth": -12, "elevation": 5, "clearance_cm": 20},
-                                   "self_check": {"day": "2026-10-31", "joints": {
+        line = state_mod.describe({"now": BASE, "camera": {"azimuth": -12, "elevation": 5, "clearance_cm": 20},
+                                   "self_check": {"at": BASE - 7200, "joints": {
                                        "shoulder": {"ok": False}, "elbow": {"ok": True}}}})
         self.assertIn("azimuth -12", line)
-        self.assertIn("didn't move: shoulder", line)
+        self.assertIn("2.0 h ago", line)
+        self.assertIn("no longer be true: shoulder", line)
+
+    def test_most_thoughts_carry_only_its_core_tools(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        seen = []
+        model = self.body.model
+        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        m.tick()
+        self.assertEqual(seen, [tools_mod.CORE])
+
+    def test_the_workshop_opens_the_rest_for_that_thought(self):
+        m = self.mind([_calls(("workshop", {})), _calls(("wait", {"minutes": 5}))])
+        seen = []
+        model = self.body.model
+        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        m.tick()
+        self.assertEqual(seen, [tools_mod.CORE, tools_mod.SCHEMAS])
+
+    def test_its_prompt_lists_its_body_tools_and_what_a_dance_can_be_made_of(self):
+        words = tools_mod.compact([{"name": "perform", "parameters": {"properties": {
+            "name": {}, "moves": {"items": {"properties": {"move": {"enum": ["wave", "leap"]}}}}}}}])
+        self.assertEqual(words, "perform(name, moves:[move:wave|leap])")
+        m = self.mind()
+        m.tick()
+        self.assertIn("nudge(direction)", self.body.seen[0][0]["content"])
 
     def test_it_sees_what_it_needs_to_reason_about_sleep(self):
         m = self.mind()

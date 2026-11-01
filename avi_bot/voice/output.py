@@ -90,6 +90,7 @@ class Speaker:
         # For /health: with speech on and nothing logged, a voice that had
         # quietly fallen back to Silent looked exactly like a working one.
         self.said = 0
+        self.last_text, self.last_at = "", 0.0
         self.last_backend = None
         self.last_error = None
 
@@ -98,6 +99,7 @@ class Speaker:
         if not text or not self.enabled() or self.voice is None:
             return False
         played = False
+        self.last_text, self.last_at = text, time.time()
         with self._lock:
             halted = self.halted
             for spoken in self.voice.stream(text):

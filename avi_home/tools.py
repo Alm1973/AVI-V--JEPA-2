@@ -48,10 +48,12 @@ SCHEMAS = [
                         "notice": {"type": "array", "items": {"type": "string"},
                                    "description": "event names that should wake you again"},
                         "why": _s("why, for your own record")}),
-    _tool("robot", "Use your body: name is one of your starter tools (nudge, play_emotion, "
-          "perform, look_at, go_to_pose, set_timer, set_reminder, lamp, media, weather, "
-          "...). Call robot_tools to list them.", {"name": _s("tool"), "args": {"type": "object"}},
-          ["name"]),
+    _tool("robot", "Use your body: name and args from the list in your prompt.",
+          {"name": _s("tool"), "args": {"type": "object"}}, ["name"]),
+    _tool("self_check", "Move each joint a little and see with the camera whether it really "
+          "moved, against what your 3D body model and past moves say it should do."),
+    _tool("workshop", "Open your other tools for the rest of this thought: shell, python, "
+          "files, web, screen, email, your skills and connectors, goals, reflect, restart."),
     _tool("robot_tools", "List your body's starter tools with their arguments."),
     _tool("look", "Ask the local vision model about what the camera sees now. The picture "
           "stays local; you get words.", {"question": _s("a narrow question")}, ["question"]),
@@ -103,11 +105,32 @@ SCHEMAS = [
           {"why": _s("what changed")}),
 ]
 
+# Sent with every thought. The rest are one call away: their descriptions alone cost
+# 1,700 tokens a thought, and a free day is only about 50 thoughts per 200,000 tokens.
+CORE_NAMES = ("say", "ask", "wait", "robot", "look", "remember", "recall", "lesson",
+              "self_check", "workshop")
+CORE = [s for s in SCHEMAS if s["function"]["name"] in CORE_NAMES]
 SPOKEN = ("say", "ask")
 # Tools that reach him or the world: reactions to these are experience.
 ACTIONS = SPOKEN + ("robot", "screen_act", "email_send")
 QUIET_ROBOT = ("robot_status", "get_time", "list_timers", "what_do_you_know",
                "focus_status", "get_schedule")
+
+
+def _arg(name, spec):
+    if spec.get("enum"):
+        return f"{name}:{'|'.join(str(v) for v in spec['enum'])}"
+    inner = (spec.get("items") or {}).get("properties")
+    if inner:
+        return f"{name}:[{', '.join(_arg(k, v) for k, v in inner.items())}]"
+    return name
+
+
+def compact(tools):
+    """The body's tools, one short line each, for the prompt."""
+    return "\n".join(
+        f"{t['name']}({', '.join(_arg(k, v) for k, v in ((t.get('parameters') or {}).get('properties') or {}).items())})"
+        for t in tools)
 
 
 def clip(text, folder=None, limit=MAX_OUTPUT):
@@ -218,6 +241,12 @@ class Tools:
 
     def t_robot(self, name, args=None):
         return json.dumps(self.body.tool(name, args or {}))
+
+    def t_self_check(self):
+        return json.dumps(self.body.self_check())
+
+    def t_workshop(self):
+        return "open"
 
     def t_robot_tools(self):
         lines = []

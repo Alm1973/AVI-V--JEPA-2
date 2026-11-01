@@ -1,6 +1,7 @@
 """Performances AVI makes up (motion/choreo.py), keeps (memory/db.py
 learned_moves) and plays (main.Avi._perform). 'Do an interpretive dance
 like a dolphin' -- Shaurya, 2026-10-09."""
+import json
 import math
 import sys
 import unittest
@@ -233,10 +234,18 @@ class Performing(unittest.TestCase):
         self.assertEqual(kept["performed"], 1)
         self.assertEqual(kept["seen"], 1)
 
-    def test_the_second_time_it_is_remembered(self):
+    def test_asked_for_again_it_is_remembered(self):
         self.avi.skills.run("perform", {"name": "robot dance"})
-        r = self.avi.skills.run("perform", {"name": "do the robot dance"})
+        r = self.avi.skills.run("perform", {"name": "do the robot dance", "again": True})
         self.assertEqual(r.data["made"], "remembered")
+
+    def test_every_dance_is_its_own(self):
+        seen = set()
+        for _ in range(8):
+            r = self.avi.skills.run("perform", {"name": "dance"})
+            self.assertEqual(r.data["made"], "improvised")
+            seen.add(json.dumps(self.avi.store.get_move("dance")["moves"]))
+        self.assertGreater(len(seen), 1)
 
     def test_the_models_composition_is_played_and_kept(self):
         r = self.avi.skills.run("perform", {
@@ -405,13 +414,11 @@ class Taste(unittest.TestCase):
         self.avi._sleep = lambda s: None
         self.avi.background = False
 
-    def test_just_dance_picks_one_he_liked(self):
+    def test_just_dance_is_a_new_one_even_after_he_liked_one(self):
         self.avi.skills.run("perform", {"name": "dolphin"})
         self.avi.handle("good job avi")
-        self.avi.skills.run("perform", {"name": "robot"})
         r = self.avi.skills.run("perform", {"name": "dance"})
-        self.assertEqual(r.data["performing"], "dolphin")
-        self.assertEqual(r.data["made"], "remembered")
+        self.assertEqual(r.data["made"], "improvised")
 
     def test_nothing_liked_yet_makes_one_up(self):
         r = self.avi.skills.run("perform", {"name": "dance"})

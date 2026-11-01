@@ -18,6 +18,7 @@ cue to an empty room is not a delivery, so it stays pending and the scheduler
 retires it if it goes stale -- the same rule it already applies to speech --
 except a reminder, which is held as missed and told when he is back.
 """
+import re
 import threading
 import time
 
@@ -91,6 +92,10 @@ class BrainArm:
 
     def find_object(self, name, look=True):
         return self._find(name, look)
+
+
+# Words that join steps: the first few may look like a tool, but the request isn't.
+PLANS = re.compile(r"\b(and|then|after|before|while|until|but)\b", re.I)
 
 
 class Host:
@@ -222,15 +227,19 @@ class Host:
     OWN_MOTION = ("perform", "motion_sequence")
 
     def reads_as_command(self, text):
-        """Do the quick rules or a learned shortcut read these words as something
-        to do, with no model? Then they're a request, whoever spoke last."""
+        """Is this a plain request the quick rules or a proven shortcut can act on
+        as it stands? Anything else, and any performance, deserves real thought:
+        squeezed into the nearest tool, it comes out wrong or the same every time."""
         router = getattr(self.brain, "router", None)
-        if router is None:
+        if router is None or len(text.split()) > 7 or PLANS.search(
+                re.sub(r"\bgo\s+ahead\s+and\b", "", text, flags=re.I)):
             return False
         try:
             local = router._local(text)
-            return (bool(local is not None and local.calls)
-                    or router._shortcut(text) is not None)
+            short = router._shortcut(text)
+            calls = (local.calls if local is not None and local.calls
+                     else short[0] if short is not None and short[1] else [])
+            return bool(calls) and all(c[0] != "perform" for c in calls)
         except Exception:
             return False
 

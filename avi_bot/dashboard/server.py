@@ -551,6 +551,39 @@ class Arm:
         except (OSError, ValueError):
             return None
 
+    def run_selfcheck(self, latest):
+        """One small move per joint, out and back. What the camera saw is held
+        against what babbling learned and the 3D body model expects."""
+        history = []
+        try:
+            d = os.path.dirname(self.selfcheck_path())
+            with open(os.path.join(d, "babble.jsonl")) as f:
+                history = [json.loads(x) for x in f if x.strip()]
+        except OSError:
+            pass
+        pose = self.snapshot()
+        self.note("self-check: one small move per joint")
+        with self.survey_lock:
+            out = babble(self, latest, n=4, max_deg=selfmodel_mod.CHECK_DEG)
+        expect = selfmodel_mod.expected(history[-200:], body_mod.load(), pose)
+        verdicts = selfmodel_mod.judge_check(out["rows"], expect)
+        rec = {"day": time.strftime("%Y-%m-%d"), "at": round(time.time(), 1),
+               "joints": verdicts}
+        with open(self.selfcheck_path(), "w") as f:
+            json.dump(rec, f)
+        words = selfmodel_mod.check_words(verdicts)
+        self.note("self-check: " + (words or "every joint moved as learned ") + json.dumps(
+            {j: v["ratio"] for j, v in verdicts.items()}))
+        return rec, words
+
+    def body_self_check(self):
+        if self.latest is None:
+            return {"error": "no camera"}
+        if self.engine.busy() or self.survey_lock.locked():
+            return {"error": "busy moving"}
+        rec, words = self.run_selfcheck(self.latest)
+        return {"joints": rec["joints"], "words": words or "every joint moved as expected"}
+
     def selfcheck_loop(self, latest, deadline, period=120.0):
         """Once a day, while he is away and the room is lit: one small move
         per joint, out and back, held against what babbling learned
@@ -573,29 +606,7 @@ class Arm:
                     today, last, self.presence.here, light, enabled=bool(on))
                 if not ok:
                     continue
-                history = []
-                try:
-                    d = os.path.dirname(self.selfcheck_path())
-                    with open(os.path.join(d, "babble.jsonl")) as f:
-                        history = [json.loads(x) for x in f if x.strip()]
-                except OSError:
-                    pass
-                pose = self.snapshot()
-                self.note("daily self-check: one small move per joint")
-                with self.survey_lock:
-                    out = babble(self, latest, n=4,
-                                 max_deg=selfmodel_mod.CHECK_DEG)
-                expect = selfmodel_mod.expected(history[-200:],
-                                                body_mod.load(), pose)
-                verdicts = selfmodel_mod.judge_check(out["rows"], expect)
-                rec = {"day": today, "at": round(time.time(), 1),
-                       "joints": verdicts}
-                with open(self.selfcheck_path(), "w") as f:
-                    json.dump(rec, f)
-                words = selfmodel_mod.check_words(verdicts)
-                self.note("daily self-check: " + (words or "every joint "
-                          "moved as learned ") + json.dumps(
-                              {j: v["ratio"] for j, v in verdicts.items()}))
+                _, words = self.run_selfcheck(latest)
                 host = getattr(self, "brain_host", None)
                 if words and host is not None:
                     host.announce(words, kind="health")
@@ -844,6 +855,7 @@ class Arm:
             "state": self.body_state, "say": self.body_say,
             "tool": self.body_tool, "tools": self.body_tools,
             "look": self.body_look, "vectors": self.body_vectors,
+            "self_check": self.body_self_check,
             "chain": brain.chain, "thinking": thinking,
         }, bus=self.bus, mind=self.mind, feed=self.feed)
         self.body_api = api
@@ -1191,19 +1203,28 @@ class Arm:
             if host is not None and host.speaker is not None:
                 host.speaker.chirp_later("curious")
             return
+        speaker = getattr(host, "speaker", None)
+        if (speaker is not None and time.time() - speaker.last_at < ear_mod.ECHO_WINDOW_S
+                and ear_mod.echo_of(text, speaker.last_text)):
+            self.note(f"my own voice, not him: {text!r}")
+            return
         self.hearing_commands += 1
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
-        if (kind == "followup" and self.mind.said_last and self.mind.alive()
+        if (self.mind_can_think()
                 and not (host is not None and host.reads_as_command(text))):
-            # His answer to something the mind said: the mind asked, so the
-            # mind hears it. Spoken nowhere else. "Can you move up" is a
-            # request, not an answer, and takes the command path.
-            self.mind.said_last = False
+            # The mind can plan, compose and build. A plain request takes the
+            # short path below, and so does everything if the mind can't think.
+            if kind == "command" and host is not None and host.speaker is not None:
+                host.speaker.chirp_later("curious")
             self.bus.publish("reply", {"text": text})
             return
         if host is not None:
-            self.mind.said_last = False
             host.ask(text)
+
+    def mind_can_think(self):
+        thinking = getattr(self, "thinking", None)
+        return bool(self.mind.alive() and thinking is not None
+                    and thinking.left()["thoughts_left"] > body_api_mod.RESERVE_THOUGHTS)
 
     def make_brain_host(self, latest):
         """The voice brain, built when its loop starts (brain_host.py)."""

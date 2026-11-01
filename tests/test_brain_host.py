@@ -140,6 +140,13 @@ class Requests(unittest.TestCase):
         for words in ("No, I'm good right now", "Hi, hello", "what were you up to?", "yes"):
             self.assertFalse(h.reads_as_command(words), words)
 
+    def test_a_dance_and_a_complex_task_need_real_thought(self):
+        h = self.host()
+        for words in ("do a dance", "dance like a dolphin",
+                      "look around and tell me three things you see"):
+            self.assertFalse(h.reads_as_command(words), words)
+        self.assertTrue(h.reads_as_command("go ahead and look at me"))
+
 
 if __name__ == "__main__":
     unittest.main()

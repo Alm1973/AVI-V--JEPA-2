@@ -23,12 +23,12 @@ import json
 import re
 
 # Tools a shortcut may call: ones whose arguments come from the words.
-SAFE = {"perform", "play_emotion", "nudge", "look_at", "look_around",
+SAFE = {"play_emotion", "nudge", "look_at", "look_around",
         "describe_view", "go_to_pose", "find_object", "get_time", "weather",
         "list_timers", "set_timer", "cancel_timer", "focus_start",
         "focus_stop", "focus_status", "sleep", "wake", "quiet", "media",
         "what_do_you_know", "robot_status", "get_schedule", "guest_mode",
-        "lamp", "set_reminder", "move_joints", "motion_sequence"}
+        "lamp", "set_reminder", "move_joints"}
 
 # Words that refer back to the conversation or the moment.
 _POINTING = {"it", "that", "this", "these", "those", "them", "again",

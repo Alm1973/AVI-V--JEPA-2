@@ -61,6 +61,7 @@ class Mind:
         self.ignore = set(memory.get("ignore", list(QUIET_EVENTS)))
         self.pending = []                 # events that should wake it
         self.heard = []                   # his latest words
+        self._robot_words = None
         self.restart_wanted = None
         self.last_beat = 0.0
         self.waited = False
@@ -100,6 +101,7 @@ class Mind:
         try:
             fresh = self.tools.mail.read(limit=10)
         except Exception as exc:
+            self.next_mail = now + 3600.0
             self.log(f"couldn't read mail: {exc!r}")
             return
         for m in fresh:
@@ -217,9 +219,18 @@ class Mind:
             lines.append(f"Thinking left today: about {left} thoughts.")
         return "\n\n".join(lines)
 
+    def robot_words(self):
+        if self._robot_words is None:
+            try:
+                self._robot_words = tools_mod.compact(self.body.tools())
+            except BodyError:
+                return ""
+        return self._robot_words
+
     def system(self):
         with open(os.path.join(self.home, "prompt.md"), encoding="utf-8") as f:
-            return "Your goal: " + str(self.state.get("goal")) + "\n\n" + f.read()
+            return ("Your goal: " + str(self.state.get("goal")) + "\n\n" + f.read()
+                    + "\n\nYour body's tools, for `robot`:\n" + self.robot_words())
 
     @staticmethod
     def trim(messages):
@@ -240,8 +251,9 @@ class Mind:
         self.pending = []
         self.waited = False
         acted, steps, ended = False, 0, "done"
+        schemas = tools_mod.CORE
         while True:
-            reply = self.body.model(self.trim(messages), tools_mod.SCHEMAS, prefer=MODELS)
+            reply = self.body.model(self.trim(messages), schemas, prefer=MODELS)
             steps += 1
             if "error" in reply:
                 ended = str(reply["error"])
@@ -260,6 +272,8 @@ class Mind:
             spoke = False
             for call in calls:
                 name = call["function"]["name"]
+                if name not in tools_mod.CORE_NAMES or name == "workshop":
+                    schemas = tools_mod.SCHEMAS
                 try:
                     args = json.loads(call["function"].get("arguments") or "{}")
                 except ValueError:

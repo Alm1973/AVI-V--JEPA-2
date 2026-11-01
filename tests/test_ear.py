@@ -21,6 +21,19 @@ except ImportError:                                           # pragma: no cover
 from avi_bot.hearing import listener as listener_mod          # noqa: E402
 from avi_bot.dashboard import health as health_mod            # noqa: E402
 
+class Echo(unittest.TestCase):
+    def test_its_own_words_are_not_him(self):
+        said = "What are we watching? Give me a title and I'll be ready."
+        self.assertTrue(ear_mod.echo_of("What are we watching?", said))
+        self.assertFalse(ear_mod.echo_of("nothing, it's a movie", said))
+        self.assertFalse(ear_mod.echo_of("yes", "yes I can"))
+
+    def test_captions_whisper_makes_up_are_not_speech(self):
+        for text in ("this video and subscribe!", "Thanks for watching!"):
+            self.assertTrue(ear_mod.NOT_SPEECH.search(text), text)
+        self.assertFalse(ear_mod.NOT_SPEECH.search("what are you watching?"))
+
+
 class Clock:
     def __init__(self):
         self.t = 0.0

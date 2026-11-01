@@ -61,10 +61,10 @@ def describe(state, extra=None):
     check = state.get("self_check") or {}
     stuck = [j for j, v in (check.get("joints") or {}).items() if v.get("ok") is False]
     if stuck:
-        bits.append(f"your self-check on {check.get('day')} found these joints didn't move: "
-                    + ", ".join(stuck))
-    elif check.get("day"):
-        bits.append(f"your joints all moved in the self-check on {check['day']}")
+        bits.append(f"your self-check {_ago(now, check.get('at'))} found these joints didn't "
+                    "move, which may no longer be true: " + ", ".join(stuck))
+    elif check.get("at"):
+        bits.append(f"your joints all moved in the self-check {_ago(now, check['at'])}")
     if state.get("arm") not in (None, "ok"):
         bits.append(f"arm problem: {state['arm']}")
     if state.get("coming_up"):
