@@ -69,6 +69,13 @@ class Memory:
         return [(ts, k, json.loads(d or "{}")) for ts, k, d in rows
                 if kinds is None or k in kinds]
 
+    def last_event(self, kinds, since=0.0):
+        """When the newest event of these kinds happened, or None."""
+        marks = ",".join("?" * len(kinds))
+        rows = self._all(f"SELECT MAX(ts) FROM events WHERE ts >= ? AND kind IN ({marks})",
+                         (float(since), *kinds))
+        return rows[0][0] if rows else None
+
     # --- actions and how he reacted ----------------------------------------
     def action(self, kind, detail, situation=None, trigger=None):
         cur = self._exec(

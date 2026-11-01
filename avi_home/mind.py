@@ -41,7 +41,12 @@ ALWAYS_WAKE = ("reply", "stopped")
 RUN_ONCE_S = 900.0
 STUCK_S = 1800.0            # past any job it would run on purpose
 THINK_RETRIES = 2
-RETRY_S = 20.0
+RETRY_S = 20.0              # when the body can't say how long the models will be out
+HURRY_S = 3.0               # the same, with his words waiting
+HOLD_S = 10.0               # the longest it holds a thought for a model to come back
+HOLD_FOR_HIM_S = 30.0       # and when he's waiting for the answer
+RECALL_S = 4 * 3600.0       # how far back it's shown what it did and how it landed
+HEARD_S = 12 * 3600.0       # how far back it looks for his last words
 BAD_CALL = ("That tool call wasn't valid. Your body's tools go through `robot`, like "
             "robot(name=\"lamp\", args={\"action\": \"on\"}). The rest open with `workshop`.")
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
@@ -224,11 +229,15 @@ class Mind:
                 f"{e['kind']} ({state_mod._ago(now, e.get('ts') or now)}) "
                 f"{json.dumps(e.get('detail') or {})}" for e in others[-12:]))
         lines.append("These don't wake you: " + ", ".join(sorted(self.ignore)) + ".")
-        recent = self.memory.actions(limit=6)
-        if recent:
+        now = self.clock()
+        did = self.memory.actions(since=now - RECALL_S)
+        if did:
             lines.append("What you did lately, and how he reacted:\n" + "\n".join(
-                f"- {time.strftime('%H:%M', time.localtime(a['ts']))} {a['kind']}: "
-                f"{a['detail'][:100]} -> {a['reaction'] or 'no reaction yet'}" for a in recent))
+                f"- {time.strftime('%H:%M', time.localtime(a['ts']))} {self._did(a)} -> "
+                f"{outcomes_mod.PLAIN.get(a['reaction'], a['reaction'] or 'nothing yet')}"
+                for a in did[-10:]))
+            if not words:
+                lines.append(self._his_silence(now, did))
         seen = helps.experience(self.memory.actions(limit=400),
                                 state_mod.situation_key(features))
         if seen:
@@ -261,6 +270,10 @@ class Mind:
                 json.dumps((e.get("detail") or {}).get("text") or "")
                 + ("" if now - (e.get("ts") or now) < 60 else f" ({state_mod._ago(now, e['ts'])})")
                 for e in words[-4:]))
+            first = words[-4:][0].get("ts") or now
+            asked = [a for a in did if a["kind"] in tools_mod.SPOKEN and 0 <= first - a["ts"] < 300]
+            if asked:
+                lines[-1] += f" (right after you said: {self._did(asked[-1]).split(' ', 1)[1]})"
         elif others:
             lines.append("That's what just happened.")
         else:
@@ -268,6 +281,28 @@ class Mind:
         lines.append("Decide what to do, with your tools. All of this is for you: he can't "
                      "see it, and none of it is a question.")
         return "\n\n".join(lines)
+
+    @staticmethod
+    def _did(a):
+        """One action, short: what was said, or the tool and its arguments."""
+        try:
+            args = json.loads(a["detail"])
+        except ValueError:
+            args = {}
+        if a["kind"] in tools_mod.SPOKEN:
+            return f'{a["kind"]} "{str(args.get("text") or args.get("question") or "")[:90]}"'
+        if a["kind"].startswith("robot:"):
+            args = args.get("args") or {}
+        return f'{a["kind"]} {json.dumps(args)[:60] if args else ""}'.strip()
+
+    def _his_silence(self, now, did):
+        """When he last spoke to it, and how much it has said since."""
+        heard = self.memory.last_event(("reply", "command"), now - HEARD_S)
+        said = sum(1 for a in did if a["kind"] in tools_mod.SPOKEN
+                   and (heard is None or a["ts"] > heard))
+        out = (f"He last spoke to you {state_mod._ago(now, heard)}" if heard
+               else f"He hasn't spoken to you in {HEARD_S / 3600:.0f} h")
+        return out + (f"; you've spoken {said} times since." if said > 1 else ".")
 
     def robot_words(self):
         if self._robot_words is None:
@@ -299,6 +334,7 @@ class Mind:
         messages = [{"role": "system", "content": self.system()},
                     {"role": "user", "content": self.context(trigger, features)}]
         woke_for, self.pending = self.pending, []
+        hurry = any(e["kind"] == "reply" for e in woke_for)       # he's waiting
         self.waited = False
         acted, steps, ended, retries, said_any = False, 0, "done", 0, False
         schemas = tools_mod.CORE
@@ -307,7 +343,9 @@ class Mind:
             steps += 1
             if "error" in reply:
                 why = str(reply.get("why") or "")
-                if reply["error"] == "provider" and retries < THINK_RETRIES:
+                pause = self.retry_pause(reply, hurry)
+                if reply["error"] == "provider" and retries < THINK_RETRIES and (
+                        pause is not None or "validation failed" in why):
                     # Models rate-limit for seconds at a time, and a half-done job
                     # or his words shouldn't be dropped for that.
                     retries += 1
@@ -315,11 +353,13 @@ class Mind:
                     if "validation failed" in why:
                         messages.append({"role": "user", "content": BAD_CALL})
                     else:
-                        self.sleep(RETRY_S)
+                        self.sleep(pause)
                     continue
                 ended = str(reply["error"])
-                self.next_think = self.clock() + BACKOFF_S
-                self.not_before = self.clock() + BACKOFF_S
+                soon = reply.get("retry_s")
+                back = BACKOFF_S if soon is None else max(5.0, min(soon, BACKOFF_S))
+                self.next_think = self.clock() + back
+                self.not_before = self.clock() + back
                 if steps - retries == 1:
                     self.pending = woke_for + self.pending
                 self.log(f"can't think right now: {reply}")
@@ -376,6 +416,17 @@ class Mind:
             self.next_think = self.clock() + CHECK_IN_MIN * 60.0
         self.memory.decision(trigger, features, acted)
         self.memory.thought(trigger, steps, ended)
+
+    @staticmethod
+    def retry_pause(reply, hurry):
+        """How long to hold a thought for the models, or None to let it go. The body
+        says when one is usable again; the old flat wait is for when it can't."""
+        if "retry_s" not in reply:
+            return HURRY_S if hurry else RETRY_S
+        soon = reply["retry_s"]
+        if soon is None or soon > (HOLD_FOR_HIM_S if hurry else HOLD_S):
+            return None
+        return max(1.0, soon + 0.5)
 
     @staticmethod
     def _acts(name, args):

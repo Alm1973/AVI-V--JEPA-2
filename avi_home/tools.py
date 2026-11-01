@@ -246,7 +246,18 @@ class Tools:
         return "waiting"
 
     def t_robot(self, name, args=None):
-        return json.dumps(self.body.tool(name, args or {}))
+        out = self.body.tool(name, args or {})
+        if not isinstance(out, dict):
+            return json.dumps(out)
+        if out.get("error"):
+            return f"failed: {out['error']}"
+        # The body doesn't speak a tool's answer. Left as a "say" field it read as
+        # already said, and he waited while it called the tool again.
+        text = out.get("say")
+        got = ("ok" if out.get("ok", True) else "didn't work") + (f": {text}" if text else "")
+        if out.get("data"):
+            got += " " + json.dumps(out["data"])[:300]
+        return got + (" (he hasn't heard this: `say` it if he asked)" if text else "")
 
     def t_self_check(self):
         return json.dumps(self.body.self_check())
