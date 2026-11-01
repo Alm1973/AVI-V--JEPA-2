@@ -444,6 +444,135 @@ class Thinking(Base):
         self.assertEqual(m.restart_wanted, "changed my code")
 
 
+class WhatItSaid(Base):
+    def said(self, minutes_ago, text, reaction=None, kind="say"):
+        self.now[0] = BASE - minutes_ago * 60
+        key = "question" if kind == "ask" else "text"
+        i = self.memory.action(kind, json.dumps({key: text}))
+        if reaction:
+            self.memory.react(i, reaction, 0.0)
+        self.now[0] = BASE
+
+    def context(self, m):
+        m.state = self.body.state_now
+        return m.context("x", state_mod.features(m.state, m.memory_view()))
+
+    def test_it_sees_what_it_said_in_the_last_hours_and_how_each_landed(self):
+        self.said(130, "Morning.", "ignored")
+        self.said(120, "Good morning.", "ignored")
+        self.said(100, "Do you need any assistance?", "replied", kind="ask")
+        self.said(5, "Would you like your schedule?")
+        self.said(60 * 6, "Too long ago.", "ignored")
+        text = self.context(self.mind())
+        self.assertIn('say "Good morning." -> he said nothing', text)
+        self.assertIn('ask "Do you need any assistance?" -> he answered', text)
+        self.assertIn('say "Would you like your schedule?" -> nothing yet', text)
+        self.assertNotIn("Too long ago", text)
+
+    def test_his_silence_is_plain(self):
+        self.said(30, "Hi.", "ignored")
+        self.said(20, "Anything I can do?", "ignored")
+        self.said(10, "Hello?", "nobody_there")
+        text = self.context(self.mind())
+        self.assertIn("He hasn't spoken to you in 12 h; you've spoken 3 times since.", text)
+        self.assertIn("nobody was there", text)
+        self.memory.event({"ts": BASE - 25 * 60, "kind": "reply", "detail": {"text": "hey"}})
+        text = self.context(self.mind())
+        self.assertIn("He last spoke to you 25 min ago; you've spoken 2 times since.", text)
+
+    def test_nothing_said_means_nothing_added(self):
+        text = self.context(self.mind())
+        self.assertNotIn("He last spoke", text)
+        self.assertNotIn("What you did lately", text)
+
+    def test_his_answer_comes_with_what_it_was_answering(self):
+        self.said(1, "Would you like me to read your schedule for today?", kind="ask")
+        m = self.mind()
+        m.pending = [{"kind": "reply", "ts": BASE, "detail": {"text": "yeah go ahead"}}]
+        text = self.context(m)
+        self.assertIn('He just said to you: "yeah go ahead" (right after you said: '
+                      '"Would you like me to read your schedule for today?")', text)
+
+    def test_an_old_question_is_not_what_he_is_answering(self):
+        self.said(60, "Would you like your schedule?", kind="ask")
+        m = self.mind()
+        m.pending = [{"kind": "reply", "ts": BASE, "detail": {"text": "yeah go ahead"}}]
+        self.assertNotIn("right after you said", self.context(m))
+
+    def test_the_prompt_does_not_tell_it_how_to_phrase_things(self):
+        text = (HOME / "prompt.md").read_text()
+        for leak in ("no announcement", "no reply", "chat assistant", "chit-chat"):
+            self.assertNotIn(leak, text)
+
+    def test_a_tools_answer_is_marked_as_not_yet_said(self):
+        m = self.mind()
+        self.body.tool = lambda name, args=None: {"ok": True, "error": None,
+                                                  "say": "Chemistry at ten.", "data": None}
+        out = m.tools.run("robot", {"name": "get_schedule", "args": {}})
+        self.assertIn("Chemistry at ten.", out)
+        self.assertIn("he hasn't heard this", out)
+
+    def test_a_tool_with_nothing_to_say_is_just_ok(self):
+        m = self.mind()
+        self.assertEqual(m.tools.run("robot", {"name": "nudge", "args": {}}), "ok")
+        self.body.tool = lambda name, args=None: {"ok": False, "error": None,
+                                                  "say": "I can't see the cup.", "data": None}
+        out = m.tools.run("robot", {"name": "find_object", "args": {}})
+        self.assertTrue(out.startswith("didn't work: I can't see the cup."))
+        self.body.tool = lambda name, args=None: {"error": "brain unavailable"}
+        self.assertEqual(m.tools.run("robot", {"name": "x", "args": {}}),
+                         "failed: brain unavailable")
+
+
+class WhenTheModelsAreOut(Base):
+    def run_with(self, error, woke_by_reply, then=None):
+        sleeps = []
+        self.body = FakeBody([error, error, error] if then is None else [error, then])
+        m = mind_mod.Mind(self.body, self.memory, self.dir, clock=lambda: self.now[0],
+                          sleep=sleeps.append, log=lambda m: None)
+        m.seen_bus = True
+        if woke_by_reply:
+            self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                         "detail": {"text": "hey"}})
+        m.tick()
+        return m, sleeps
+
+    def test_it_waits_exactly_until_a_model_is_usable(self):
+        error = {"error": "provider", "why": "429", "retry_s": 4.0}
+        m, sleeps = self.run_with(error, True, then=_calls(("say", {"text": "hi"})))
+        self.assertEqual(sleeps, [4.5])
+        self.assertEqual(self.body.said, ["hi"])
+
+    def test_another_usable_model_means_hardly_any_wait(self):
+        error = {"error": "provider", "why": "500", "retry_s": 0.0}
+        m, sleeps = self.run_with(error, False, then=_calls(("wait", {"minutes": 5})))
+        self.assertEqual(sleeps, [1.0])
+
+    def test_with_no_word_from_the_body_he_waits_less_than_the_idle_mind(self):
+        error = {"error": "provider", "why": "429"}
+        self.assertEqual(self.run_with(error, True)[1], [mind_mod.HURRY_S] * 2)
+        self.assertEqual(self.run_with(error, False)[1], [mind_mod.RETRY_S] * 2)
+
+    def test_it_does_not_hold_a_thought_for_a_model_that_is_hours_off(self):
+        error = {"error": "provider", "why": "429", "retry_s": 5 * 3600.0}
+        m, sleeps = self.run_with(error, True)
+        self.assertEqual(sleeps, [])
+        self.assertEqual([e["kind"] for e in m.pending], ["reply"])
+        self.assertEqual(m.not_before, BASE + mind_mod.BACKOFF_S)
+
+    def test_it_does_not_hold_for_none_that_will_be_back_today(self):
+        error = {"error": "provider", "why": "no keys", "retry_s": None}
+        self.assertEqual(self.run_with(error, True)[1], [])
+
+    def test_a_wait_too_long_to_hold_is_still_not_waited_longer_than_it_is(self):
+        error = {"error": "provider", "why": "429", "retry_s": 40.0}
+        m, sleeps = self.run_with(error, False)
+        self.assertEqual(sleeps, [])
+        self.assertEqual(m.not_before, BASE + 40.0)
+        m, sleeps = self.run_with(error, True)
+        self.assertEqual(sleeps, [])
+
+
 class Reactions(Base):
     def did(self):
         return self.memory.action("say", "hello")

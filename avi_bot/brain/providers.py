@@ -274,8 +274,9 @@ class Chain:
         if none will be today (no key, or its budget is spent)."""
         now, best = self.clock(), None
         for name, url, model, per_day, per_min in self.chain:
-            if not self.have_key(name) or not self.budget.allows(name, per_day):
-                continue
+            if url is None or not self.have_key(name) \
+                    or not self.budget.allows(name, per_day):
+                continue                          # the local one can't chat
             back = max(0.0, self.cool_until.get(name, 0.0) - now)
             best = back if best is None else min(best, back)
         return best
