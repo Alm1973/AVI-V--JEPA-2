@@ -64,7 +64,9 @@ class Mind:
         self.after = memory.get("after", 0)
         # The very first look is history from before it existed, not news.
         self.seen_bus = memory.get("after", None) is not None
-        self.next_think = clock()         # think once on waking up
+        # Think once on first waking. After a restart, keep the time it chose: restarts
+        # happen for reasons of their own, and each thought is out of a small budget.
+        self.next_think = memory.get("next_think", clock())
         self.ignore = set(memory.get("ignore", list(QUIET_EVENTS)))
         self.pending = []                 # events that should wake it
         self.heard = []                   # his latest words
@@ -81,6 +83,7 @@ class Mind:
     def plan_wait(self, minutes=None, ignore=None, notice=None, why=None):
         minutes = CHECK_IN_MIN if minutes is None else max(0.5, float(minutes))
         self.next_think = self.clock() + minutes * 60.0
+        self.memory.put("next_think", self.next_think)
         self.waited = True
         if ignore or notice:
             self.ignore = (self.ignore | set(ignore or ())) - set(notice or ())

@@ -191,6 +191,13 @@ class Thinking(Base):
         self.now[0] += 601
         self.assertEqual(m.tick(), "thought")
 
+    def test_a_restart_does_not_cost_a_thought_it_chose_to_save(self):
+        m = self.mind([_calls(("wait", {"minutes": 240}))])
+        m.tick()
+        again = self.mind()
+        self.assertEqual(again.next_think, BASE + 240 * 60)
+        self.assertIsNone(again.tick())
+
     def test_a_wait_alone_is_not_an_action(self):
         m = self.mind([_calls(("wait", {"minutes": 10}))])
         m.tick()
@@ -482,7 +489,7 @@ class State(Base):
                                    "view": "elsewhere", "muted": True})
         self.assertIn("10 min", text)
         self.assertIn("camera pointed elsewhere", text)
-        self.assertIn("he asked for quiet", text)
+        self.assertIn("quiet mode is on", text)
 
 
 def _day(i, hour, minute=0):
