@@ -4820,7 +4820,7 @@ def probe_pitch(arm, latest, names=None, delta=8.0, approach=24.0, settle=1.6, c
     rows = []
     try:
         for name in names or ["ATTENTIVE", "HOME", "OBSERVE", "TALL"]:
-            pose = poses.get_pose(name)
+            pose = dict(name) if isinstance(name, dict) else poses.get_pose(name)
             arm.set_pose(dict(pose, base_yaw=a - approach))
             time.sleep(settle * 2.0)
             shots = []
@@ -4829,7 +4829,7 @@ def probe_pitch(arm, latest, names=None, delta=8.0, approach=24.0, settle=1.6, c
                 time.sleep(settle)
                 got = list(_look(latest, 3))
                 shots.append(got[-1] if got else None)
-            row = {"pose": name, "joints": pose, "rolls": []}
+            row = {"pose": name if isinstance(name, str) else "custom", "joints": pose, "rolls": []}
             for x, y in ((0, 1), (1, 2)):
                 try:
                     r = horizon_mod.register(shots[x], shots[y])
