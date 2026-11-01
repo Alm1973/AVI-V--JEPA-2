@@ -417,6 +417,75 @@ class HearingMissesTest(unittest.TestCase):
         self.assertIsNone(h.hear(self.secs(1)))
         self.assertEqual(h.hear(self.secs(1)), ("followup", "Yes."))
 
+    # --- the conversation window ------------------------------------------
+    def test_a_reply_twenty_seconds_after_avi_spoke_still_needs_no_wake_word(self):
+        h = self.make(["sure"], ["Sure."])
+        h.spoke()
+        self.clock.t += 20.0
+        self.assertEqual(h.hear(self.secs(1)), ("followup", "Sure."))
+
+    def test_the_window_is_about_twenty_five_seconds(self):
+        self.assertEqual(ear_mod.FOLLOW_S, 25.0)
+
+    def test_each_exchange_starts_the_window_again(self):
+        h = self.make(["sure", "and one more thing", "later"],
+                      ["Sure.", "And one more thing.", "Later."])
+        h.spoke()
+        for _ in range(3):
+            self.clock.t += ear_mod.FOLLOW_S - 5.0       # nearly out each time
+            self.assertEqual(h.hear(self.secs(1))[0], "followup")
+
+    def test_a_late_reply_after_it_closes_needs_the_wake_word(self):
+        h = self.make(["sure"], [])
+        h.spoke()
+        self.clock.t += ear_mod.FOLLOW_S + 1
+        self.assertIsNone(h.hear(self.secs(1)))
+
+    def test_what_he_really_answers_gets_through(self):
+        for words in ("Yes.", "No.", "Thanks.", "Sure.", "Okay.", "Go ahead.", "Stop.",
+                      "No, I'm good.", "Thank you.", "Not now.", "Nothing.", "Morning.",
+                      "What are you watching?", "It was time to go.", "Maybe later.",
+                      "Watching a movie."):
+            h = self.make(["x"], [words])
+            h.spoke()
+            got = h.hear(self.secs(1))
+            self.assertEqual(got, ("followup", words), words)
+
+    def test_garbage_does_not_count_as_him_talking(self):
+        for words in ("Watching!", "watching", "It was time!", "you", "You.", "The end.",
+                      "Thanks for watching!", "Thank you for watching.", "Please subscribe",
+                      "See you in the next video", "Subtitles by the Amara.org community",
+                      "...", "[Music]", "Um."):
+            h = self.make(["x"], [words])
+            h.spoke()
+            self.assertIsNone(h.hear(self.secs(1)), words)
+            self.assertEqual(h.fillers, 1, words)
+
+    def test_garbage_leaves_the_window_open_for_what_he_says_next(self):
+        h = self.make(["x", "x"], ["Watching!", "Yes."])
+        h.spoke()
+        self.assertIsNone(h.hear(self.secs(1)))
+        self.assertEqual(h.hear(self.secs(1)), ("followup", "Yes."))
+
+    def test_garbage_is_only_judged_where_there_is_a_window(self):
+        """Outside one nothing is heard at all; the filter adds no new way in."""
+        h = self.make(["watching"], [])
+        self.assertIsNone(h.hear(self.secs(1)))
+        self.assertEqual(h.fillers, 0)
+
+    def test_the_wake_word_still_gets_a_command_through_whatever_follows_it(self):
+        h = self.make(["Hey Avi, you"], ["Hey AVI, watching!"])
+        h.spoke()
+        self.assertEqual(h.hear(self.secs(1)), ("command", "watching!"))
+
+    def test_the_filter_table(self):
+        for text, garbage in (("watching!", True), ("it was time!", True),
+                              ("yes", False), ("no", False), ("thanks", False),
+                              ("sure", False), ("stop", False), ("okay", False),
+                              ("go ahead", False), ("what are you watching", False),
+                              ("this video is great", True), ("", False)):
+            self.assertEqual(ear_mod.not_a_reply(text), garbage, text)
+
     def test_an_um_after_a_bare_wake_keeps_the_command_window(self):
         h = self.make(["Hey Avi.", "uh", "turn left"],
                       ["Hey Avi.", "Uh.", "Turn left."])

@@ -54,7 +54,9 @@ MAX_GAIN = 12.0
 SPOT_S = 3.0                 # the wake word is in the first seconds
 NEAR_MAX_S = 4.0             # a near-miss is re-heard by the careful model only if this short
 AWAKE_S = 6.0                # after a bare "hey AVI", the command window
-FOLLOW_S = 10.0              # after AVI speaks, his reply needs no wake word
+# After AVI speaks or acts, his reply needs no wake word. Ten seconds was too short to
+# think of one, and every exchange starts it again (Hearing.spoke).
+FOLLOW_S = 25.0
 STOP_MAX_WORDS = 5           # longer is talk that happens to contain "stop"
 SPOT_MODEL = "tiny.en"
 ASR_MODEL = "small.en"
@@ -190,8 +192,20 @@ def rms(frame):
 
 # What Whisper writes for noise and for videos in the room, learned from its
 # training captions. Never a reply to AVI.
-NOT_SPEECH = re.compile(r"\b(for watching|subscribe|this video|see you (in the )?next)\b", re.I)
+NOT_SPEECH = re.compile(r"\b(for watching|subscribe|this video|see you (in the )?next"
+                        r"|subtitles by|amara\.org)\b", re.I)
+# Scraps of the same kind that are too short for that: seen in the log as him talking
+# when the room was quiet. The whole utterance has to be one of these, so "what are you
+# watching" and "it was time to go" still count. "yes", "no", "thanks", "sure" and the
+# rest of what people really answer are not here and must never be.
+NOT_A_REPLY = {"watching", "it was time", "you", "the end"}
 ECHO_WINDOW_S = 20.0
+
+
+def not_a_reply(text):
+    """Noise Whisper turned into words: no reply to anything AVI said."""
+    clean = " ".join(re.findall(r"[a-z']+", (text or "").lower()))
+    return bool(NOT_SPEECH.search(text or "") or clean in NOT_A_REPLY)
 
 
 def echo_of(heard, said):
@@ -405,7 +419,7 @@ class Hearing:
                 text = rest if heard else careful
             else:
                 text = self._careful(samples)
-            if is_filler(text) or NOT_SPEECH.search(text):
+            if is_filler(text) or not_a_reply(text):
                 self.fillers += 1
                 return None               # the window stays open
             self.follow_until = 0.0
