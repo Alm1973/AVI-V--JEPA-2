@@ -1449,9 +1449,8 @@ class Arm:
                                                   " (announcement)"),
             perform=lambda g: self._gesture_unless_busy(g, " (reply)"),
             eager=True,
-            on_turn=lambda text, out: self.bus.publish("command", {
-                "text": text, "said": out.get("say"),
-                "tools": out.get("tools"), "route": out.get("route")}))
+            on_turn=lambda text, out: self.bus.publish(
+                "command", brain_host_mod.turn_detail(text, out)))
         return host
 
     @classmethod

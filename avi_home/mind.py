@@ -48,6 +48,8 @@ HOLD_FOR_HIM_S = 30.0       # and when he's waiting for the answer
 RECALL_S = 4 * 3600.0       # how far back it's shown what it did and how it landed
 HEARD_S = 12 * 3600.0       # how far back it looks for his last words
 STALE_S = 120.0             # words this old aren't a person waiting for an answer
+QUICK_S = 1800.0            # how far back it's shown what the quick rules did for him
+QUICK_SHOWN = 4
 # What he hears when he spoke and it can't think. Said once per stretch of that, not for
 # each sentence in it. The body keeps the same words and the same pause (body_api.py), so
 # between them it comes out once.
@@ -274,6 +276,9 @@ class Mind:
                 for a in did[-10:]))
             if not words:
                 lines.append(self._his_silence(now, did))
+        quick = self._quick_rules(now)
+        if quick:
+            lines.append(quick)
         seen = helps.experience(self.memory.actions(limit=400),
                                 state_mod.situation_key(features))
         if seen:
@@ -348,6 +353,26 @@ class Mind:
         if a["kind"].startswith("robot:"):
             args = args.get("args") or {}
         return f'{a["kind"]} {json.dumps(args)[:60] if args else ""}'.strip()
+
+    def _quick_rules(self, now):
+        """What the quick rules did when he asked for something plain, which they take
+        without waking it. What was done and said is settled; it mustn't contradict it."""
+        rows = self.memory.events(since=now - QUICK_S, kinds=("command",))[-QUICK_SHOWN:]
+        out = []
+        for ts, _, d in rows:
+            did = d.get("did") or [{"tool": t} for t in d.get("tools") or []]
+            acts = "; ".join(
+                str(x.get("tool")) + (" " + json.dumps(x["args"])[:60] if x.get("args") else "")
+                + ("" if x.get("ok", True) else " (didn't work)") for x in did[:3])
+            said = f'said "{str(d["said"])[:90]}"' if d.get("said") else "said nothing"
+            if d.get("error"):
+                said += f" (error: {str(d['error'])[:60]})"
+            out.append(f'- {time.strftime("%H:%M", time.localtime(ts))} '
+                       f'"{str(d.get("text") or "")[:60]}": did {acts or "nothing"}; {said}')
+        if not out:
+            return None
+        return ("The quick rules took these from him without you, and what they did and "
+                "said is done:\n" + "\n".join(out))
 
     def _his_silence(self, now, did):
         """When he last spoke to it, and how much it has said since."""

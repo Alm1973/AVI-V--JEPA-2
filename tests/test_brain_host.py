@@ -140,12 +140,81 @@ class Requests(unittest.TestCase):
         for words in ("No, I'm good right now", "Hi, hello", "what were you up to?", "yes"):
             self.assertFalse(h.reads_as_command(words), words)
 
+    def test_plain_physical_and_instant_requests_take_the_short_path(self):
+        h = self.host()
+        for words in ("look left", "can you move up?", "look at me", "look at the laptop",
+                      "wave", "nod", "turn the lamp on", "lights off", "set a timer for 5 minutes",
+                      "cancel the timer", "what time is it", "what's the time", "pause",
+                      "next song", "volume up", "mute", "be quiet", "quiet for 10 minutes",
+                      "wake up", "go to sleep", "where's my phone", "what do you see",
+                      "focus mode", "what's on my calendar", "stop the music"):
+            self.assertTrue(h.reads_as_command(words), words)
+
+    def test_talk_goes_to_the_mind_even_when_a_rule_could_catch_it(self):
+        h = self.host()
+        for words in ("Morning", "Good morning", "good morning!", "what are you up to?",
+                      "how are you", "hi", "thanks", "thank you", "good job", "nice",
+                      "no", "bad robot", "remember that my locker is 42",
+                      "forget that", "what do you know about me",
+                      "what have you learned", "are you there"):
+            self.assertFalse(h.reads_as_command(words), words)
+
+    def test_wake_up_is_a_request_and_good_morning_is_not(self):
+        h = self.host()
+        self.assertTrue(h.reads_as_command("wake up"))
+        self.assertFalse(h.reads_as_command("good morning"))
+
+    def test_a_shortcut_it_learned_counts_only_for_moves_and_controls(self):
+        h = self.host()
+        learned = {}
+
+        class Shortcuts:
+            def lookup(self, text):
+                return learned.get(text.lower())
+        h.brain.router.shortcuts = Shortcuts()
+        learned["go left"] = ([("nudge", {"direction": "left"})], True)
+        learned["morning"] = ([("play_emotion", {"name": "wave"})], True)
+        learned["how are you"] = ([("robot_status", {})], True)
+        learned["hello there"] = ([("wake", {})], True)
+        learned["turn it down a bit"] = ([("media", {"action": "volume_down"})], False)
+        self.assertTrue(h.reads_as_command("go left"))
+        for words in ("morning", "how are you", "hello there"):
+            self.assertFalse(h.reads_as_command(words), words)
+        self.assertFalse(h.reads_as_command("turn it down a bit"), "not proven yet")
+
     def test_a_dance_and_a_complex_task_need_real_thought(self):
         h = self.host()
         for words in ("do a dance", "dance like a dolphin",
                       "look around and tell me three things you see"):
             self.assertFalse(h.reads_as_command(words), words)
         self.assertTrue(h.reads_as_command("go ahead and look at me"))
+
+
+class WhatTheMindIsTold(unittest.TestCase):
+    def test_a_turn_carries_his_words_what_was_done_and_what_was_said(self):
+        out = {"say": "Looking left.", "tools": ["nudge"], "route": "local_rules",
+               "did": [{"tool": "nudge", "args": {"direction": "left", "degrees": 15},
+                        "ok": True, "error": None, "verdict": {"motion": 0.4}, "in_view": None}],
+               "ok": True}
+        got = bh.turn_detail("look left", out)
+        self.assertEqual(got["text"], "look left")
+        self.assertEqual(got["said"], "Looking left.")
+        self.assertEqual(got["did"], [{"tool": "nudge", "args": {"direction": "left", "degrees": 15},
+                                       "ok": True}])
+        self.assertEqual(got["route"], "local_rules")
+
+    def test_a_turn_that_did_nothing_still_says_so(self):
+        got = bh.turn_detail("hm", {"say": None, "tools": [], "route": "confused", "did": []})
+        self.assertEqual((got["said"], got["did"], got["route"]), (None, [], "confused"))
+
+    def test_a_failed_move_says_it_failed(self):
+        got = bh.turn_detail("look up", {"tools": ["nudge"], "did": [
+            {"tool": "nudge", "args": {}, "ok": False, "error": "arm held"}]})
+        self.assertFalse(got["did"][0]["ok"])
+
+    def test_the_dashboard_publishes_exactly_that(self):
+        src = (Path(__file__).resolve().parents[1] / "avi_bot/dashboard/server.py").read_text()
+        self.assertIn('"command", brain_host_mod.turn_detail(text, out)', src)
 
 
 if __name__ == "__main__":

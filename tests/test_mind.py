@@ -769,6 +769,89 @@ class StaleWords(Base):
         self.assertNotIn("out of thinking", self.user())
 
 
+class WhatTheQuickRulesDid(Base):
+    """One brain: when the short path takes his words, the mind is told what it did."""
+
+    def command(self, text, said=None, tools=("nudge",), did=None, ts=None, seq=1, **more):
+        self.body.events_out.append({
+            "seq": seq, "ts": BASE - 30 if ts is None else ts, "kind": "command",
+            "detail": {"text": text, "said": said, "tools": list(tools), "route": "local_rules",
+                       "did": did if did is not None else
+                       [{"tool": t, "args": {}, "ok": True} for t in tools], **more}})
+
+    def user(self):
+        return self.body.seen[-1][1]["content"]
+
+    def test_a_command_does_not_wake_it(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.tick()
+        self.command("look left")
+        self.assertIsNone(m.tick())
+
+    def test_but_it_is_shown_the_next_time_it_thinks_with_what_was_done_and_said(self):
+        m = self.mind([_calls(("wait", {"minutes": 60})), _calls(("wait", {"minutes": 60}))])
+        m.tick()
+        self.command("look left", said="Looking left.",
+                     did=[{"tool": "nudge", "args": {"direction": "left"}, "ok": True}])
+        m.tick()
+        self.body.events_out.append({"seq": 2, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "a bit more"}})
+        m.tick()
+        user = self.user()
+        self.assertIn("The quick rules took these from him without you", user)
+        self.assertIn('"look left": did nudge {"direction": "left"}; said "Looking left."', user)
+
+    def test_a_move_with_no_words_says_nothing_was_said(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.seen_bus = True
+        self.command("look up")
+        self.body.events_out.append({"seq": 2, "ts": BASE, "kind": "reply", "detail": {"text": "ok"}})
+        m.tick()
+        self.assertIn('"look up": did nudge; said nothing', self.user())
+
+    def test_a_move_that_did_not_work_says_so(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.seen_bus = True
+        self.command("look up", did=[{"tool": "nudge", "args": {}, "ok": False}], error="held")
+        self.body.events_out.append({"seq": 2, "ts": BASE, "kind": "reply", "detail": {"text": "ok"}})
+        m.tick()
+        self.assertIn("did nudge (didn't work); said nothing (error: held)", self.user())
+
+    def test_an_old_enough_command_is_not_dragged_in(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.seen_bus = True
+        self.command("look up", ts=BASE - mind_mod.QUICK_S - 60)
+        self.body.events_out.append({"seq": 2, "ts": BASE, "kind": "reply", "detail": {"text": "ok"}})
+        m.tick()
+        self.assertNotIn("quick rules", self.user())
+
+    def test_an_older_body_event_without_the_details_still_reads(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.seen_bus = True
+        self.body.events_out.append({"seq": 1, "ts": BASE - 5, "kind": "command", "detail": {
+            "text": "lamp on", "said": None, "tools": ["lamp"], "route": "local_rules"}})
+        self.body.events_out.append({"seq": 2, "ts": BASE, "kind": "reply", "detail": {"text": "ok"}})
+        m.tick()
+        self.assertIn('"lamp on": did lamp; said nothing', self.user())
+
+    def test_only_the_latest_few_are_shown(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.seen_bus = True
+        for n in range(8):
+            self.command(f"look {n}", seq=n + 1, ts=BASE - 100 + n)
+        self.body.events_out.append({"seq": 20, "ts": BASE, "kind": "reply", "detail": {"text": "ok"}})
+        m.tick()
+        self.assertIn('"look 7"', self.user())
+        self.assertNotIn('"look 3"', self.user())
+
+    def test_what_he_asked_the_quick_rules_is_not_repeated_back_to_him(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.seen_bus = True
+        self.command("look left")
+        m.tick()
+        self.assertTrue(any("look left" in h for h in m.heard))
+
+
 class WhenTheModelsAreOut(Base):
     def run_with(self, error, woke_by_reply, then=None):
         sleeps = []
