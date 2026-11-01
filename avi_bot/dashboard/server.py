@@ -2901,6 +2901,9 @@ def make_handler(st):
                     magnitudes=body.get("magnitudes"),
                     start_el=(None if body.get("start_el") is None
                               else float(body["start_el"]))))
+            elif self.path == "/probe_pitch":
+                self._json(exclusive(arm, probe_pitch, latest, names=body.get("poses"),
+                                     delta=float(body.get("delta", 8.0))))
             elif self.path == "/probe_horizon":
                 self._json(exclusive(
                     arm, probe_horizon, latest, delta=float(body.get("delta", 8.0)),
@@ -4802,6 +4805,46 @@ def probe_depth(arm, latest, swing=40.0, steps=9, settle=1.6,
     log(f"probe_depth: {len(tracks)} tracks, spread "
         f"{out.get('rate_spread')}, {out.get('reading', '')[:60]}")
     return out
+
+
+def probe_pitch(arm, latest, names=None, delta=8.0, approach=24.0, settle=1.6, centre=90.0):
+    """Where the camera really looks in the taught poses, measured, not worked out.
+
+    A base turn rolls the picture by g sin(e), where e is the camera's elevation, so two
+    small turns at a pose give its elevation with no ruler and no model. It's how the
+    digital twin gets checked against the real arm, in a few moves (perception/horizon.py).
+    """
+    start = arm.snapshot()
+    a, b, c = centre - delta, centre, centre + delta
+    yaw_gain = float(arm.config.raw.get("horizon", {}).get("yaw_gain", 0.95))
+    rows = []
+    try:
+        for name in names or ["ATTENTIVE", "HOME", "OBSERVE", "TALL"]:
+            pose = poses.get_pose(name)
+            arm.set_pose(dict(pose, base_yaw=a - approach))
+            time.sleep(settle * 2.0)
+            shots = []
+            for yaw in (a, b, c):
+                arm.set("base_yaw", yaw)
+                time.sleep(settle)
+                got = list(_look(latest, 3))
+                shots.append(got[-1] if got else None)
+            row = {"pose": name, "joints": pose, "rolls": []}
+            for x, y in ((0, 1), (1, 2)):
+                try:
+                    r = horizon_mod.register(shots[x], shots[y])
+                    row["rolls"].append(round(r["roll_deg"] / delta, 4))
+                except (horizon_mod.NotMeasurable, TypeError) as exc:
+                    row["error"] = str(exc)[:80]
+            if len(row["rolls"]) == 2:
+                rate = sum(row["rolls"]) / 2.0
+                row["elevation"] = round(math.degrees(math.asin(max(-1.0, min(1.0, rate / yaw_gain)))), 1)
+                row["disagree"] = round(abs(row["rolls"][0] - row["rolls"][1]), 4)
+            rows.append(row)
+            log(f"probe_pitch: {name} {row.get('elevation')} {row['rolls']}")
+    finally:
+        arm.set_pose(start)
+    return {"rows": rows}
 
 
 def probe_horizon(arm, latest, wrists=None, delta=8.0, approach=24.0,
