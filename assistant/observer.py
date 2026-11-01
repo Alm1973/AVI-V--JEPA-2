@@ -182,7 +182,7 @@ class Observer:
 
 
 # --- hardware loop ------------------------------------------------------
-def open_camera(index):
+def open_camera(index, dark_ok=False):
     backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
     cap = cv2.VideoCapture(index, backend)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, settings.FRAME_WIDTH)
@@ -194,11 +194,16 @@ def open_camera(index):
     if not cap.isOpened():
         raise RuntimeError(f"camera {index} failed to open")
     t0 = time.time()
+    got_any = False
     while time.time() - t0 < 8.0:  # same warm-up idea as avi/camera.py
         ok, frame = cap.read()
         if ok and frame is not None and frame.mean() >= 1.0:
             return cap
+        got_any = got_any or bool(ok and frame is not None)
         time.sleep(0.15)
+    if dark_ok and got_any:
+        return cap                 # a room with the lights off
+    cap.release()
     raise RuntimeError("camera still returns blank frames after 8 s")
 
 

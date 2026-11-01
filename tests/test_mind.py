@@ -259,6 +259,47 @@ class Thinking(Base):
             time.sleep(0.02)
         self.assertEqual((folder / "probe.out").read_text().strip(), "from inside")
 
+    def test_nothing_in_its_prompt_reads_like_a_question_to_answer_aloud(self):
+        """Small models answered "Why you're thinking now" out loud, and took
+        "your check-in" as an instruction to check in with him."""
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.tick()
+        user = self.body.seen[0][1]["content"]
+        self.assertNotIn("Why you're thinking", user)
+        self.assertNotIn("check-in", user)
+        self.assertIn("This is your own time", user)
+
+    def test_his_words_come_last_where_they_can_not_be_missed(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.tick()
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "look up"}})
+        self.body.replies.append(_calls(("wait", {"minutes": 60})))
+        m.tick()
+        user = self.body.seen[-1][1]["content"]
+        self.assertGreater(user.index('He just said to you: "look up"'), user.index("Right now:"))
+
+    def test_retries_then_keeps_his_words_for_later(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.tick()
+        self.body.replies.extend([{"error": "provider", "why": "429"}] * 3)
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "hey"}})
+        m.tick()
+        self.assertEqual([e["kind"] for e in m.pending], ["reply"])
+        self.assertIsNone(m.wants_to_think())     # not hammering the models
+        self.now[0] += mind_mod.BACKOFF_S + 1
+        self.assertIsNotNone(m.wants_to_think())
+
+    def test_a_bad_tool_call_is_explained_to_the_model(self):
+        m = self.mind([{"error": "provider", "why": "Tool call validation failed: lamp"},
+                       _calls(("wait", {"minutes": 5}))])
+        m.tick()
+        self.assertEqual(self.body.seen[-1][-1]["content"], mind_mod.BAD_CALL)
+
+    def test_a_body_tool_called_directly_still_works(self):
+        m = self.mind([_calls(("nudge", {"direction": "up"}), ("wait", {"minutes": 5}))])
+        m.tick()
+        self.assertEqual(self.body.tool_calls, [("nudge", {"direction": "up"})])
+
     def test_it_can_keep_going_after_speaking(self):
         m = self.mind([_calls(("say", {"text": "one", "keep_going": True})),
                        _calls(("wait", {"minutes": 5}))])

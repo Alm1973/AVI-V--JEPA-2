@@ -210,6 +210,11 @@ class Tools:
         see what went wrong and try something else."""
         fn = getattr(self, "t_" + name, None)
         if fn is None:
+            try:
+                if any(t["name"] == name for t in self.body.tools()):
+                    return clip(self.t_robot(name, args), self.outputs)
+            except Exception:
+                pass
             return f"no tool called {name}"
         try:
             return clip(fn(**(args or {})), self.outputs)

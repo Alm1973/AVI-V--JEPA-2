@@ -178,34 +178,50 @@ def make_handler(latest, deadline, fps):
     return Handler
 
 
+REOPEN_S = 20.0          # after the camera fails
+NO_FRAMES_S = 30.0       # reads failing this long: open it again
+
+
 def grabber(latest, args, deadline):
-    cap = None
-    try:
-        cap = open_camera(args.camera)
-        log("camera open")
-        period = 1.0 / max(1.0, args.fps)
-        params = [int(cv2.IMWRITE_JPEG_QUALITY), args.quality]
-        while not latest.stop.is_set() and time.time() < deadline:
-            t0 = time.time()
-            ok, frame = read_fresh(cap)
-            if not ok or frame is None:
-                time.sleep(0.2)
-                continue
-            if args.width and frame.shape[1] != args.width:
-                h = int(frame.shape[0] * args.width / frame.shape[1])
-                frame = cv2.resize(frame, (args.width, h),
-                                   interpolation=cv2.INTER_AREA)
-            ok, buf = cv2.imencode(".jpg", frame, params)
-            if ok:
-                latest.put(buf.tobytes())
-            time.sleep(max(0.0, period - (time.time() - t0)))
-    except Exception as exc:
-        log(f"camera failed: {exc!r}")
-    finally:
-        latest.stop.set()
-        if cap is not None:
-            cap.release()
-        log("camera released")
+    """Frames into `latest` until the deadline. AVI runs for months, so a camera
+    that fails (unplugged, or busy for a moment) is opened again, not given up on."""
+    while not latest.stop.is_set() and time.time() < deadline:
+        cap = None
+        try:
+            cap = open_camera(args.camera, dark_ok=True)
+            log("camera open")
+            grab_frames(cap, latest, args, deadline)
+        except Exception as exc:
+            log(f"camera failed, trying again in {REOPEN_S:.0f} s: {exc!r}")
+            latest.stop.wait(REOPEN_S)
+        finally:
+            if cap is not None:
+                cap.release()
+                log("camera released")
+    latest.stop.set()
+
+
+def grab_frames(cap, latest, args, deadline):
+    period = 1.0 / max(1.0, args.fps)
+    params = [int(cv2.IMWRITE_JPEG_QUALITY), args.quality]
+    last_frame = time.time()
+    while not latest.stop.is_set() and time.time() < deadline:
+        t0 = time.time()
+        ok, frame = read_fresh(cap)
+        if not ok or frame is None:
+            if t0 - last_frame > NO_FRAMES_S:
+                raise RuntimeError(f"no frames for {NO_FRAMES_S:.0f} s")
+            time.sleep(0.2)
+            continue
+        last_frame = t0
+        if args.width and frame.shape[1] != args.width:
+            h = int(frame.shape[0] * args.width / frame.shape[1])
+            frame = cv2.resize(frame, (args.width, h),
+                               interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode(".jpg", frame, params)
+        if ok:
+            latest.put(buf.tobytes())
+        time.sleep(max(0.0, period - (time.time() - t0)))
 
 
 def tailscale_ip():

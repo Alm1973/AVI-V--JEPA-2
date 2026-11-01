@@ -271,6 +271,9 @@ class Chain:
                 self.budget.note(name, failed=True)
                 self.tried.append((name, exc.why))
                 last = exc
+                if prefer and "validation failed" in exc.why:
+                    # The model's own bad call, and the caller can correct it.
+                    raise
                 continue
             except Exception as exc:                  # treat as retryable
                 self.budget.note(name, failed=True)

@@ -39,6 +39,10 @@ ALWAYS_WAKE = ("reply", "stopped")
 # The models it would rather think with, best first. Each has its own free allowance.
 MODELS = ("groq-120b", "groq-qwen", "groq")
 RUN_ONCE_S = 900.0
+THINK_RETRIES = 2
+RETRY_S = 20.0
+BAD_CALL = ("That tool call wasn't valid. Your body's tools go through `robot`, like "
+            "robot(name=\"lamp\", args={\"action\": \"on\"}). The rest open with `workshop`.")
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 MAIL_CHECK_S = 300.0        # how often to look for new mail, once it has an account
 
@@ -64,6 +68,7 @@ class Mind:
         self.ignore = set(memory.get("ignore", list(QUIET_EVENTS)))
         self.pending = []                 # events that should wake it
         self.heard = []                   # his latest words
+        self.not_before = 0.0             # the models are down until then
         self._robot_words = None
         self.restart_wanted = None
         self.last_beat = 0.0
@@ -162,6 +167,8 @@ class Mind:
     # --- deciding whether to think ------------------------------------------
     def wants_to_think(self):
         now = self.clock()
+        if now < self.not_before:
+            return None
         if self.pending:
             return ", ".join(sorted({e["kind"] for e in self.pending}))
         if now >= self.next_think:
@@ -201,12 +208,8 @@ class Mind:
 
     # --- thinking -----------------------------------------------------------
     def context(self, trigger, features):
-        lines = [f"Why you're thinking now: {trigger}.",
-                 "Right now: " + state_mod.describe(self.state, self.predictions()) + "."]
+        lines = ["Right now: " + state_mod.describe(self.state, self.predictions()) + "."]
         words = [e for e in self.pending if e["kind"] == "reply"]
-        if words:
-            lines.append("He just said to you: " + " / ".join(
-                json.dumps((e.get("detail") or {}).get("text") or "") for e in words[-4:]))
         others = [e for e in self.pending if e["kind"] != "reply"]
         if others:
             now = self.clock()
@@ -245,6 +248,18 @@ class Mind:
         left = (self.state.get("thinking") or {}).get("thoughts_left")
         if left is not None:
             lines.append(f"Thinking left today: about {left} thoughts.")
+        if words:
+            now = self.clock()
+            lines.append("He just said to you: " + " / ".join(
+                json.dumps((e.get("detail") or {}).get("text") or "")
+                + ("" if now - (e.get("ts") or now) < 60 else f" ({state_mod._ago(now, e['ts'])})")
+                for e in words[-4:]))
+        elif others:
+            lines.append("That's what just happened.")
+        else:
+            lines.append("Nothing in particular has happened. This is your own time.")
+        lines.append("Decide what to do, with your tools. All of this is for you: he can't "
+                     "see it, and none of it is a question.")
         return "\n\n".join(lines)
 
     def robot_words(self):
@@ -276,16 +291,30 @@ class Mind:
     def think(self, trigger, features):
         messages = [{"role": "system", "content": self.system()},
                     {"role": "user", "content": self.context(trigger, features)}]
-        self.pending = []
+        woke_for, self.pending = self.pending, []
         self.waited = False
-        acted, steps, ended = False, 0, "done"
+        acted, steps, ended, retries = False, 0, "done", 0
         schemas = tools_mod.CORE
         while True:
             reply = self.body.model(self.trim(messages), schemas, prefer=MODELS)
             steps += 1
             if "error" in reply:
+                why = str(reply.get("why") or "")
+                if reply["error"] == "provider" and retries < THINK_RETRIES:
+                    # Models rate-limit for seconds at a time, and a half-done job
+                    # or his words shouldn't be dropped for that.
+                    retries += 1
+                    self.log(f"model trouble, trying again: {why[:160]}")
+                    if "validation failed" in why:
+                        messages.append({"role": "user", "content": BAD_CALL})
+                    else:
+                        self.sleep(RETRY_S)
+                    continue
                 ended = str(reply["error"])
                 self.next_think = self.clock() + BACKOFF_S
+                self.not_before = self.clock() + BACKOFF_S
+                if steps - retries == 1:
+                    self.pending = woke_for + self.pending
                 self.log(f"can't think right now: {reply}")
                 break
             message = reply["result"]["choices"][0]["message"]

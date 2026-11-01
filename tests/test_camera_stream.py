@@ -37,6 +37,41 @@ def load_stream():
     return importlib.import_module("camera_stream")
 
 
+class TestCameraRecovers(unittest.TestCase):
+    """A dark room at 3 AM made the camera fail at startup, and nothing tried again:
+    AVI was blind until the next restart."""
+
+    def test_a_failed_camera_is_opened_again(self):
+        cs = load_stream()
+        latest = cs.Latest()
+        tries = []
+
+        class Cap:
+            def release(self):
+                pass
+
+        def opener(index, dark_ok=False):
+            tries.append(dark_ok)
+            if len(tries) == 1:
+                raise RuntimeError("busy")
+            return Cap()
+
+        def frames(cap, latest_, args, deadline):
+            latest_.stop.set()
+        cs.open_camera, cs.grab_frames, cs.REOPEN_S = opener, frames, 0.0
+        args = types.SimpleNamespace(camera=0)
+        cs.grabber(latest, args, time.time() + 5)
+        self.assertEqual(tries, [True, True])
+
+    def test_frames_stopping_for_good_reopens_it(self):
+        cs = load_stream()
+        cs.read_fresh = lambda cap, drain=2: (False, None)
+        cs.NO_FRAMES_S = -1.0
+        args = types.SimpleNamespace(fps=5, quality=80, width=0)
+        with self.assertRaises(RuntimeError):
+            cs.grab_frames(None, cs.Latest(), args, time.time() + 5)
+
+
 class TestLatestFrame(unittest.TestCase):
     def setUp(self):
         self.cs = load_stream()
