@@ -109,6 +109,46 @@ class EarTest(unittest.TestCase):
         self.assertEqual(len(self.feed([frame(2000)] * 10
                                        + [frame(20)] * 15)), 1)
 
+    def test_speech_begun_in_the_echo_tail_keeps_its_first_words(self):
+        self.feed([frame(20)] * 30)
+        self.listener.speaking(True)
+        self.feed([frame(20)] * 5)
+        self.listener.speaking(False)             # the tail starts
+        self.assertTrue(self.listener.in_tail)
+        # he starts talking right away, under the tail; the first frame is marked
+        self.assertEqual(self.feed([frame(1500)] + [frame(2000)] * 3), [])
+        self.clock.t += 1.0                       # the tail ends
+        got = self.feed([frame(2000)] * 6 + [frame(20)] * 15)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(round(ear_mod.rms(got[0][:1280])), 1500)
+        self.assertEqual(self.ear.ignored, 1)     # counted once, not per frame
+
+    def test_its_own_voice_is_still_not_kept_while_it_speaks(self):
+        self.feed([frame(20)] * 30)
+        self.listener.speaking(True)
+        self.feed([frame(2000)] * 6)              # its voice, loud
+        self.listener.speaking(False)
+        self.clock.t += 1.0
+        self.assertEqual(self.feed([frame(20)] * 20), [])   # nothing carried over
+        self.assertFalse(self.ear.listening)
+
+    def test_an_utterance_cut_by_avi_is_counted(self):
+        self.feed([frame(20)] * 30 + [frame(2000)] * 5)
+        self.assertTrue(self.ear.listening)
+        self.listener.speaking(True)
+        self.feed([frame(2000)])
+        self.assertEqual((self.ear.cut, self.ear.ignored), (1, 1))
+
+    def test_clicks_are_counted_and_the_start_time_is_kept(self):
+        self.ear = ear_mod.Ear(self.listener, clock=self.clock)
+        self.clock.t = 50.0
+        self.feed([frame(20)] * 30 + [frame(3000)] * 2 + [frame(20)] * 30)
+        self.assertEqual(self.ear.clicks, 1)
+        self.clock.t = 60.0
+        got = self.feed([frame(2000)] * 10 + [frame(20)] * 15)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(self.ear.last_began, 60.0)
+
     def test_floor_adapts_to_a_noisy_room(self):
         self.feed([frame(400)] * 400)            # a loud fan
         self.assertGreater(self.ear.threshold(), 1000)
@@ -152,8 +192,10 @@ class HearingTest(unittest.TestCase):
         self.assertEqual(h.woke, 0)
 
     def test_talk_about_avi_is_not_to_avi(self):
-        h = self.make(["Avi is so slow today."], [])
+        # the name alone is a near-miss: the careful model checks, hears no "hey"
+        h = self.make(["Avi is so slow today."], ["Avi is so slow today."])
         self.assertIsNone(h.hear(np.zeros(16000, np.int16)))
+        self.assertEqual(h.woke, 0)
 
     def test_bare_wake_then_the_command(self):
         h = self.make(["Hey Avi.", "Do a little dance."],
@@ -226,6 +268,203 @@ class HearingTest(unittest.TestCase):
                             ("Hey, have you seen it", (False, "")),
                             ("I told Avi hi", (False, ""))):
             self.assertEqual(ear_mod.wake_split(heard), want, heard)
+
+
+WAKES = (
+    ("hey Ava, what time is it", "what time is it"),
+    ("Hey Abby look left", "look left"),
+    ("hey ay vee, do a dance", "do a dance"),
+    ("A V I look left", "look left"),
+    ("a. v. i. stop that", "stop that"),
+    ("hey, Avi turn right", "turn right"),
+    ("Hey Avery, what's up", "what's up"),
+    ("hey, ABI", ""),
+    ("hay avvy", ""),
+    ("Hi Avie look up", "look up"),
+    ("ok ay vee", ""),
+)
+NOT_WAKES = (
+    "Hey everybody", "have a good one", "hey every time I try", "Hey Eva",
+    "hey Ivy", "hey Evie", "hey away from there", "a bee flew in",
+    "hey there", "hey, how are you", "hey look at that", "hi everyone",
+    "okay so I was thinking", "Avi, look up", "Abby told me about it",
+    "Ava is my friend", "hey, I wanted to ask", "have you seen it",
+    "hey a lot of people", "I told Avi hi", "hey Amy", "hey above it",
+)
+
+
+@unittest.skipIf(np is None, "needs numpy")
+class WakeWordTest(unittest.TestCase):
+    def test_how_a_far_mic_mishears_hey_avi(self):
+        for heard, rest in WAKES:
+            self.assertEqual(ear_mod.wake_split(heard), (True, rest), heard)
+
+    def test_ordinary_talk_does_not_wake_it(self):
+        for heard in NOT_WAKES:
+            self.assertEqual(ear_mod.wake_split(heard), (False, ""), heard)
+
+    def test_near_misses_are_close_names_not_any_talk(self):
+        for heard in ("Avi, look up", "Abby told me", "hey Amy", "Ava is nice"):
+            self.assertTrue(ear_mod.wake_near(heard), heard)
+        for heard in ("hey everybody", "have a good one", "hey there",
+                      "turn left", "hey Dad", "okay so",
+                      "hey Abby look"):          # that one is a wake, not near
+            self.assertFalse(ear_mod.wake_near(heard), heard)
+
+    def test_fillers(self):
+        for text in ("", "um", "Um...", "uh, hmm", "[coughs]", "(sighs) um",
+                     "*cough*", "I", "."):
+            self.assertTrue(ear_mod.is_filler(text), text)
+        for text in ("yes", "no", "ok", "Sure, go ahead", "um, yes"):
+            self.assertFalse(ear_mod.is_filler(text), text)
+
+
+@unittest.skipIf(np is None, "needs numpy")
+class HearingMissesTest(unittest.TestCase):
+    """The spotter's misses, the windows, and the counts. Models are scripted."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.careful = []
+
+    def make(self, rough, careful, **kw):
+        rough, careful = list(rough), list(careful)
+
+        def transcribe(s, r):
+            self.careful.append(len(s))
+            return careful.pop(0)
+        return ear_mod.Hearing(lambda s, r: rough.pop(0), transcribe,
+                               clock=self.clock, **kw)
+
+    def secs(self, n):
+        return np.zeros(int(16000 * n), np.int16)
+
+    def test_a_near_miss_is_rescued_by_the_careful_model(self):
+        h = self.make(["Avi, what time is it"], ["Hey AVI, what time is it?"])
+        self.assertEqual(h.hear(self.secs(2)), ("command", "what time is it?"))
+        self.assertEqual((h.near, h.rescued, h.woke), (1, 1, 1))
+        self.assertEqual(self.careful, [32000])          # one careful pass
+
+    def test_a_near_miss_the_careful_model_does_not_confirm(self):
+        h = self.make(["Abby told me so"], ["Abby told me so."])
+        self.assertIsNone(h.hear(self.secs(2)))
+        self.assertEqual((h.near, h.rescued, h.woke), (1, 0, 0))
+
+    def test_a_long_utterance_is_not_reheard(self):
+        h = self.make(["Avi, what time is it"], [])
+        self.assertIsNone(h.hear(self.secs(ear_mod.NEAR_MAX_S + 1)))
+        self.assertEqual((self.careful, h.near), ([], 0))
+
+    def test_ordinary_talk_never_costs_a_careful_pass(self):
+        h = self.make(["hey everybody", "have a good one", "turn left"], [])
+        for _ in range(3):
+            self.assertIsNone(h.hear(self.secs(2)))
+        self.assertEqual((self.careful, h.near), ([], 0))
+
+    def test_a_missed_wake_in_the_followup_window_is_one_careful_pass(self):
+        h = self.make(["Avi what is that"], ["Hey Abby what is that?"])
+        h.spoke()
+        self.assertEqual(h.hear(self.secs(2)), ("command", "what is that?"))
+        self.assertEqual(len(self.careful), 1)
+
+    def test_the_followup_text_is_reused_not_transcribed_twice(self):
+        h = self.make(["Abby told me so"], ["Abby told me so."])
+        h.spoke()
+        self.assertEqual(h.hear(self.secs(2)), ("followup", "Abby told me so."))
+        self.assertEqual(len(self.careful), 1)
+
+    def test_blank_utterances_are_counted(self):
+        h = self.make(["", None, "hello"], [])
+        for _ in range(3):
+            h.hear(self.secs(1))
+        self.assertEqual((h.spotted, h.blank), (3, 2))
+
+    def test_an_um_does_not_use_up_the_followup(self):
+        h = self.make(["um", "[coughs]", "sure thing"],
+                      ["Um.", "", "Sure thing."])
+        h.spoke()
+        self.assertIsNone(h.hear(self.secs(1)))
+        self.assertIsNone(h.hear(self.secs(1)))
+        self.assertEqual(h.hear(self.secs(1)), ("followup", "Sure thing."))
+        self.assertEqual(h.fillers, 2)
+
+    def test_the_window_still_ends_on_time_after_an_um(self):
+        h = self.make(["um", "sure thing"], ["Um."])
+        h.spoke()
+        h.hear(self.secs(1))
+        self.clock.t += ear_mod.FOLLOW_S + 1
+        self.assertIsNone(h.hear(self.secs(1)))
+
+    def test_captions_whisper_invents_do_not_use_it_up_either(self):
+        h = self.make(["thanks for watching", "yes"],
+                      ["Thanks for watching!", "Yes."])
+        h.spoke()
+        self.assertIsNone(h.hear(self.secs(1)))
+        self.assertEqual(h.hear(self.secs(1)), ("followup", "Yes."))
+
+    def test_an_um_after_a_bare_wake_keeps_the_command_window(self):
+        h = self.make(["Hey Avi.", "uh", "turn left"],
+                      ["Hey Avi.", "Uh.", "Turn left."])
+        self.assertEqual(h.hear(self.secs(1)), ("wake", ""))
+        self.assertIsNone(h.hear(self.secs(1)))
+        self.assertEqual(h.hear(self.secs(1)), ("command", "Turn left."))
+
+    def test_speech_that_began_in_the_window_counts_after_it_closes(self):
+        h = self.make(["sure"], ["Sure."])
+        h.spoke()
+        began = self.clock()
+        self.clock.t += ear_mod.FOLLOW_S + 2     # talked, then transcribing
+        self.assertEqual(h.hear(self.secs(1), began=began + 8.0),
+                         ("followup", "Sure."))
+
+    def test_speech_that_began_after_the_window_does_not(self):
+        h = self.make(["sure"], [])
+        h.spoke()
+        self.clock.t += ear_mod.FOLLOW_S + 2
+        self.assertIsNone(h.hear(self.secs(1), began=self.clock() - 0.5))
+
+    def test_a_command_opens_a_window_with_no_sound_at_all(self):
+        # a move with no speech: nothing ever calls spoke() from the speaker
+        h = self.make(["Hey Avi, look left", "and a bit more"],
+                      ["Hey AVI, look left.", "And a bit more."])
+        self.assertEqual(h.hear(self.secs(2))[0], "command")
+        self.clock.t += 7.0
+        self.assertEqual(h.hear(self.secs(1)), ("followup", "And a bit more."))
+
+    def test_a_followup_can_be_followed_up(self):
+        h = self.make(["sure", "and again"], ["Sure.", "And again."])
+        h.spoke()
+        h.hear(self.secs(1))
+        self.clock.t += 5.0
+        self.assertEqual(h.hear(self.secs(1))[0], "followup")
+
+    def test_a_stop_closes_the_command_window(self):
+        h = self.make(["Hey Avi, look left", "stop", "more"],
+                      ["Hey AVI, look left."])
+        h.hear(self.secs(2))
+        h.hear(self.secs(1))
+        self.assertIsNone(h.hear(self.secs(1)))
+
+    def test_the_trace_exists_only_while_the_test_mode_is_on(self):
+        on = []
+        h = self.make(["hello"], [], debug=lambda: bool(on))
+        h.hear(self.secs(1))
+        self.assertIsNone(h.trace)
+        on.append(1)
+        h = self.make(["Avi, look"], ["Hey Avi, look."],
+                      debug=lambda: bool(on))
+        h.hear(self.secs(1))
+        self.assertEqual(h.trace, {"spot": "Avi, look",
+                                   "careful": "Hey Avi, look.", "got": "command"})
+        line = ear_mod.trace_line(h.trace, 0)
+        self.assertIn("spot='Avi, look'", line)
+        self.assertTrue(line.endswith("-> command\n"))
+
+    def test_nothing_is_kept_when_the_test_mode_is_off(self):
+        h = self.make(["private words"], [])
+        h.hear(self.secs(1))
+        self.assertIsNone(h.trace)
+        self.assertNotIn("private words", repr(vars(h)))
 
 
 class FakeSD:
