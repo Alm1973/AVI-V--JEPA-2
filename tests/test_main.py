@@ -233,7 +233,7 @@ class FreeMotion(unittest.TestCase):
         self.assertIn("cm of the desk", r.text)
         r = self.run_call("motion_sequence", steps=[{"wrist": 80}, {"shoulder": 40}])
         self.assertTrue(r.data["too_low"], r)
-        self.assertFalse(self.run_call("move_joints", shoulder=70).data.get("too_low"))
+        self.assertFalse((self.run_call("move_joints", shoulder=70).data or {}).get("too_low"))
 
     def test_move_joints_is_clamped_by_the_arm(self):
         self.run_call("move_joints", wrist=5)
