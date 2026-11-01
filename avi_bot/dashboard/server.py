@@ -1680,13 +1680,15 @@ class Arm:
                 self.latent_db.execute(
                     "INSERT INTO latents (ts, local_time, hour, weekday,"
                     " changed, light_mean, light_sd, encode_ms, model, pool,"
-                    " dim, vec) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " dim, vec, pose) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (now, lt.strftime("%Y-%m-%d %H:%M:%S"), lt.hour,
                      lt.weekday(), 0, round(float(gray.mean()), 1),
                      round(float(gray.std()), 1), round(ms, 1),
                      self.latent_encoder.model_id,
                      self.latent_encoder.pool, int(vec.shape[0]),
-                     vec.astype("float16").tobytes()))
+                     vec.astype("float16").tobytes(),
+                     json.dumps({"joints": {j: round(float(v), 1) for j, v in self.snapshot().items()},
+                                 "moving": self.engine.busy()})))
                 self.latent_db.commit()
                 self.room_surprise(now, vec)
                 self.latent_count += 1
@@ -4930,12 +4932,15 @@ def probe_pitch(arm, latest, names=None, delta=8.0, approach=24.0, settle=1.6, c
     try:
         for name in names or ["ATTENTIVE", "HOME", "OBSERVE", "TALL"]:
             pose = dict(name) if isinstance(name, dict) else poses.get_pose(name)
+            before = arm.snapshot()
             arm.set_pose(dict(pose, base_yaw=a - approach))
-            time.sleep(settle * 2.0)
+            # Long moves need the time to finish, or the first picture is mid-swing.
+            time.sleep(arrival_s(arm, before) + settle)
             shots = []
             for yaw in (a, b, c):
+                before = arm.snapshot()
                 arm.set("base_yaw", yaw)
-                time.sleep(settle)
+                time.sleep(arrival_s(arm, before) + settle)
                 got = list(_look(latest, 3))
                 shots.append(got[-1] if got else None)
             row = {"pose": name if isinstance(name, str) else "custom", "joints": pose, "rolls": []}

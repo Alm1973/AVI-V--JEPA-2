@@ -81,6 +81,10 @@ def open_db(path):
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
+    # Where the joints were: without it these can't teach what a move does to the picture,
+    # and it can't be worked out afterwards.
+    if "pose" not in {r[1] for r in db.execute("PRAGMA table_info(latents)")}:
+        db.execute("ALTER TABLE latents ADD COLUMN pose TEXT")
     db.commit()
     return db
 
