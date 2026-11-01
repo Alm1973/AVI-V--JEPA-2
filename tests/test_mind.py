@@ -169,6 +169,11 @@ class Thinking(Base):
         m.tick()
         self.assertIn("nudge(direction)", self.body.seen[0][0]["content"])
 
+    def test_it_knows_how_old_it_is(self):
+        self.assertIn("born just now", state_mod.describe({"now": BASE, "born_at": BASE - 60}))
+        self.assertIn("3 days old", state_mod.describe({"now": BASE, "born_at": BASE - 3 * 86400}))
+        self.assertNotIn("born", state_mod.describe({"now": BASE}))
+
     def test_it_sees_what_it_needs_to_reason_about_sleep(self):
         m = self.mind()
         self.body.state_now.update(time="Sunday 03:12", lying=True, lights_on=False,

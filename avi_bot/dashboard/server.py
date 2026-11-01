@@ -72,6 +72,7 @@ from avi_bot.senses import store as senses_store_mod              # noqa: E402
 from avi_bot.voice import tts as tts_mod                          # noqa: E402
 from avi_bot.perception import look_check as look_check_mod       # noqa: E402
 from avi_bot.motion import body as body_mod                      # noqa: E402
+from avi_bot import birth as birth_mod                             # noqa: E402
 from avi_bot.perception import room_model as room_mod             # noqa: E402
 from avi_bot.perception import selfmodel as selfmodel_mod          # noqa: E402
 from avi_bot.perception import spatial as spatial_mod             # noqa: E402
@@ -758,6 +759,7 @@ class Arm:
             "pose": {j: round(float(v), 1) for j, v in self.snapshot().items()},
             "arm": self.link_status(), "moving": self.engine.busy(),
             "self_check": self.last_selfcheck(),
+            "born_at": birth_mod.load().get("born_at"),
         })
         try:
             # Where its own 3D geometry (motion/body.py) puts the camera.
@@ -1203,6 +1205,9 @@ class Arm:
             return
         kind, text = got
         host = self.brain_host
+        if kind != "stop" and birth_mod.ready() and birth_mod.hears_wake_up(text):
+            self.be_born()
+            return
         if kind == "stop":
             self.note(f"heard {text!r}")
             self.halt("he said stop")
@@ -1283,7 +1288,8 @@ class Arm:
         if not self.room_lock.acquire(blocking=False):
             return False
         try:
-            report, fitted = room_mod.train(latent_log.PROFILES["dev"])
+            report, fitted = room_mod.train(
+                latent_log.PROFILES[os.environ.get("AVI_PROFILE", "dev")])
             report_path, weights_path = self.room_paths()
             room_mod.save(report_path, weights_path, report, fitted)
             self.room_fitted = fitted
@@ -1325,6 +1331,15 @@ class Arm:
         score = room_mod.surprise(fitted, before, then, vec)
         if score is not None and score > 4.0:
             self.bus.publish("room_surprise", {"score": round(score, 1)})
+
+    def be_born(self):
+        """"Hey AVI, wake up." The script outlives this process, which it restarts."""
+        import subprocess
+        birth_mod.mark_born()
+        self.note("hey AVI, wake up: AVI is being born")
+        script = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "birth.ps1")
+        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
+                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
 
     def mind_can_think(self):
         thinking = getattr(self, "thinking", None)
@@ -1491,7 +1506,7 @@ class Arm:
                     self.note("loading V-JEPA 2 for latent logging ...")
                     import latent_log
                     self.latent_db = latent_log.open_db(
-                        latent_log.PROFILES["dev"])
+                        latent_log.PROFILES[os.environ.get("AVI_PROFILE", "dev")])
                     self.latent_encoder = latent_log.Encoder()
                     self.note("latents: recording")
                 # A clip from the stream the dashboard already has, rather
@@ -5047,6 +5062,7 @@ def run_selftest(arm, latest, swing=8.0, settle=1.6):
 
 
 def main():
+    os.environ.setdefault("AVI_PROFILE", birth_mod.profile())
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--camera", type=int, default=settings.CAMERA_INDEX)
     ap.add_argument("--port", type=int, default=8000)

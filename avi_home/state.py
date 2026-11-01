@@ -22,6 +22,12 @@ def describe(state, extra=None):
     """The state line. Facts only, no advice: what to make of them is AVI's."""
     now = state.get("now") or time.time()
     bits = [state.get("time") or time.strftime("%A %H:%M", time.localtime(now))]
+    born = state.get("born_at")
+    if born:
+        hours = (now - born) / 3600.0
+        bits.append("you were born just now, and he just woke you for the first time" if hours < 0.2
+                    else f"you were born {hours:.0f} h ago" if hours < 48
+                    else f"you are {hours / 24:.0f} days old")
     if state.get("here"):
         since = state.get("here_since")
         bits.append("someone at the desk" + (
