@@ -78,6 +78,11 @@ def describe(state, extra=None):
                     "move, which may no longer be true: " + ", ".join(stuck))
     elif check.get("at"):
         bits.append(f"your joints all moved in the self-check {_ago(now, check['at'])}")
+    felt = state.get("feel") or {}
+    if felt.get("not_moving"):
+        last = _ago(now, felt.get("last_at"))
+        bits.append(f"your arm doesn't seem to be moving: the last {felt.get('dead_run')} moves "
+                    "didn't move the picture" + (f" (the latest {last})" if last else ""))
     if state.get("stopped_for_s"):
         bits.append(f"he pressed stop: your voice and arm are held for {state['stopped_for_s'] / 60:.0f} "
                     "more min unless he talks to you")
