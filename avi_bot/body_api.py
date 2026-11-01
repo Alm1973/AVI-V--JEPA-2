@@ -44,6 +44,11 @@ QUIET_ROBOT = ("robot_status", "get_time", "list_timers", "what_do_you_know",
 TOKENS_PER_THOUGHT = 2600
 # Groq's free tier, per model (console.groq.com/docs/rate-limits, 2026-10-31).
 TOKENS_PER_DAY = {"groq": 200000, "groq-120b": 200000, "groq-qwen": 200000}
+# What he hears when he spoke and nothing could think of an answer: the mind out of
+# models, or the quick rules finding nothing to do. It's said once per stretch of that,
+# not for each sentence in it. The mind keeps its own copy of the words (avi_home/mind.py).
+OUT_OF_THINKING = "I heard you, but I'm out of thinking for now."
+OUT_OF_THINKING_EVERY_S = 600.0
 
 
 class Bus:
@@ -189,6 +194,28 @@ def think(chain, thinking, messages, tools=None, prefer=None):
     return {"provider": name, "result": out}
 
 
+class Outage:
+    """Has he been told it can't think? The mind and the body's own fallback both say
+    the line through the same door, so between them it comes out once, not twice."""
+
+    def __init__(self, every_s=OUT_OF_THINKING_EVERY_S, clock=time.time):
+        self.every_s = every_s
+        self.clock = clock
+        self.told_at = None
+
+    def due(self):
+        return self.told_at is None or self.clock() - self.told_at >= self.every_s
+
+    def told(self):
+        self.told_at = self.clock()
+
+
+def came_to_nothing(out):
+    """Did the command brain leave him with nothing: no words and no action?"""
+    out = out or {}
+    return not (out.get("say") or out.get("tools"))
+
+
 class Mind:
     """What the body knows about the mind: is it alive, and is it allowed on."""
 
@@ -284,12 +311,13 @@ class API:
     chain, thinking, halt(why) -> None
     """
 
-    def __init__(self, body, bus=None, mind=None, feed=None, goal=GOAL):
+    def __init__(self, body, bus=None, mind=None, feed=None, goal=GOAL, outage=None):
         self.body = body
         self.bus = bus or Bus()
         self.mind = mind or Mind()
         self.feed = feed or Feed()
         self.goal = goal
+        self.outage = outage or Outage()
 
     # --- GET -----------------------------------------------------------
     def get(self, path, query):
@@ -323,8 +351,13 @@ class API:
             text = str(body.get("text") or "").strip()
             if not text:
                 return {"error": "say what?"}
+            apology = text == OUT_OF_THINKING
+            if apology and not self.outage.due():
+                return {"said": False, "why": "he was told that a moment ago"}
             out = self.body["say"](text)
             if out.get("said"):
+                if apology:
+                    self.outage.told()
                 self.mind.said_last = True
                 self.bus.publish("avi_said", {"text": text})
                 self.feed.add("said", text)

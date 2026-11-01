@@ -1,0 +1,230 @@
+"""The body's side of a conversation: what `_heard` does with his words, and what he
+hears when nothing can answer. server.py needs the MSI's modules to import, so the
+methods under test are pulled out of its source and run on a stand-in."""
+import ast
+import os
+import sys
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from avi_bot import body_api as B                              # noqa: E402
+from avi_bot.hearing import ear as ear_mod                     # noqa: E402
+
+SRC = Path(__file__).resolve().parents[1] / "avi_bot/dashboard/server.py"
+
+
+def arm_class(*names):
+    """Arm's methods of these names, on a plain class, run against the real helpers."""
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    arm = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Arm")
+    picked = [n for n in arm.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    assert {n.name for n in picked} == set(names), "missing from Arm"
+    space = {"os": os, "time": time, "ear_mod": ear_mod, "body_api_mod": B,
+             "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
+             "settings_mod": None}
+    exec(compile(ast.Module(body=picked, type_ignores=[]), str(SRC), "exec"), space)
+    return type("FakeArm", (), {n: space[n] for n in names})
+
+
+FakeArm = arm_class("_heard", "unanswered", "mind_can_think")
+
+
+class Bus:
+    def __init__(self):
+        self.published = []
+
+    def publish(self, kind, detail=None, ts=None):
+        self.published.append((kind, detail))
+
+
+class Hearing:
+    trace = None
+
+    def __init__(self, got):
+        self.got = got
+        self.spoken = 0
+
+    def hear(self, samples, began=None):
+        return self.got
+
+    def spoke(self):
+        self.spoken += 1
+
+
+class Host:
+    speaker = None
+
+    def __init__(self, out, command=False):
+        self.out, self.command, self.asked = out, command, []
+
+    def reads_as_command(self, text):
+        return self.command
+
+    def ask(self, text):
+        self.asked.append(text)
+        return self.out
+
+
+class Thinking:
+    def __init__(self, left):
+        self.n = left
+
+    def left(self):
+        return {"thoughts_left": self.n}
+
+
+class Mind:
+    def __init__(self, alive=True):
+        self.alive_now = alive
+
+    def alive(self):
+        return self.alive_now
+
+
+def arm(host, thinking_left=100, mind_alive=True):
+    a = FakeArm()
+    a.brain_host, a.bus, a.mind = host, Bus(), Mind(mind_alive)
+    a.thinking = Thinking(thinking_left)
+    a.engine = type("Engine", (), {"release": staticmethod(lambda: None)})
+    a.hearing_commands, a.last_heard_at = 0, 0.0
+    a.notes, a.said = [], []
+    a.note = a.notes.append
+    a.halt = lambda why: None
+    a.be_born = lambda: None
+    a.body_say = lambda text: (a.said.append(text) or {"said": True})
+    a.body_api = B.API({"say": a.body_say}, bus=a.bus)
+    return a
+
+
+def hear(a, text="what are you up to", kind="command"):
+    hearing = Hearing((kind, text))
+    a._heard(hearing, [0], 0.0)
+    return hearing
+
+
+EMPTY = {"say": None, "tools": [], "route": "confused", "did": [], "ok": True}
+
+
+class HeardWhenTheMindCannotThink(unittest.TestCase):
+    def test_a_confused_command_brain_does_not_leave_him_in_silence(self):
+        a = arm(Host(EMPTY), thinking_left=B.RESERVE_THOUGHTS)
+        hear(a)
+        self.assertEqual(a.said, [B.OUT_OF_THINKING])
+
+    def test_nor_does_a_turn_with_nothing_to_say_and_nothing_done(self):
+        a = arm(Host({"say": "", "tools": [], "route": "cloud"}), mind_alive=False)
+        hear(a)
+        self.assertEqual(a.said, [B.OUT_OF_THINKING])
+
+    def test_a_brain_that_errored_is_the_same(self):
+        a = arm(Host({"error": "brain unavailable: no keys"}), thinking_left=0)
+        hear(a)
+        self.assertEqual(a.said, [B.OUT_OF_THINKING])
+
+    def test_something_said_needs_no_line(self):
+        a = arm(Host({"say": "It's ten thirty.", "tools": ["get_time"]}), thinking_left=0)
+        hear(a)
+        self.assertEqual(a.said, [])
+
+    def test_something_done_needs_no_line(self):
+        a = arm(Host({"say": None, "tools": ["nudge"]}), thinking_left=0)
+        hear(a, "look left")
+        self.assertEqual(a.said, [])
+
+    def test_it_is_said_once_not_for_each_sentence(self):
+        a = arm(Host(EMPTY), thinking_left=0)
+        for words in ("hello", "are you there", "what are you up to"):
+            hear(a, words)
+        self.assertEqual(a.said, [B.OUT_OF_THINKING])
+        self.assertEqual(a.bus.published, [("avi_said", {"text": B.OUT_OF_THINKING})])
+
+    def test_it_is_said_again_in_a_later_outage(self):
+        a = arm(Host(EMPTY), thinking_left=0)
+        hear(a)
+        a.body_api.outage.told_at -= B.OUT_OF_THINKING_EVERY_S + 1
+        hear(a)
+        self.assertEqual(a.said, [B.OUT_OF_THINKING] * 2)
+
+    def test_the_mind_having_said_it_already_means_the_body_does_not(self):
+        a = arm(Host(EMPTY), thinking_left=0)
+        a.body_api.post("/say", {"text": B.OUT_OF_THINKING})      # what the mind sends
+        hear(a)
+        self.assertEqual(a.said, [B.OUT_OF_THINKING])
+
+    def test_and_the_other_way_round(self):
+        a = arm(Host(EMPTY), thinking_left=0)
+        hear(a)
+        out = a.body_api.post("/say", {"text": B.OUT_OF_THINKING})
+        self.assertFalse(out["said"])
+        self.assertEqual(a.said, [B.OUT_OF_THINKING])
+
+    def test_the_window_for_his_next_words_still_opens(self):
+        a = arm(Host(EMPTY), thinking_left=0)
+        self.assertEqual(hear(a).spoken, 1)
+
+
+class HeardWhenTheMindCanThink(unittest.TestCase):
+    def test_talk_goes_to_the_mind_and_the_quick_rules_never_see_it(self):
+        host = Host(EMPTY, command=False)
+        a = arm(host)
+        hear(a, "Morning")
+        self.assertEqual(a.bus.published, [("reply", {"text": "Morning"})])
+        self.assertEqual(host.asked, [])
+        self.assertEqual(a.said, [])
+
+    def test_a_plain_request_takes_the_short_path(self):
+        host = Host({"say": None, "tools": ["nudge"]}, command=True)
+        a = arm(host)
+        hear(a, "look left")
+        self.assertEqual(host.asked, ["look left"])
+        self.assertEqual(a.bus.published, [])
+
+    def test_a_short_path_that_found_nothing_hands_the_words_to_the_mind(self):
+        """Not an apology: the mind can think, so it can answer."""
+        host = Host(EMPTY, command=True)
+        a = arm(host)
+        hear(a, "look left")
+        self.assertEqual(a.bus.published, [("reply", {"text": "look left"})])
+        self.assertEqual(a.said, [])
+
+
+class CameToNothing(unittest.TestCase):
+    def test_what_counts_as_nothing(self):
+        for out in ({}, None, {"say": None, "tools": []}, {"say": "", "route": "confused"},
+                    {"error": "boom"}):
+            self.assertTrue(B.came_to_nothing(out), out)
+        for out in ({"say": "Hi."}, {"tools": ["nudge"]}, {"say": "x", "tools": ["y"]}):
+            self.assertFalse(B.came_to_nothing(out), out)
+
+
+class TheOneHonestLine(unittest.TestCase):
+    def test_it_is_not_a_limit_on_speaking(self):
+        """Other words go through however often; only this line waits."""
+        said = []
+        api = B.API({"say": lambda t: (said.append(t) or {"said": True})})
+        for n in range(5):
+            api.post("/say", {"text": f"thing {n}"})
+        self.assertEqual(len(said), 5)
+
+    def test_a_line_that_was_not_spoken_does_not_start_the_pause(self):
+        results = [{"said": False, "why": "speech is switched off"}, {"said": True}]
+        api = B.API({"say": lambda t: results.pop(0)})
+        self.assertFalse(api.post("/say", {"text": B.OUT_OF_THINKING})["said"])
+        self.assertTrue(api.post("/say", {"text": B.OUT_OF_THINKING})["said"])
+
+    def test_the_pause_is_about_ten_minutes(self):
+        now = [1000.0]
+        o = B.Outage(clock=lambda: now[0])
+        self.assertTrue(o.due())
+        o.told()
+        now[0] += 599
+        self.assertFalse(o.due())
+        now[0] += 2
+        self.assertTrue(o.due())
+
+
+if __name__ == "__main__":
+    unittest.main()

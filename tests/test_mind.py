@@ -556,6 +556,130 @@ class WhatItSaid(Base):
                          "failed: brain unavailable")
 
 
+class NeverSilent(Base):
+    """He spoke and it can't think: it says so once, with no model call."""
+
+    def spoken(self, text="what are you up to?", seq=1, ts=None):
+        self.body.events_out.append({"seq": seq, "ts": BASE if ts is None else ts,
+                                     "kind": "reply", "detail": {"text": text}})
+
+    def mind_out_of_budget(self):
+        m = self.mind([{"error": "budget", "left": 3}] * 8)
+        m.seen_bus = True
+        return m
+
+    def test_when_the_budget_is_gone_he_is_told_so(self):
+        m = self.mind_out_of_budget()
+        self.spoken()
+        m.tick()
+        self.assertEqual(self.body.said, [mind_mod.OUT_OF_THINKING])
+
+    def test_telling_him_costs_no_model_call(self):
+        m = self.mind_out_of_budget()
+        self.spoken()
+        m.tick()
+        self.assertEqual(len(self.body.seen), 1, "only the refused attempt")
+        self.assertEqual(self.memory.actions(), [], "not an action it chose, so not experience")
+
+    def test_when_every_provider_failed_after_its_retries_he_is_told_too(self):
+        m = self.mind([{"error": "provider", "why": "429"}] * 3)
+        m.seen_bus = True
+        self.spoken()
+        m.tick()
+        self.assertEqual(len(self.body.seen), 3)
+        self.assertEqual(self.body.said, [mind_mod.OUT_OF_THINKING])
+
+    def test_it_is_said_once_for_the_outage_not_for_each_thing_he_says(self):
+        m = self.mind_out_of_budget()
+        self.spoken("what are you up to?", seq=1)
+        m.tick()
+        for n in range(2, 6):
+            self.now[0] += 20
+            self.spoken("hello?", seq=n, ts=self.now[0])
+            m.tick()
+        self.assertEqual(self.body.said, [mind_mod.OUT_OF_THINKING])
+
+    def test_a_retry_of_the_same_words_does_not_say_it_again(self):
+        m = self.mind_out_of_budget()
+        self.spoken()
+        m.tick()
+        self.now[0] += mind_mod.BACKOFF_S + 1
+        m.tick()
+        self.assertEqual(self.body.said, [mind_mod.OUT_OF_THINKING])
+
+    def test_after_about_ten_minutes_of_it_he_is_told_again(self):
+        m = self.mind_out_of_budget()
+        self.spoken(seq=1)
+        m.tick()
+        self.now[0] += mind_mod.OUT_OF_THINKING_EVERY_S + 1
+        self.spoken("are you there?", seq=2, ts=self.now[0])
+        m.tick()
+        self.assertEqual(self.body.said, [mind_mod.OUT_OF_THINKING] * 2)
+
+    def test_words_that_arrive_while_it_is_not_even_trying_still_get_the_line(self):
+        m = self.mind_out_of_budget()
+        self.spoken(seq=1)
+        m.tick()
+        self.now[0] += mind_mod.OUT_OF_THINKING_EVERY_S + 1
+        m.not_before = self.now[0] + mind_mod.BACKOFF_S      # a refusal just now
+        self.spoken("are you there?", seq=2, ts=self.now[0])
+        self.assertIsNone(m.tick())
+        self.assertEqual(self.body.said, [mind_mod.OUT_OF_THINKING] * 2)
+        self.assertEqual(len(self.body.seen), 1, "it didn't try")
+
+    def test_it_is_not_said_when_nobody_spoke(self):
+        m = self.mind([{"error": "budget", "left": 3}])
+        m.tick()
+        self.assertEqual(self.body.said, [])
+
+    def test_words_he_said_long_ago_are_not_apologised_for(self):
+        m = self.mind_out_of_budget()
+        self.spoken(ts=BASE - mind_mod.STALE_S - 1)
+        m.tick()
+        self.assertEqual(self.body.said, [])
+
+    def test_a_short_outage_that_will_end_in_seconds_is_not_announced(self):
+        m = self.mind([{"error": "provider", "why": "429", "retry_s": 6.0}] * 3)
+        m.seen_bus = True
+        self.spoken()
+        m.tick()
+        self.assertEqual(self.body.said, [])
+        self.assertEqual([e["kind"] for e in m.pending], ["reply"])
+
+    def test_if_it_already_answered_before_the_models_gave_out_it_stays_quiet(self):
+        m = self.mind([_calls(("say", {"text": "one sec", "keep_going": True})),
+                       {"error": "budget", "left": 3}])
+        m.seen_bus = True
+        self.spoken()
+        m.tick()
+        self.assertEqual(self.body.said, ["one sec"])
+
+    def test_it_comes_back_and_answers_normally_after_the_outage(self):
+        m = self.mind([{"error": "budget", "left": 3}, _calls(("say", {"text": "Hi."}))])
+        m.seen_bus = True
+        self.spoken()
+        m.tick()
+        self.now[0] += mind_mod.BACKOFF_S + 1
+        m.tick()
+        self.assertEqual(self.body.said, [mind_mod.OUT_OF_THINKING, "Hi."])
+
+    def test_a_body_that_could_not_say_it_is_tried_for_the_next_words(self):
+        m = self.mind_out_of_budget()
+        results = [{"said": False, "why": "speech is switched off"}, {"said": True}]
+        self.body.say = lambda text: (self.body.said.append(text) or results.pop(0))
+        self.spoken(seq=1)
+        m.tick()
+        self.now[0] += 20
+        self.spoken("hello?", seq=2, ts=self.now[0])
+        m.tick()
+        self.assertEqual(self.body.said, [mind_mod.OUT_OF_THINKING] * 2)
+
+    def test_the_mind_and_the_body_agree_on_the_words(self):
+        from avi_bot import body_api
+        self.assertEqual(mind_mod.OUT_OF_THINKING, body_api.OUT_OF_THINKING)
+        self.assertEqual(mind_mod.OUT_OF_THINKING_EVERY_S, body_api.OUT_OF_THINKING_EVERY_S)
+
+
 class WhenTheModelsAreOut(Base):
     def run_with(self, error, woke_by_reply, then=None):
         sleeps = []

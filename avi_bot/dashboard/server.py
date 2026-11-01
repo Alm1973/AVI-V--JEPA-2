@@ -1269,10 +1269,25 @@ class Arm:
             self.bus.publish("reply", {"text": text})
             return
         if host is not None:
-            host.ask(text)
+            out = host.ask(text)
             # A move with no speech ends no sound, so nothing else reopens
             # the follow-up window (a sound's end does, for a spoken reply).
             hearing.spoke()
+            if body_api_mod.came_to_nothing(out):
+                self.unanswered(text)
+
+    def unanswered(self, text):
+        """The quick rules found nothing to say or do for his words. The mind gets
+        them if it can think. If not, he hears that it can't, not silence."""
+        if self.mind_can_think():
+            self.bus.publish("reply", {"text": text})
+            return "mind"
+        api = getattr(self, "body_api", None)
+        if api is not None:
+            api.post("/say", {"text": body_api_mod.OUT_OF_THINKING})
+        else:
+            self.body_say(body_api_mod.OUT_OF_THINKING)
+        return "told"
 
     def avi_status(self):
         """Is AVI okay? For the line at the top of the page."""

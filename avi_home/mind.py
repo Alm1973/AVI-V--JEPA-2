@@ -47,6 +47,12 @@ HOLD_S = 10.0               # the longest it holds a thought for a model to come
 HOLD_FOR_HIM_S = 30.0       # and when he's waiting for the answer
 RECALL_S = 4 * 3600.0       # how far back it's shown what it did and how it landed
 HEARD_S = 12 * 3600.0       # how far back it looks for his last words
+STALE_S = 120.0             # words this old aren't a person waiting for an answer
+# What he hears when he spoke and it can't think. Said once per stretch of that, not for
+# each sentence in it. The body keeps the same words and the same pause (body_api.py), so
+# between them it comes out once.
+OUT_OF_THINKING = "I heard you, but I'm out of thinking for now."
+OUT_OF_THINKING_EVERY_S = 600.0
 BAD_CALL = ("That tool call wasn't valid. Your body's tools go through `robot`, like "
             "robot(name=\"lamp\", args={\"action\": \"on\"}). The rest open with `workshop`.")
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
@@ -82,6 +88,7 @@ class Mind:
         self.last_beat = 0.0
         self.last_tick = clock()
         self.waited = False
+        self.told_at = None               # when it last told him it couldn't think
         self.state = {}
         self.next_mail = clock()
         self.mail_seen = set(memory.get("mail_seen", []))
@@ -175,6 +182,32 @@ class Mind:
     def predictions(self):
         return self.models.routine.predictions(self.clock())
 
+    def fresh(self, ev):
+        """Is this reply recent enough that he is still waiting for it?"""
+        return self.clock() - (ev.get("ts") or self.clock()) < STALE_S
+
+    def tell_outage(self, events):
+        """He spoke and it can't think. Silence is the worst answer, so it says so, once
+        for the stretch rather than for each thing he says in it. No model call."""
+        mine = [e for e in events
+                if e["kind"] == "reply" and not e.get("told") and self.fresh(e)]
+        for e in mine:
+            e["told"] = True
+        now = self.clock()
+        if not mine or (self.told_at is not None
+                        and now - self.told_at < OUT_OF_THINKING_EVERY_S):
+            return False
+        try:
+            out = self.body.say(OUT_OF_THINKING)
+        except BodyError as exc:
+            self.log(f"couldn't tell him I'm out of thinking: {exc}")
+            return False
+        said = bool(isinstance(out, dict) and out.get("said"))
+        if said:
+            self.told_at = now
+        self.log(f"told him I can't think: {out}")
+        return said
+
     # --- deciding whether to think ------------------------------------------
     def wants_to_think(self):
         now = self.clock()
@@ -204,6 +237,9 @@ class Mind:
         self.outcomes.expire(here=bool(self.state.get("here")))
         if reflect_mod.due(self.memory, now):
             self.reflect_now()
+        if now < self.not_before and self.not_before - now > HOLD_FOR_HIM_S:
+            # Not even trying until then, and he has just spoken.
+            self.tell_outage(self.pending)
         trigger = self.wants_to_think()
         if trigger is None:
             return None
@@ -365,6 +401,8 @@ class Mind:
                 if steps - retries == 1:
                     self.pending = woke_for + self.pending
                 self.log(f"can't think right now: {reply}")
+                if not acted and not said_any and back > HOLD_FOR_HIM_S:
+                    self.tell_outage(woke_for)
                 break
             message = reply["result"]["choices"][0]["message"]
             calls = message.get("tool_calls") or []
