@@ -521,6 +521,98 @@ class RateLimits(unittest.TestCase):
         self.assertEqual(name, "openrouter")
 
 
+# OpenRouter's refusal when the day's free requests are spent, as the SDK words it.
+DAY_SPENT = ("RateLimitError: Error code: 429 - {'error': {'message': 'Rate limit "
+             "exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model "
+             "requests per day', 'code': 429, 'metadata': {'headers': {'X-RateLimit-Limit': "
+             "'50', 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '%d'}}}}")
+MIDNIGHT = 1_790_035_200.0          # a UTC midnight
+assert MIDNIGHT % 86400 == 0
+
+
+class DailyLimits(unittest.TestCase):
+    def test_the_reset_a_refusal_gives_is_used(self):
+        now = MIDNIGHT - 5 * 3600.0
+        why = DAY_SPENT % ((MIDNIGHT - 3600.0) * 1000)
+        self.assertEqual(providers.day_limit_until(why, now), MIDNIGHT - 3600.0)
+
+    def test_without_one_it_is_the_next_midnight_utc(self):
+        now = MIDNIGHT + 5 * 3600.0
+        self.assertEqual(providers.day_limit_until(
+            "HTTP 429: free-models-per-day", now), MIDNIGHT + 86400.0)
+
+    def test_a_reset_in_the_past_or_far_off_is_not_believed(self):
+        now = MIDNIGHT + 100.0
+        for at in (MIDNIGHT - 1000.0, MIDNIGHT + 30 * 86400.0):
+            self.assertEqual(providers.day_limit_until(DAY_SPENT % (at * 1000), now),
+                             MIDNIGHT + 86400.0)
+
+    def test_a_per_minute_refusal_or_another_error_is_not_a_spent_day(self):
+        for why in ("HTTP 429: free-models-per-min", "HTTP 500: per day", "timed out"):
+            self.assertIsNone(providers.day_limit_until(why, MIDNIGHT))
+
+    def test_githubs_wait_is_read(self):
+        self.assertEqual(providers.retry_after(
+            "HTTP 429: Rate limit exceeded. Please wait 1234 seconds before retrying."),
+            1234.0)
+
+    def test_a_spent_day_is_not_asked_again_until_it_resets(self):
+        now, sent = {"t": MIDNIGHT - 3600.0}, []
+
+        def send(name, url, model, messages, tool_list):
+            sent.append(name)
+            if name.startswith("openrouter"):
+                raise providers.ProviderError(name, DAY_SPENT % (MIDNIGHT * 1000))
+            return FakeResult(content="{}")
+        c = chain(send, env={"OPENROUTER_API_KEY": "x", "GITHUB_TOKEN": "x"})
+        c.clock = lambda: now["t"]
+        c.sleep = lambda s: self.fail("slept on a spent day")
+        for _ in range(3):
+            self.assertEqual(c.ask([{"role": "user", "content": "hi"}])[0], "github")
+        self.assertEqual(sent.count("openrouter"), 1)
+        now["t"] = MIDNIGHT + 1
+        c.ask([{"role": "user", "content": "hi"}])
+        self.assertEqual(sent.count("openrouter"), 2)
+
+    def test_a_restart_remembers_it(self):
+        sent = []
+
+        def send(name, url, model, messages, tool_list):
+            sent.append(name)
+            if name.startswith("openrouter"):
+                raise providers.ProviderError(name, "HTTP 429: free-models-per-day")
+            return FakeResult(content="{}")
+        keys = {"OPENROUTER_API_KEY": "x", "GITHUB_TOKEN": "x"}
+        budget = providers.Budget()
+        first = providers.Chain(budget=budget, send=send, env=keys)
+        first.ask([{"role": "user", "content": "hi"}])
+        again = providers.Chain(budget=budget, send=send, env=keys)
+        again.ask([{"role": "user", "content": "hi"}])
+        self.assertEqual(sent.count("openrouter"), 1)
+
+    def test_when_none_can_answer_it_says_when_one_can(self):
+        now = {"t": 1000.0}
+
+        def send(name, *a):
+            raise providers.ProviderError(name, "HTTP 429: try again in 45s")
+        c = chain(send, env={"GROQ_API_KEY": "x"})
+        c.clock = lambda: now["t"]
+        with self.assertRaises(providers.ProviderError) as got:
+            c.ask([{"role": "user", "content": "hi"}])
+        self.assertAlmostEqual(got.exception.retry_s, 45.0)
+        now["t"] += 10
+        with self.assertRaises(providers.ProviderError) as got:
+            c.ask([{"role": "user", "content": "hi"}])
+        self.assertAlmostEqual(got.exception.retry_s, 35.0)
+
+    def test_when_none_ever_can_today_it_says_so(self):
+        c = providers.Chain(budget=providers.Budget(), env={}, chain=providers.CHAIN[:-1],
+                            send=lambda *a: FakeResult(content="{}"))
+        with self.assertRaises(providers.ProviderError) as got:
+            c.ask([{"role": "user", "content": "hi"}])
+        self.assertIsNone(got.exception.retry_s)
+
+
 class MovesWithoutTheModel(unittest.TestCase):
     """The fallback when the model is rate-limited: basic moves still work."""
 

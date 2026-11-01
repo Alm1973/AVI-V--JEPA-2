@@ -177,7 +177,11 @@ def think(chain, thinking, messages, tools=None, prefer=None):
         name, result = chain.ask(messages, tools=tools or None,
                                  **({"prefer": prefer} if prefer else {}))
     except ProviderError as exc:
-        return {"error": "provider", "why": str(exc)[:300]}
+        out = {"error": "provider", "why": str(exc)[:300]}
+        if hasattr(exc, "retry_s"):
+            # Seconds until some provider is usable again, or None if none is today.
+            out["retry_s"] = exc.retry_s
+        return out
     out = plain(result)
     used = ((out.get("usage") or {}).get("total_tokens")
             if isinstance(out, dict) else 0)

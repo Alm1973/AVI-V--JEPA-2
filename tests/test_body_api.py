@@ -87,6 +87,25 @@ class ThinkTest(unittest.TestCase):
         out = B.think(c, B.Thinking(c), [])
         self.assertEqual(out["error"], "provider")
 
+    def test_it_says_when_a_model_is_usable_again(self):
+        def limited(*a):
+            raise P.ProviderError("groq", "HTTP 429: try again in 45s")
+        c = chain(send=limited)
+        out = B.think(c, B.Thinking(c), [])
+        self.assertAlmostEqual(out["retry_s"], 45.0, delta=1.0)
+
+    def test_a_spent_day_counts_for_nothing_even_when_the_count_says_otherwise(self):
+        def spent(*a):
+            raise P.ProviderError("openrouter", "HTTP 429: free-models-per-day")
+        c = P.Chain(chain=[("openrouter", "u", "m", 50, 20)], send=spent,
+                    env={"OPENROUTER_API_KEY": "x"})
+        t = B.Thinking(c)
+        self.assertGreater(t.left()["thoughts_left"], 0)
+        out = B.think(c, t, [])
+        self.assertGreater(out["retry_s"], 0)
+        self.assertEqual(t.left()["thoughts_left"], 0)
+        self.assertEqual(t.left()["by_provider"], {"openrouter": 0})
+
     def test_keys_in_a_prompt_are_redacted_before_they_leave(self):
         seen = []
 

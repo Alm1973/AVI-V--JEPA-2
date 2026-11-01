@@ -78,6 +78,10 @@ CREATE TABLE IF NOT EXISTS provider_usage (
   failures INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, provider)
 );
+CREATE TABLE IF NOT EXISTS provider_cooldown (
+  provider TEXT PRIMARY KEY,
+  until    REAL NOT NULL
+);
 """
 
 # Anything that looks like a key or the calendar's secret address. Both are
@@ -131,6 +135,16 @@ class Budget:
             return True                      # local: unlimited
         return self.used(provider) < limit * BUDGET_FRACTION
 
+    def cool(self, provider, until):
+        self.db.execute("INSERT OR REPLACE INTO provider_cooldown VALUES (?,?)",
+                        (provider, float(until)))
+        self.db.commit()
+
+    def cooling(self):
+        """provider -> when its refusal says to come back. A restart keeps it."""
+        return {r["provider"]: r["until"] for r in self.db.execute(
+            "SELECT provider, until FROM provider_cooldown")}
+
     def report(self):
         return {r["provider"]: {"requests": r["requests"],
                                 "failures": r["failures"]}
@@ -163,6 +177,7 @@ class Budget:
 _RETRY_IN = re.compile(
     r"try again in ((?:[0-9.]+h)?(?:[0-9.]+m(?!s))?(?:[0-9.]+(?:ms|s))?)",
     re.I)
+_WAIT_S = re.compile(r"wait (\d+) seconds", re.I)       # GitHub's wording
 _PART = re.compile(r"([0-9.]+)(h|ms|m|s)", re.I)
 _UNIT_S = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
 
@@ -173,9 +188,30 @@ def retry_after(why):
         return None
     m = _RETRY_IN.search(why)
     if not m or not m.group(1):
-        return None
+        m = _WAIT_S.search(why)
+        return float(m.group(1)) if m else None
     return sum(float(v) * _UNIT_S[u.lower()]
                for v, u in _PART.findall(m.group(1)))
+
+
+# A day's allowance spent: OpenRouter says "free-models-per-day" and gives no wait.
+_PER_DAY = re.compile(r"per[- _]?day|daily|\b[rt]pd\b", re.I)
+_RESET_MS = re.compile(r"x-ratelimit-reset\W+(\d{10,13})\b", re.I)
+DAY_S = 86400.0
+
+
+def day_limit_until(why, now):
+    """When a spent daily limit lifts, as an epoch time, or None if `why` isn't one.
+    The refusal's own reset time if it gives one, else the next midnight UTC."""
+    if not why or "429" not in why or not _PER_DAY.search(why):
+        return None
+    m = _RESET_MS.search(why)
+    if m:
+        at = float(m.group(1))
+        at = at / 1000.0 if at > 1e11 else at
+        if now < at <= now + DAY_S + 3600.0:
+            return at
+    return (now // DAY_S + 1) * DAY_S
 
 
 class ProviderError(Exception):
@@ -210,8 +246,9 @@ class Chain:
         self.tried = []
         # provider -> when it said to come back ("try again in 8m15s" when
         # its day's tokens are spent). Skipped until then instead of being
-        # asked, and refused, on every turn.
-        self.cool_until = {}
+        # asked, and refused, on every turn. Kept in the budget's file, so a
+        # restart doesn't ask a spent provider again to find that out.
+        self.cool_until = {n: u for n, u in self.budget.cooling().items() if u > clock()}
 
     def have_key(self, name):
         var = KEY_ENV.get(name)
@@ -231,6 +268,22 @@ class Chain:
             else:
                 out.append((name, True, "ready"))
         return out
+
+    def soonest(self):
+        """Seconds until some provider could be asked, 0 if one can be now, or None
+        if none will be today (no key, or its budget is spent)."""
+        now, best = self.clock(), None
+        for name, url, model, per_day, per_min in self.chain:
+            if url is None or not self.have_key(name) \
+                    or not self.budget.allows(name, per_day):
+                continue                          # the local one can't chat
+            back = max(0.0, self.cool_until.get(name, 0.0) - now)
+            best = back if best is None else min(best, back)
+        return best
+
+    def _cool(self, name, until):
+        self.cool_until[name] = until
+        self.budget.cool(name, until)
 
     def _in_order(self, prefer):
         if not prefer:
@@ -265,7 +318,11 @@ class Chain:
                 except ProviderError as exc:
                     wait = retry_after(exc.why)
                     if wait is not None and wait > self.RETRY_MAX_WAIT_S:
-                        self.cool_until[name] = self.clock() + wait
+                        self._cool(name, self.clock() + wait)
+                    elif wait is None:
+                        spent = day_limit_until(exc.why, self.clock())
+                        if spent:
+                            self._cool(name, spent)
                     if wait is None or wait > self.RETRY_MAX_WAIT_S:
                         raise
                     self.budget.note(name, failed=True)
@@ -289,8 +346,9 @@ class Chain:
             self.budget.note(name)
             self.tried.append((name, "ok"))
             return name, result
-        raise ProviderError("chain", f"every provider unusable: {self.tried}"
-                            ) from last
+        gone = ProviderError("chain", f"every provider unusable: {self.tried}")
+        gone.retry_s = self.soonest()
+        raise gone from last
 
     # --- the real network call, kept small and last ---------------------
     def _real_send(self, name, url, model, messages, tools):

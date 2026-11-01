@@ -18,6 +18,12 @@ UNDO = re.compile(r"\b(cancel|undo|never ?mind|forget it|put it back)\b", re.I)
 REWARD = {"thanks": 1.0, "thumb_up": 1.0, "replied": 0.5, "looked": 0.2,
           "ignored": -0.1, "declined": -0.1, "undone": -0.5, "annoyed": -1.0, "thumb_down": -1.0,
           "stopped": -1.0, "nobody_there": 0.0}
+# The same reactions, as the mind reads them.
+PLAIN = {"thanks": "he thanked you", "thumb_up": "thumbs up", "replied": "he answered",
+         "looked": "he looked at you", "ignored": "he said nothing",
+         "declined": "he said no", "undone": "he undid it", "annoyed": "he was annoyed",
+         "thumb_down": "thumbs down", "stopped": "he stopped you",
+         "nobody_there": "nobody was there"}
 
 
 def read_words(text):
