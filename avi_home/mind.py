@@ -301,15 +301,7 @@ class Mind:
         if left is not None:
             lines.append(f"Thinking left today: about {left} thoughts.")
         if words:
-            now = self.clock()
-            lines.append("He just said to you: " + " / ".join(
-                json.dumps((e.get("detail") or {}).get("text") or "")
-                + ("" if now - (e.get("ts") or now) < 60 else f" ({state_mod._ago(now, e['ts'])})")
-                for e in words[-4:]))
-            first = words[-4:][0].get("ts") or now
-            asked = [a for a in did if a["kind"] in tools_mod.SPOKEN and 0 <= first - a["ts"] < 300]
-            if asked:
-                lines[-1] += f" (right after you said: {self._did(asked[-1]).split(' ', 1)[1]})"
+            lines.append(self._his_words(words[-4:], did, now))
         elif others:
             lines.append("That's what just happened.")
         else:
@@ -317,6 +309,32 @@ class Mind:
         lines.append("Decide what to do, with your tools. All of this is for you: he can't "
                      "see it, and none of it is a question.")
         return "\n\n".join(lines)
+
+    def _his_words(self, words, did, now):
+        """What he said to it. Words more than STALE_S old are given as old: he isn't
+        waiting on them the way he is on something just said, and whether they still
+        matter is its call."""
+        old = [e for e in words if not self.fresh(e)]
+        new = [e for e in words if self.fresh(e)]
+        out = []
+        if old:
+            out.append("He said this to you earlier, and you didn't answer then: " + " / ".join(
+                f"{json.dumps((e.get('detail') or {}).get('text') or '')} "
+                f"({state_mod._ago(now, e['ts'])})" for e in old)
+                + ". He may have moved on: decide whether it still matters before you answer."
+                + (" You told him at the time that you were out of thinking."
+                   if self.told_at is not None and self.told_at >= old[0]["ts"] else ""))
+        if new:
+            line = "He just said to you: " + " / ".join(
+                json.dumps((e.get("detail") or {}).get("text") or "")
+                + ("" if now - (e.get("ts") or now) < 60 else f" ({state_mod._ago(now, e['ts'])})")
+                for e in new)
+            first = new[0].get("ts") or now
+            asked = [a for a in did if a["kind"] in tools_mod.SPOKEN and 0 <= first - a["ts"] < 300]
+            if asked:
+                line += f" (right after you said: {self._did(asked[-1]).split(' ', 1)[1]})"
+            out.append(line)
+        return "\n".join(out)
 
     @staticmethod
     def _did(a):
@@ -370,11 +388,11 @@ class Mind:
         messages = [{"role": "system", "content": self.system()},
                     {"role": "user", "content": self.context(trigger, features)}]
         woke_for, self.pending = self.pending, []
-        hurry = any(e["kind"] == "reply" for e in woke_for)       # he's waiting
+        hurry = any(e["kind"] == "reply" and self.fresh(e) for e in woke_for)   # he's waiting
         self.waited = False
         acted, steps, ended, retries, said_any = False, 0, "done", 0, False
         schemas = tools_mod.CORE
-        waiting = any(e["kind"] == "reply" for e in woke_for)
+        waiting = hurry
         while True:
             reply = self.body.model(self.trim(messages), schemas,
                                     prefer=MODELS if schemas is tools_mod.SCHEMAS or not waiting else FAST)
@@ -410,7 +428,7 @@ class Mind:
                 note = (message.get("content") or "").strip()
                 if note:
                     self.log(f"thought: {note[:200]}")
-                if note and not said_any and any(e["kind"] == "reply" for e in woke_for):
+                if note and not said_any and hurry:
                     # He spoke to it and it answered in text, which goes nowhere.
                     # Stronger models do this. He shouldn't get silence for it.
                     words = re.sub(r"[*_`#]+", "", note)

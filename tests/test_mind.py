@@ -680,6 +680,95 @@ class NeverSilent(Base):
         self.assertEqual(mind_mod.OUT_OF_THINKING_EVERY_S, body_api.OUT_OF_THINKING_EVERY_S)
 
 
+class StaleWords(Base):
+    """Words that sat unanswered for minutes aren't a person waiting."""
+
+    def asked_at(self, seconds_ago, text="what are you up to?"):
+        self.body.events_out.append({"seq": len(self.body.events_out) + 1,
+                                     "ts": BASE - seconds_ago, "kind": "reply",
+                                     "detail": {"text": text}})
+
+    def user(self, n=-1):
+        return self.body.seen[n][1]["content"]
+
+    def test_words_a_few_minutes_old_are_given_as_old(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.asked_at(5 * 60)
+        m.tick()
+        self.assertIn('He said this to you earlier, and you didn\'t answer then: '
+                      '"what are you up to?" (5 min ago)', self.user())
+        self.assertNotIn("He just said", self.user())
+
+    def test_it_is_left_to_decide_whether_they_still_matter(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.asked_at(300)
+        m.tick()
+        self.assertIn("decide whether it still matters", self.user())
+
+    def test_words_just_said_stay_just_said(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.asked_at(10)
+        m.tick()
+        self.assertIn('He just said to you: "what are you up to?"', self.user())
+        self.assertNotIn("earlier", self.user())
+
+    def test_old_and_new_words_are_told_apart(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.asked_at(600, "are you there?")
+        self.asked_at(5, "hello?")
+        m.tick()
+        self.assertIn('earlier, and you didn\'t answer then: "are you there?" (10 min ago)', self.user())
+        self.assertIn('He just said to you: "hello?"', self.user())
+
+    def test_just_under_two_minutes_is_still_just_said(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.asked_at(mind_mod.STALE_S - 5)
+        m.tick()
+        self.assertIn("He just said", self.user())
+
+    def test_just_over_two_minutes_is_old(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.asked_at(mind_mod.STALE_S + 5)
+        m.tick()
+        self.assertIn("earlier, and you didn't answer", self.user())
+
+    def test_it_is_not_in_a_hurry_for_words_nobody_is_waiting_on(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.asked_at(400)
+        m.tick()
+        self.assertEqual(self.body.prefers[-1], mind_mod.MODELS)
+
+    def test_text_it_writes_about_old_words_is_not_spoken_aloud(self):
+        m = self.mind([_text("He has moved on; nothing to say.")])
+        m.seen_bus = True
+        self.asked_at(400)
+        m.tick()
+        self.assertEqual(self.body.said, [])
+
+    def test_after_an_outage_it_knows_it_told_him(self):
+        m = self.mind([{"error": "budget", "left": 3}, _calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.asked_at(0)
+        m.tick()
+        self.now[0] += mind_mod.BACKOFF_S + 1
+        m.tick()
+        self.assertIn("You told him at the time that you were out of thinking.", self.user())
+
+    def test_without_an_outage_it_does_not_claim_that(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.asked_at(400)
+        m.tick()
+        self.assertNotIn("out of thinking", self.user())
+
+
 class WhenTheModelsAreOut(Base):
     def run_with(self, error, woke_by_reply, then=None):
         sleeps = []
