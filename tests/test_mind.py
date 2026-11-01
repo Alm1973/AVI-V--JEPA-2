@@ -169,6 +169,10 @@ class Thinking(Base):
         m.tick()
         self.assertIn("nudge(direction)", self.body.seen[0][0]["content"])
 
+    def test_in_the_dark_not_seeing_him_does_not_mean_he_is_gone(self):
+        self.assertIn("he could be right there", state_mod.describe({"now": BASE, "lights_on": False}))
+        self.assertNotIn("he could be right there", state_mod.describe({"now": BASE, "lights_on": True}))
+
     def test_it_knows_how_old_it_is(self):
         self.assertIn("born just now", state_mod.describe({"now": BASE, "born_at": BASE - 60}))
         self.assertIn("3 days old", state_mod.describe({"now": BASE, "born_at": BASE - 3 * 86400}))

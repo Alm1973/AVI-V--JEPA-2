@@ -35,6 +35,8 @@ def describe(state, extra=None):
     else:
         seen = _ago(now, state.get("last_seen"))
         bits.append("nobody seen" + (f" since {seen}" if seen else " yet"))
+        if state.get("lights_on") is False:
+            bits.append("but it's dark, so he could be right there and you wouldn't see him")
     if state.get("lying"):
         bits.append("lying down")
     if state.get("eyes_closed"):

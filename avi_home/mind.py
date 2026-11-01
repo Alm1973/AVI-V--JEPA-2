@@ -34,6 +34,7 @@ BACKOFF_S = 120.0           # the models are unreachable
 # These happen a lot and rarely need a thought. They still reach the state line
 # and count as reactions. AVI changes this list through `wait`.
 QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
+                "room_brighter", "room_darker",
                 "woke_me", "learned_decoy", "mind_note")
 # His own words and his off switch. No `wait` can drop these: it's how he reaches it.
 ALWAYS_WAKE = ("reply", "stopped")

@@ -47,7 +47,7 @@ SCHEMAS = [
                         "ignore": {"type": "array", "items": {"type": "string"},
                                    "description": "events to stop waking you: arrived, left, lights_on, "
                                                   "lights_off, gesture, new_object, others_present, eyes_closed, "
-                                                  "eyes_opened, looked_at_avi, yawn, email, room_surprise"},
+                                                  "eyes_opened, looked_at_avi, yawn, email, room_surprise, room_brighter (the sun)"},
                         "notice": {"type": "array", "items": {"type": "string"},
                                    "description": "event names that should wake you again"},
                         "why": _s("why, for your own record")}),

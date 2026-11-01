@@ -210,6 +210,35 @@ class Hands(unittest.TestCase):
 
 
 class Lights(unittest.TestCase):
+    def lights(self):
+        lights = E.Lights()
+        self.thr = 100.0
+        lights.threshold = lambda: (self.thr, True)
+        return lights
+
+    def play(self, lights, levels, start=1000.0, step=5.0):
+        out = []
+        for i, b in enumerate(levels):
+            ev = lights.update(start + i * step, b)
+            if ev:
+                out.append(ev.kind)
+        return out
+
+    def test_a_switch_is_lights_on(self):
+        lights = self.lights()
+        got = self.play(lights, [40] * 6 + [200] * 6)
+        self.assertEqual(got, ["lights_on"])
+
+    def test_the_sun_coming_up_is_not_someone_turning_on_a_light(self):
+        lights = self.lights()
+        rising = [self.thr - 8 + i * 0.2 for i in range(90)]
+        self.assertEqual(self.play(lights, rising, step=10.0), ["room_brighter"])
+
+    def test_dawn_hovering_at_the_line_does_not_flicker(self):
+        lights = self.lights()
+        wobble = [self.thr - 20] * 3 + [self.thr + (1 if i % 2 else -1) for i in range(60)]
+        self.assertEqual(self.play(lights, wobble, step=10.0), [])
+
     def test_otsu_splits_two_humps(self):
         hist = [0] * 256
         hist[20], hist[150] = 500, 500

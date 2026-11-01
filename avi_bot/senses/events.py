@@ -25,6 +25,7 @@ Rules carried over from the old pipeline, because each was learned the hard way:
   camera moves: a dance's frames made the poster "arrive" (2026-10-09 07:54).
   Looking away from the seat cannot make him "leave" either.
 """
+import collections
 import math
 from dataclasses import dataclass, field
 
@@ -62,6 +63,9 @@ GESTURE_COOLDOWN_S = 3.0
 # --- lights ----------------------------------------------------------------
 LIGHTS_DEFAULT = 40.0     # brightness threshold until one is learned
 LIGHTS_HOLD_S = 10.0      # across the threshold this long -> lights_on/off
+LIGHTS_BAND = 3.0         # past it by this much, or dawn flickers across the line
+LIGHTS_SWITCH_S = 45.0    # a switch changes the room within this long...
+LIGHTS_SWITCH_DELTA = 12.0  # ...by this much. Anything slower is the sun.
 LIGHTS_MIN_SAMPLES = 600  # brightness samples before a learned threshold is trusted
 LIGHTS_MIN_MODE = 0.05    # each side of a learned threshold needs this share
 LIGHTS_MIN_GAP = 30.0     # and the two sides' means must be this far apart
@@ -139,12 +143,16 @@ class Lights:
 
     Brightness in a lit room and a dark one forms two humps; Otsu's method
     finds the valley. Until both humps have been seen, a fixed default is
-    used and the event says so (`learned: false`)."""
+    used and the event says so (`learned: false`).
+
+    A light being switched and the sun coming up are different events. At dawn the
+    room crept past the threshold, and AVI took it for him getting up (2026-11-01)."""
 
     def __init__(self, hist=None):
         self.hist = list(hist) if hist else [0] * 256
         self.on = None
         self.cross_since = None
+        self.recent = collections.deque()
 
     def threshold(self):
         if sum(self.hist) >= LIGHTS_MIN_SAMPLES:
@@ -155,21 +163,29 @@ class Lights:
 
     def update(self, ts, brightness):
         self.hist[max(0, min(255, int(brightness)))] += 1
+        self.recent.append((ts, brightness))
+        while len(self.recent) > 1 and ts - self.recent[0][0] > LIGHTS_SWITCH_S:
+            self.recent.popleft()
         thr, learned = self.threshold()
         now_on = brightness >= thr
         if self.on is None:
             self.on = now_on
             return None
-        if now_on == self.on:
-            self.cross_since = None
+        past = abs(brightness - thr) >= LIGHTS_BAND
+        if now_on == self.on or not past:
+            if now_on == self.on:
+                self.cross_since = None
             return None
         if self.cross_since is None:
             self.cross_since = ts
         if ts - self.cross_since >= LIGHTS_HOLD_S:
             self.on, self.cross_since = now_on, None
-            return Event(ts, "lights_on" if now_on else "lights_off",
-                         {"brightness": round(brightness, 1), "threshold": round(thr, 1),
-                          "learned": learned})
+            levels = [b for _, b in self.recent]
+            switched = max(levels) - min(levels) >= LIGHTS_SWITCH_DELTA
+            kind = (("lights_on" if now_on else "lights_off") if switched
+                    else ("room_brighter" if now_on else "room_darker"))
+            return Event(ts, kind, {"brightness": round(brightness, 1), "threshold": round(thr, 1),
+                                    "learned": learned})
         return None
 
 
