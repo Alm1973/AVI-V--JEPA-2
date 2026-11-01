@@ -7,10 +7,15 @@ import wave
 from pathlib import Path
 
 import numpy as np
+try:
+    import torch  # brings the CUDA libraries Whisper needs onto the path
+    print("torch", torch.__version__, torch.cuda.is_available())
+except ImportError:
+    pass
 from faster_whisper import WhisperModel
 
 ROOT = Path(__file__).resolve().parent
-wavs = list((Path.home() / "avi" / "assistant").rglob("*.wav"))[:1]
+wavs = sorted((Path.home() / "avi" / "assistant").glob("*.wav"))[:1]
 if wavs:
     with wave.open(str(wavs[0])) as w:
         audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
@@ -21,14 +26,13 @@ else:
     audio = np.random.default_rng(0).normal(0, 0.02, 16000 * 4).astype(np.float32)
     print("audio: noise, 4 s")
 audio = audio.astype(np.float32)
-for model, device, compute in (("tiny.en", "cpu", "int8"), ("small.en", "cpu", "int8"),
-                               ("small.en", "cuda", "int8_float16"), ("tiny.en", "cuda", "int8_float16")):
+for model, device, compute in (("small.en", "cuda", "int8_float16"), ("tiny.en", "cuda", "int8_float16")):
     try:
         t0 = time.time()
         m = WhisperModel(model, device=device, compute_type=compute)
         loaded = time.time() - t0
         times = []
-        for _ in range(3):
+        for _ in range(2):
             t0 = time.time()
             segs, _i = m.transcribe(audio, language="en", beam_size=1, vad_filter=False,
                                     condition_on_previous_text=False)

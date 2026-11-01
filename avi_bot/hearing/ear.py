@@ -446,9 +446,28 @@ def pick_device(sd, kind, names=None):
     return None
 
 
+def open_whisper(model, whisper=None, cuda=None):
+    """On the GPU if it'll have it: about 0.2 s against 1.4 s for a sentence on the CPU,
+    which is the difference between a conversation and a wait (measured 2026-11-01, with
+    about 1 GB of the 6 in use). Importing torch puts CUDA's libraries on the path."""
+    if whisper is None:
+        from faster_whisper import WhisperModel as whisper
+    if cuda is None:
+        try:
+            import torch
+            cuda = torch.cuda.is_available()
+        except Exception:
+            cuda = False
+    if cuda:
+        try:
+            return whisper(model, device="cuda", compute_type="int8_float16")
+        except Exception:
+            pass
+    return whisper(model, device="cpu", compute_type="int8")
+
+
 def load_asr(model=ASR_MODEL, hint=None):
-    """faster-whisper on the CPU: the GPU's 6 GB already hold V-JEPA and
-    the detector, and a short command takes about a second on the CPU.
+    """faster-whisper, on the GPU if there's room.
 
     hint: words to bias toward ("Hey AVI"). Safe because the bias cannot
     wake AVI by itself: the spotter's text must still match HEY_AVI, and
@@ -456,8 +475,7 @@ def load_asr(model=ASR_MODEL, hint=None):
     careful model, "Hey A.V.I., what time is it?" came out "Hey AV, High,
     what time is it?" and the command started with "High".
     """
-    from faster_whisper import WhisperModel
-    m = WhisperModel(model, device="cpu", compute_type="int8")
+    m = open_whisper(model)
 
     def transcribe(samples, rate=RATE):
         audio = np.asarray(samples, dtype=np.float32) / 32768.0

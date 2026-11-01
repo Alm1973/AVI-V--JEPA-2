@@ -21,6 +21,21 @@ except ImportError:                                           # pragma: no cover
 from avi_bot.hearing import listener as listener_mod          # noqa: E402
 from avi_bot.dashboard import health as health_mod            # noqa: E402
 
+class WhereWhisperRuns(unittest.TestCase):
+    def test_the_gpu_when_it_can_and_the_cpu_when_it_cannot(self):
+        tried = []
+
+        def whisper(model, device, compute_type):
+            tried.append(device)
+            if device == "cuda":
+                raise RuntimeError("no cublas")
+            return device
+        self.assertEqual(ear_mod.open_whisper("small.en", whisper, cuda=True), "cpu")
+        self.assertEqual(tried, ["cuda", "cpu"])
+        self.assertEqual(ear_mod.open_whisper("small.en", lambda m, device, compute_type: device, cuda=True), "cuda")
+        self.assertEqual(ear_mod.open_whisper("small.en", lambda m, device, compute_type: device, cuda=False), "cpu")
+
+
 class Echo(unittest.TestCase):
     def test_its_own_words_are_not_him(self):
         said = "What are we watching? Give me a title and I'll be ready."

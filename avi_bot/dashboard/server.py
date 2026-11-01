@@ -794,7 +794,10 @@ class Arm:
         if sched is not None and sched.muted():
             # Quiet, asleep or guest mode. The mind may have chosen it itself.
             return {"said": False, "why": "quiet mode is on: robot wake ends it, if he didn't ask for it"}
-        self.note(f"AVI says: {text}")
+        since = time.time() - self.last_heard_at
+        self.note(f"AVI says ({since:.1f} s after he spoke): {text}" if since < 120.0
+                  else f"AVI says: {text}")
+        self.last_heard_at = 0.0
         return {"said": bool(host.speaker.say(text))}
 
     def body_tool(self, name, args):
@@ -1211,6 +1214,7 @@ class Arm:
             self.note(f"hearing stopped: {exc!r}")
 
     hearing_commands = 0
+    last_heard_at = 0.0
 
     def _heard(self, hearing, samples, began=None):
         t0 = time.time()
@@ -1254,6 +1258,7 @@ class Arm:
             self.note(f"my own voice, not him: {text!r}")
             return
         self.hearing_commands += 1
+        self.last_heard_at = t0
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
         if (self.mind_can_think()
                 and not (host is not None and host.reads_as_command(text))):
