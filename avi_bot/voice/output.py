@@ -19,6 +19,7 @@ import numpy as np
 
 
 TAIL_S = 0.4       # silence after each sound on a named device
+MAX_WAITING = 4    # sounds in line behind the one playing; more are dropped
 
 
 def to_wav(samples, rate):
@@ -74,7 +75,8 @@ class Speaker:
     def status(self):
         """For /health: on/off, which voice spoke last, how often, errors."""
         return {"on": bool(self.enabled()), "backend": self.last_backend,
-                "said": self.said, "error": self.last_error}
+                "said": self.said, "error": self.last_error,
+                "waiting": self._waiting, "dropped": self.dropped}
 
     def __init__(self, voice=None, play=winsound_play, enabled=lambda: False,
                  note=print, on_sound=None):
@@ -88,6 +90,11 @@ class Speaker:
         self.halted = 0              # bumped by halt(): stops a sentence stream
         # One sound at a time; a chirp must not talk over a sentence.
         self._lock = threading.Lock()
+        # Each sound waiting for that lock is a thread. If a device stops
+        # finishing, the line is capped instead of growing a thread per sound.
+        self._line = threading.Lock()
+        self._waiting = 0
+        self.dropped = 0
         # For /health: with speech on and nothing logged, a voice that had
         # quietly fallen back to Silent looked exactly like a working one.
         self.said = 0
@@ -99,17 +106,22 @@ class Speaker:
         """Speak, sentence by sentence. Returns True if anything played."""
         if not text or not self.enabled() or self.voice is None:
             return False
+        if not self._join_line():
+            return False
         played = False
         self.last_text, self.last_at = text, time.time()
-        with self._lock:
-            halted = self.halted
-            for spoken in self.voice.stream(text):
-                if self.halted != halted:
-                    break                  # told to stop mid-sentence
-                self.last_backend = getattr(spoken, "backend", None)
-                if spoken.samples:
-                    self._play(to_wav(spoken.samples, spoken.rate))
-                    played = True
+        try:
+            with self._lock:
+                halted = self.halted
+                for spoken in self.voice.stream(text):
+                    if self.halted != halted:
+                        break              # told to stop mid-sentence
+                    self.last_backend = getattr(spoken, "backend", None)
+                    if spoken.samples:
+                        self._play(to_wav(spoken.samples, spoken.rate))
+                        played = True
+        finally:
+            self._leave_line()
         if played:
             self.said += 1
         return played
@@ -122,9 +134,26 @@ class Speaker:
         name = beeps.for_emotion(emotion)
         if name is None:
             return False
-        with self._lock:
-            self._play(to_wav(beeps.render(name), beeps.SR))
+        if not self._join_line():
+            return False
+        try:
+            with self._lock:
+                self._play(to_wav(beeps.render(name), beeps.SR))
+        finally:
+            self._leave_line()
         return True
+
+    def _join_line(self):
+        with self._line:
+            if self._waiting >= MAX_WAITING:
+                self.dropped += 1
+                return False
+            self._waiting += 1
+            return True
+
+    def _leave_line(self):
+        with self._line:
+            self._waiting -= 1
 
     def halt(self):
         """Stop now: the sound playing, and the rest of what it was saying."""
@@ -147,11 +176,11 @@ class Speaker:
     def say_later(self, text):
         """Speak without holding up the caller (an HTTP reply, a tick)."""
         threading.Thread(target=self._safely, args=(self.say, text),
-                         daemon=True).start()
+                         name="say-later", daemon=True).start()
 
     def chirp_later(self, emotion):
         threading.Thread(target=self._safely, args=(self.chirp, emotion),
-                         daemon=True).start()
+                         name="chirp-later", daemon=True).start()
 
     def _safely(self, fn, arg):
         try:

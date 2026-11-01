@@ -68,6 +68,7 @@ from avi_bot.voice import output as output_mod                    # noqa: E402
 from avi_bot.hearing import ear as ear_mod                        # noqa: E402
 from avi_bot.hearing import listener as listener_mod              # noqa: E402
 from avi_bot import body_api as body_api_mod                      # noqa: E402
+from avi_bot import threads as threads_mod                        # noqa: E402
 from avi_bot.senses import store as senses_store_mod              # noqa: E402
 from avi_bot.voice import tts as tts_mod                          # noqa: E402
 from avi_bot.perception import look_check as look_check_mod       # noqa: E402
@@ -642,7 +643,7 @@ class Arm:
                                   view=self.view_now, on_event=self.sense_event,
                                   note=self.note, folder=folder)
         threading.Thread(target=self.presence_log_loop, args=(deadline,),
-                         daemon=True).start()
+                         name="presence-log", daemon=True).start()
         self.senses.run(deadline, should_stop=self.stop.is_set)
 
     def presence_log_loop(self, deadline, period=20.0):
@@ -1163,7 +1164,8 @@ class Arm:
                 except queue.Empty:
                     continue
                 self._heard(hearing, samples, began)
-        threading.Thread(target=worker, daemon=True).start()
+        threading.Thread(target=worker, name="hearing-worker",
+                         daemon=True).start()
 
         ch = sd.query_devices(mic)["max_input_channels"]
         try:
@@ -2472,6 +2474,9 @@ BUILD = hashlib.md5(PAGE).hexdigest()[:7]
 STARTED = time.time()
 PAGE_OUT = PAGE.replace(b"__BUILD__", BUILD.encode())
 POV_OUT = POV.replace(b"__BUILD__", BUILD.encode())
+# A socket that is silent this long is dropped. The pages poll every 2 s, so a
+# live viewer never gets near it; a viewer that vanished stops holding a thread.
+HANDLER_TIMEOUT_S = 120.0
 
 
 def make_handler(st):
@@ -2481,6 +2486,9 @@ def make_handler(st):
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        # A phone that left the network never closes its keep-alive
+        # connection, and a handler waiting for its next request had no end.
+        timeout = HANDLER_TIMEOUT_S
 
         def log_message(self, fmt, *a):
             pass
@@ -2598,6 +2606,8 @@ def make_handler(st):
                 self._json(arm.room_report())
             elif self.path == "/state":
                 self._json(self._state())
+            elif self.path == "/threads":
+                self._json(threads_mod.counts())
             elif self.path == "/stream.mjpg":
                 self.stream()
             elif self.path in ("/pov", "/pov.html"):
@@ -2689,7 +2699,8 @@ def make_handler(st):
                                              for k in sorted(body or {})))
                 self._json({"ok": True, "tune": arm.tune})
             elif self.path == "/train_room":
-                threading.Thread(target=arm.train_room, daemon=True).start()
+                threading.Thread(target=arm.train_room, name="train-room",
+                                 daemon=True).start()
                 self._json({"started": True})
             elif self.path == "/halt":
                 self._json(arm.halt("the dashboard"))
@@ -3056,7 +3067,9 @@ def make_handler(st):
                     # never had -- so every stream died after its FIRST
                     # frame: the feed looked frozen to every viewer.
                     time.sleep(period)
-            except (BrokenPipeError, ConnectionResetError):
+            except OSError:
+                # The viewer went away (reset, aborted, or too slow to take a
+                # frame within the timeout): its thread ends here.
                 pass
 
     return Handler
@@ -4054,7 +4067,7 @@ def _back_to_seat_later(arm, hold=LOOK_HOLD_S):
             arm.set_pose({j: seat[j] for j in poses.JOINTS})
             arm.note(f"back to {arm.SEAT_VIEW} after looking")
 
-    threading.Thread(target=later, daemon=True).start()
+    threading.Thread(target=later, name="back-to-seat", daemon=True).start()
 
 
 def _search(arm, latest, name):
@@ -4081,7 +4094,7 @@ def _search(arm, latest, name):
 
     if arm.survey_lock.locked():
         return False
-    threading.Thread(target=run, daemon=True).start()
+    threading.Thread(target=run, name="desk-search", daemon=True).start()
     return True
 
 
@@ -5183,29 +5196,29 @@ def main():
     stop_event = threading.Event()
 
     threading.Thread(target=grabber, args=(latest, args, deadline),
-                     daemon=True).start()
-    threading.Thread(target=arm.run, daemon=True).start()
+                     name="camera-grabber", daemon=True).start()
+    threading.Thread(target=arm.run, name="arm-send", daemon=True).start()
     threading.Thread(target=arm.track_loop, args=(latest, deadline),
-                     daemon=True).start()
+                     name="track", daemon=True).start()
     threading.Thread(target=arm.senses_loop, args=(latest, deadline),
-                     daemon=True).start()
+                     name="senses", daemon=True).start()
     threading.Thread(target=arm.latent_loop, args=(latest, deadline),
-                     daemon=True).start()
+                     name="latents", daemon=True).start()
     threading.Thread(target=arm.room_loop, args=(deadline,),
-                     daemon=True).start()
+                     name="room", daemon=True).start()
     threading.Thread(target=arm.seat_loop, args=(deadline,),
-                     daemon=True).start()
+                     name="seat", daemon=True).start()
     threading.Thread(target=arm.selfcheck_loop, args=(latest, deadline),
-                     daemon=True).start()
+                     name="selfcheck", daemon=True).start()
     arm.latest = latest
     brain = arm.make_brain_host(latest)
     threading.Thread(target=brain.loop, args=(deadline,),
-                     daemon=True).start()
+                     name="brain", daemon=True).start()
     threading.Thread(target=lambda: _quietly(
         arm, lambda: arm.start_body_api(brain), "body API"),
-        daemon=True).start()
+        name="body-api-start", daemon=True).start()
     threading.Thread(target=arm.hear_loop, args=(deadline,),
-                     daemon=True).start()
+                     name="hearing", daemon=True).start()
 
     srv = QuietServer((host, args.port), make_handler({
         "arm": arm, "latest": latest, "deadline": deadline, "brain": brain,

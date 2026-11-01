@@ -20,6 +20,8 @@ import time
 
 from ..brain import tools
 
+CALLS_KEEP = 200
+
 
 class Result:
     __slots__ = ("name", "ok", "text", "data", "error", "ms")
@@ -89,6 +91,7 @@ class Registry:
         result = Result(name, True, text=text, data=data,
                         ms=(self.clock() - started) * 1000)
         self.calls.append((name, clean, result.ok))
+        del self.calls[:-CALLS_KEEP]
         return result
 
     def run_all(self, calls):

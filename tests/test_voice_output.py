@@ -1,6 +1,8 @@
 """AVI's voice reaches a speaker -- only when switched on."""
 import io
 import sys
+import threading
+import time
 import unittest
 import wave
 from pathlib import Path
@@ -46,6 +48,54 @@ class Chirps(unittest.TestCase):
         sp, played = speaker(True)
         self.assertTrue(sp.chirp("happy"))
         self.assertEqual(len(played), 1)
+
+
+class AStuckSpeaker(unittest.TestCase):
+    """A device that never finishes a sound must not collect a thread for every
+    sound asked of it after."""
+
+    def test_the_line_behind_it_is_capped(self):
+        stuck, started = threading.Event(), threading.Event()
+
+        def play(wav):
+            started.set()
+            stuck.wait(10)
+        sp = output.Speaker(voice=FakeVoice(), play=play, enabled=lambda: True,
+                            note=lambda m: None)
+
+        def mine():
+            return [t for t in threading.enumerate()
+                    if t.name in ("say-later", "chirp-later")]
+        try:
+            sp.say_later("one")
+            self.assertTrue(started.wait(5))
+            for i in range(30):
+                (sp.say_later if i % 2 else sp.chirp_later)(
+                    "again" if i % 2 else "happy")
+            deadline = time.time() + 5
+            while len(mine()) > output.MAX_WAITING and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertLessEqual(len(mine()), output.MAX_WAITING)
+            self.assertGreater(sp.dropped, 0)
+            self.assertEqual(sp.status()["waiting"], output.MAX_WAITING)
+        finally:
+            stuck.set()
+        deadline = time.time() + 5
+        while mine() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(mine(), [])
+        self.assertEqual(sp.status()["waiting"], 0)
+
+    def test_a_sound_that_fails_leaves_the_line(self):
+        def play(wav):
+            raise OSError("device gone")
+        sp = output.Speaker(voice=FakeVoice(), play=play, enabled=lambda: True,
+                            note=lambda m: None)
+        for _ in range(output.MAX_WAITING * 3):
+            with self.assertRaises(OSError):
+                sp.say("hi")
+        self.assertEqual(sp.status()["waiting"], 0)
+        self.assertEqual(sp.dropped, 0)
 
 
 class TheHostUsesIt(unittest.TestCase):

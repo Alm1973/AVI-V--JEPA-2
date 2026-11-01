@@ -90,6 +90,14 @@ class RealTimeFactor(unittest.TestCase):
         v = tts.Voice(backends=[Fake("piper")])
         self.assertIsNone(v.too_slow("piper"))
 
+    def test_only_recent_speed_is_kept(self):
+        """One entry per sentence, for months, was a list that never stopped."""
+        v = tts.Voice(backends=[Fake("kokoro", audio_s=0.5)], clock=Clock(1.0))
+        for _ in range(tts.RTF_KEEP + 20):
+            v.say("a sentence")
+        self.assertEqual(len(v.rtf_seen["kokoro"]), tts.RTF_KEEP)
+        self.assertTrue(v.too_slow("kokoro"))
+
     def test_empty_audio_does_not_divide_by_zero(self):
         v = tts.Voice(backends=[tts.Silent()])
         spoken = v.say("hello")

@@ -436,6 +436,16 @@ class Turns(unittest.TestCase):
         self.assertGreaterEqual(len(self.avi.turns), 1)
         self.assertEqual(self.avi.turns[0]["who"], "him")
 
+    def test_a_long_run_does_not_pile_up_turns_or_calls(self):
+        """It runs for months; the prompt only ever reads the last few."""
+        from avi_bot import main as main_mod
+        from avi_bot.skills import registry
+        for _ in range(main_mod.TURNS_KEEP):
+            self.avi.handle("what time is it")
+        self.assertLessEqual(len(self.avi.turns), main_mod.TURNS_KEEP)
+        self.assertLessEqual(len(self.avi.skills.calls), registry.CALLS_KEEP)
+        self.assertLessEqual(len(self.avi.router.log), router_mod.LOG_KEEP)
+
     def test_interactions_are_logged(self):
         self.avi.handle("turn the lamp off")
         rows = self.avi.store.db.execute(

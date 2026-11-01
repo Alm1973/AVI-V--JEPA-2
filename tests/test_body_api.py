@@ -1,8 +1,11 @@
 """The door between AVI's mind and its body, with no hardware and no keys."""
 import json
 import os
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -311,6 +314,63 @@ class Preferring(unittest.TestCase):
                     env={"GROQ_API_KEY": "k"}, send=send)
         self.assertEqual(c.ask([{"role": "user", "content": "x"}], prefer=["groq-120b"])[0], "groq-120b")
         self.assertEqual(c.ask([{"role": "user", "content": "x"}])[0], "groq")
+
+
+class HungConnections(unittest.TestCase):
+    """HTTP/1.1 keeps a connection, and its thread, open until the client
+    closes it. A client that vanished without closing held that thread forever."""
+
+    def handlers(self):
+        return sum(1 for t in threading.enumerate()
+                   if "process_request_thread" in t.name
+                   or "process_request_thread" in getattr(
+                       getattr(t, "_target", None), "__name__", ""))
+
+    def test_a_silent_connection_gives_its_thread_back(self):
+        old, B.HANDLER_TIMEOUT_S = B.HANDLER_TIMEOUT_S, 0.3
+        api = B.API({"state": lambda: {}, "thinking": mock_thinking()})
+        srv = api.serve(port=0)
+        socks = []
+        try:
+            before = self.handlers()
+            for _ in range(5):
+                s = socket.create_connection(("127.0.0.1", srv.server_address[1]))
+                s.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+                self.assertIn(b"200", s.recv(4096))
+                socks.append(s)            # kept open and never used again
+            self.assertEqual(self.handlers() - before, 5)
+            deadline = time.time() + 5
+            while self.handlers() > before and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(self.handlers(), before)
+        finally:
+            B.HANDLER_TIMEOUT_S = old
+            for s in socks:
+                s.close()
+            srv.shutdown()
+            srv.server_close()
+
+    def test_a_client_that_closes_leaves_nothing_behind(self):
+        api = B.API({"state": lambda: {}, "thinking": mock_thinking()})
+        srv = api.serve(port=0)
+        try:
+            before = self.handlers()
+            for _ in range(20):
+                with urllib.request.urlopen(
+                        f"http://127.0.0.1:{srv.server_address[1]}/health",
+                        timeout=5) as r:
+                    r.read()
+            deadline = time.time() + 5
+            while self.handlers() > before and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(self.handlers(), before)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+def mock_thinking():
+    return B.Thinking(chain())
 
 
 if __name__ == "__main__":

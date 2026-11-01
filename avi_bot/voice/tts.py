@@ -32,6 +32,7 @@ import time
 
 SAMPLE_RATE = 24000          # matches beeps.py, so one output path serves both
 MAX_RTF = 1.0                # above this a backend cannot keep up with speech
+RTF_KEEP = 50                # recent sentences the speed average is over
 
 
 class Spoken:
@@ -251,7 +252,9 @@ class Voice:
         if self.robotic and samples:
             samples = ring_modulate(samples, rate)
         spoken = Spoken(samples, rate, took, backend.name, text)
-        self.rtf_seen.setdefault(backend.name, []).append(spoken.rtf)
+        seen = self.rtf_seen.setdefault(backend.name, [])
+        seen.append(spoken.rtf)
+        del seen[:-RTF_KEEP]
         return spoken
 
     def stream(self, text, max_words=20):

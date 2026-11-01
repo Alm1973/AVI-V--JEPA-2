@@ -21,6 +21,12 @@ class Dispatch(unittest.TestCase):
     def setUp(self):
         self.reg = registry.Registry()
 
+    def test_the_record_of_calls_is_bounded(self):
+        self.reg.register("get_time", lambda: "Quarter past nine.")
+        for _ in range(registry.CALLS_KEEP + 50):
+            self.reg.run("get_time")
+        self.assertEqual(len(self.reg.calls), registry.CALLS_KEEP)
+
     def test_a_registered_skill_runs(self):
         self.reg.register("get_time", lambda: "Quarter past nine.")
         r = self.reg.run("get_time")
