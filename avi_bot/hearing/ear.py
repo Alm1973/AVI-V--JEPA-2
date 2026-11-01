@@ -43,8 +43,13 @@ START_FRAMES = 2             # loud frames in a row that start speech
 MIN_VOICED_S = 0.25          # shorter is a click or a cough
 END_SILENCE_S = 0.8
 MAX_S = 8.0
-MIN_SPEECH_RMS = 300.0       # int16 units; a floor under the adaptive one
+# int16 units; a floor under the adaptive one. It was 300, set for the ReSpeaker. On the
+# laptop mic his normal voice peaks around 1100-2600 over a noise floor of about 35, so
+# its RMS rarely reached 300 and whole sentences were never noticed (2026-11-01).
+MIN_SPEECH_RMS = 90.0
 SPEECH_OVER_FLOOR = 3.0
+TARGET_PEAK = 0.5            # what a utterance is scaled to before transcribing
+MAX_GAIN = 12.0
 SPOT_S = 3.0                 # the wake word is in the first seconds
 AWAKE_S = 6.0                # after a bare "hey AVI", the command window
 FOLLOW_S = 10.0              # after AVI speaks, his reply needs no wake word
@@ -266,9 +271,13 @@ def load_asr(model=ASR_MODEL, hint=None):
 
     def transcribe(samples, rate=RATE):
         audio = np.asarray(samples, dtype=np.float32) / 32768.0
+        # A quiet mic gives Whisper little to go on. Bring speech up, within reason.
+        peak = float(np.abs(audio).max()) if audio.size else 0.0
+        if peak > 0.0:
+            audio = audio * min(TARGET_PEAK / peak, MAX_GAIN)
         segments, _ = m.transcribe(audio, language="en", beam_size=1,
                                    vad_filter=True, hotwords=hint,
                                    condition_on_previous_text=False)
         return " ".join(s.text.strip() for s in segments
-                        if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
+                        if s.no_speech_prob < 0.6 and s.avg_logprob > -1.5).strip()
     return transcribe
