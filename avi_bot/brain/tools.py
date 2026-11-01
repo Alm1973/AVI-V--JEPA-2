@@ -92,7 +92,8 @@ TOOLS = [
                      "AVI has seen (it searches the desk if unknown).",
           {"target": {"type": "string", "maxLength": 40}}, ["target"]),
     _tool("aim_camera", "Point the camera in a direction, degrees: azimuth right of centre "
-                        "and elevation above level. Your digital twin works out a safe pose.",
+                        "and elevation above level. Your digital twin works out a safe pose, but "
+                        "elevation can be off by 15-20 degrees, so check with look.",
           {"azimuth": {"type": "number"}, "elevation": {"type": "number"}}, ["elevation"]),
     _tool("try_pose", "Try a pose on your digital twin, without moving: would it hit the "
                       "desk or itself, and where would the camera look?",
