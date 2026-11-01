@@ -428,9 +428,19 @@ lens_height_m = 0.344
 # AVI's 3D self-model (avi_bot/motion/body.py). Lengths are PRIORS, not
 # measured: the fit anchors them to the [horizon] ruler numbers at TALL.
 measured = false
-base_height_m = 0.10
-upper_arm_m = 0.15
-lens_m = 0.06
+# From a 3D scan of the arm at ATTENTIVE (2026-11-01). Proportions read off a side render,
+# axle to axle, and scaled so the lens at TALL is at the ruler's 34.4 cm. The scan may be
+# AI-reconstructed and one view was read by eye, so trust these to a few cm until an axle
+# is measured with a ruler. The old fit got a 24 cm forearm and put REST 6 cm below the
+# desk. Elbow straight is near 81, not -15, and the lens sits up and forward of the wrist,
+# not along the optical axis. The ruler's 25 cm "out from the base" doesn't fit this arm
+# and isn't used. Where the camera looks still comes from [horizon].
+base_height_m = 0.085
+upper_arm_m = 0.108
+forearm_m = 0.079
+lens_m = 0.077
+elbow_straight = 81.0
+lens_tilt_deg = -61.0
 upright = 90.0
 # MEASURED 2026-10-09 ~08:05 by POST /babble at ATTENTIVE (32 single-joint
 # moves of 3-6 deg, out and back, daylight), as picture slide per degree,

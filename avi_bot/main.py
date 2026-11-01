@@ -542,7 +542,9 @@ class Avi:
         here = dict(self.arm.snapshot())
         body = body_mod.load()
         stage = None
-        if body is not None and not body.safe(here):
+        folded = all(abs(here.get(j, 0.0) - v) < 15.0
+                     for j, v in poses_mod.get_pose("REST").items())
+        if folded or (body is not None and not body.safe(here)):
             # Folded (REST) or a shape the body model does not describe:
             # dance from where it looks at him instead.
             stage = poses_mod.get_pose(poses_mod.OBSERVE_POSE)

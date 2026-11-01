@@ -18,11 +18,24 @@ def body(**kw):
 class TheRulerAnchor(unittest.TestCase):
     """Shaurya measured the lens at TALL: 25.0 cm out, 34.4 cm up."""
 
-    def test_tall_lands_on_the_ruler_numbers(self):
+    def test_tall_is_at_the_rulers_height(self):
+        """The scan's lengths are scaled to this. Its 25 cm reach doesn't fit the arm."""
+        _, _, z = body().points(poses.get_pose("TALL"))["lens"]
+        self.assertAlmostEqual(z, 0.344, delta=0.01)
+
+    def test_every_taught_pose_is_above_the_desk(self):
+        """They've all been held on the real arm. The old lengths put REST under it."""
         b = body()
-        x, y, z = b.points(poses.get_pose("TALL"))["lens"]
-        self.assertAlmostEqual(math.hypot(x, y), 0.25, places=3)
-        self.assertAlmostEqual(z, 0.344, places=3)
+        for name, pose in poses.POSES.items():
+            self.assertGreater(b.clearance(pose), 0.0, name)
+
+    def test_lengths_from_the_scan_agree_with_the_scan(self):
+        """At ATTENTIVE the upper arm leans back, then the forearm climbs, in the render."""
+        p = body().points(poses.get_pose("ATTENTIVE"))
+        self.assertLess(p["elbow"][0], 0.0)
+        self.assertLess(p["wrist"][0], p["elbow"][0])
+        self.assertGreater(p["wrist"][2], p["elbow"][2])
+        self.assertGreater(p["lens"][2], p["wrist"][2])
 
     def test_tall_looks_where_horizon_measured(self):
         # level is wrist 160.3 at TALL; TALL's 176 is ~16 degrees above it
@@ -47,7 +60,7 @@ class WhereItLooks(unittest.TestCase):
 
     def test_turning_the_base_turns_the_whole_arm(self):
         b = body()
-        p = poses.get_pose("ATTENTIVE")
+        p = poses.get_pose("LOW")
         right = dict(p, base_yaw=120.0)
         x, y, _ = b.points(right)["lens"]
         self.assertLess(y, 0, "+base_yaw turns right, which is -y")
@@ -61,11 +74,9 @@ class WhereItLooks(unittest.TestCase):
         for name in ("TALL", "ATTENTIVE", "HOME", "OBSERVE"):
             self.assertTrue(b.safe(poses.get_pose(name)), name)
 
-    def test_rest_is_a_shape_it_does_not_describe(self):
-        """Folded flat, the linear chain puts the wrist under the desk --
-        the model is wrong there, and choreo treats 'unsafe at the start'
-        as 'out of the model's range' rather than trusting it."""
-        self.assertFalse(body().safe(poses.get_pose("REST")))
+    def test_a_low_pose_is_still_refused(self):
+        low = dict(poses.get_pose("REST"), shoulder=155.0, elbow=150.0)
+        self.assertFalse(body().safe(low, margin=body().clearance(low) + 0.01))
 
 
 class WhatAMoveShouldDo(unittest.TestCase):

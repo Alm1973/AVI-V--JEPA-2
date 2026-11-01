@@ -78,7 +78,9 @@ class Body:
     def __init__(self, base_height_m, upper_arm_m, forearm_m, lens_m,
                  elbow_straight, wrist_mount, upright=90.0, centre_yaw=90.0,
                  yaw_gain=0.95, shoulder_gain=1.0, elbow_gain=1.0,
-                 wrist_gain=1.03, measured=False, reach_judged=False):
+                 wrist_gain=1.03, measured=False, reach_judged=False,
+                 lens_tilt_deg=0.0):
+        self.lens_tilt_deg = float(lens_tilt_deg)   # wrist-to-lens, against the optical axis
         self.base_height_m = float(base_height_m)
         self.upper_arm_m = float(upper_arm_m)
         self.forearm_m = float(forearm_m)
@@ -146,6 +148,8 @@ class Body:
         if not h.get("measured") or not h.get("lens_height_m"):
             return None
         b = dict(DEFAULTS, **dict(raw.get("body", {})))
+        if "forearm_m" in b:
+            return cls.from_lengths(b, h)
         z = float(h["lens_height_m"])
         r = float(h.get("offset_over_height", 0.0)) * z
         return cls.fit(r, z, float(h["level_wrist"]),
@@ -159,6 +163,24 @@ class Body:
                        wrist_gain=float(h.get("wrist_gain", 1.03)),
                        measured=bool(b["measured"]),
                        reach_judged=bool(b.get("reach_judged", False)))
+
+    @classmethod
+    def from_lengths(cls, b, h):
+        """Lengths taken from the arm itself (the 3D scan). Only where the camera looks
+        is anchored, to the level [horizon] measured on the real arm at TALL."""
+        wrist_gain = float(h.get("wrist_gain", 1.03))
+        elbow_gain = float(b["elbow_gain"])
+        psi_u = float(b["shoulder_gain"]) * (TALL["shoulder"] - float(b["upright"]))
+        psi_f = psi_u + elbow_gain * (TALL["elbow"] - float(b["elbow_straight"]))
+        psi_c = 90.0 - wrist_gain * (TALL["wrist"] - float(h["level_wrist"]))
+        return cls(float(b["base_height_m"]), float(b["upper_arm_m"]), float(b["forearm_m"]),
+                   float(b["lens_m"]), float(b["elbow_straight"]),
+                   TALL["wrist"] - (psi_f - psi_c) / wrist_gain,
+                   upright=float(b["upright"]), yaw_gain=float(h.get("yaw_gain", 0.95)),
+                   shoulder_gain=float(b["shoulder_gain"]), elbow_gain=elbow_gain,
+                   wrist_gain=wrist_gain, measured=bool(b["measured"]),
+                   reach_judged=bool(b.get("reach_judged", False)),
+                   lens_tilt_deg=float(b.get("lens_tilt_deg", 0.0)))
 
     def to_dict(self):
         return {k: (round(v, 4) if isinstance(v, float) else v)
@@ -196,7 +218,7 @@ class Body:
         plane = [("base", 0.0, 0.0), ("shoulder", r, z)]
         for name, length, psi in (("elbow", self.upper_arm_m, psi_u),
                                   ("wrist", self.forearm_m, psi_f),
-                                  ("lens", self.lens_m, psi_c)):
+                                  ("lens", self.lens_m, psi_c + self.lens_tilt_deg)):
             dr, dz = _dir(psi)
             r, z = r + length * dr, z + length * dz
             plane.append((name, r, z))
