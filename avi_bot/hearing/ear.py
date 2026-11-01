@@ -42,7 +42,7 @@ FRAME = 1280                 # 80 ms
 PREROLL_S = 0.4
 START_FRAMES = 2             # loud frames in a row that start speech
 MIN_VOICED_S = 0.25          # shorter is a click or a cough
-END_SILENCE_S = 0.8
+END_SILENCE_S = 0.55
 MAX_S = 8.0
 # int16 units; a floor under the adaptive one. It was 300, set for the ReSpeaker. On the
 # laptop mic his normal voice peaks around 1100-2600 over a noise floor of about 35, so

@@ -21,7 +21,7 @@ sys.path.insert(0, str(HOME))
 import outcomes as outcomes_mod                       # noqa: E402
 import state as state_mod                             # noqa: E402
 import tools as tools_mod                             # noqa: E402
-from body import MODELS, Body, BodyError              # noqa: E402,F401
+from body import FAST, MODELS, Body, BodyError        # noqa: E402,F401
 from connectors import Connectors                     # noqa: E402
 from learn import helps, reflect as reflect_mod       # noqa: E402
 from memory import Memory                             # noqa: E402
@@ -338,8 +338,10 @@ class Mind:
         self.waited = False
         acted, steps, ended, retries, said_any = False, 0, "done", 0, False
         schemas = tools_mod.CORE
+        waiting = any(e["kind"] == "reply" for e in woke_for)
         while True:
-            reply = self.body.model(self.trim(messages), schemas)
+            reply = self.body.model(self.trim(messages), schemas,
+                                    prefer=MODELS if schemas is tools_mod.SCHEMAS or not waiting else FAST)
             steps += 1
             if "error" in reply:
                 why = str(reply.get("why") or "")

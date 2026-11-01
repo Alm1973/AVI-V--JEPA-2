@@ -83,7 +83,8 @@ class FakeBody:
     def vectors(self, kind, since=0.0, limit=500):
         return []
 
-    def model(self, messages, tools=None):
+    def model(self, messages, tools=None, prefer=None):
+        self.prefers = getattr(self, "prefers", []) + [prefer]
         self.seen.append(json.loads(json.dumps(messages)))
         return self.replies.pop(0) if self.replies else _text("nothing to do")
 
@@ -149,7 +150,7 @@ class Thinking(Base):
         m = self.mind([_calls(("wait", {"minutes": 5}))])
         seen = []
         model = self.body.model
-        self.body.model = lambda msgs, tools=None: (seen.append(tools), model(msgs, tools))[1]
+        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
         m.tick()
         self.assertEqual(seen, [tools_mod.CORE])
 
@@ -157,7 +158,7 @@ class Thinking(Base):
         m = self.mind([_calls(("workshop", {})), _calls(("wait", {"minutes": 5}))])
         seen = []
         model = self.body.model
-        self.body.model = lambda msgs, tools=None: (seen.append(tools), model(msgs, tools))[1]
+        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
         m.tick()
         self.assertEqual(seen, [tools_mod.CORE, tools_mod.SCHEMAS])
 
@@ -379,6 +380,16 @@ class Thinking(Base):
         self.body.replies.extend([_calls(("say", {"text": "Good.", "keep_going": True})), _text("All done.")])
         m.tick()
         self.assertEqual(self.body.said, ["Good."])
+
+    def test_when_he_is_waiting_it_uses_the_fastest_model(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.tick()
+        self.assertEqual(self.body.prefers[-1], mind_mod.MODELS)
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "hi"}})
+        self.body.replies.append(_calls(("workshop", {})))
+        self.body.replies.append(_calls(("wait", {"minutes": 5})))
+        m.tick()
+        self.assertEqual(self.body.prefers[-2:], [mind_mod.FAST, mind_mod.MODELS])
 
     def test_it_can_keep_going_after_speaking(self):
         m = self.mind([_calls(("say", {"text": "one", "keep_going": True})),
