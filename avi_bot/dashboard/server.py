@@ -1342,6 +1342,17 @@ class Arm:
         finally:
             self.room_lock.release()
 
+    def learn_twin(self):
+        """Learn what it can reach on the digital twin. Moves nothing (motion/twin.py)."""
+        from avi_bot.motion import twin as twin_mod
+        try:
+            out = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "twin-map.npy")
+            table = twin_mod.learn(self.config.soft_limits, out)
+            if table is not None:
+                self.note(f"twin: knows {int(table[:, 6].sum())} safe poses out of {len(table)}")
+        except Exception as exc:
+            self.note(f"twin: {exc!r}")
+
     def room_loop(self, deadline, period=600.0):
         """Once a day, while he's away and nothing is moving."""
         self.room_fitted = room_mod.load_fitted(self.room_paths()[1])
@@ -5211,6 +5222,7 @@ def main():
                      name="latents", daemon=True).start()
     threading.Thread(target=arm.room_loop, args=(deadline,),
                      name="room", daemon=True).start()
+    threading.Thread(target=arm.learn_twin, name="twin-learn", daemon=True).start()
     threading.Thread(target=arm.seat_loop, args=(deadline,),
                      name="seat", daemon=True).start()
     threading.Thread(target=arm.selfcheck_loop, args=(latest, deadline),

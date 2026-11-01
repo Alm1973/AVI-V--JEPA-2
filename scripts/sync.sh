@@ -54,7 +54,7 @@ add_tree() {
     rel="${f#../$src/}"
     echo "put \"$(cd .. && pwd)/${f#../}\" \"avi/$dest/$rel\"" >> "$BATCH"
     printf '%s\t%s\n' "avi/$dest/$rel" "$(wc -c < "$f" | tr -d ' ')" >> "$MANIFEST"
-  done < <(find "../$src" -type f \( -name '*.py' -o -name '*.toml' -o -name '*.md' -o -name '*.ino' \) ! -path '*__pycache__*' | sort)
+  done < <(find "../$src" -type f \( -name '*.py' -o -name '*.toml' -o -name '*.md' -o -name '*.ino' -o -name '*.npz' \) ! -path '*__pycache__*' | sort)
 }
 
 add_dir "avi"

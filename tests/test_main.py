@@ -236,6 +236,7 @@ class FreeMotion(unittest.TestCase):
         self.assertFalse((self.run_call("move_joints", shoulder=70).data or {}).get("too_low"))
 
     def test_move_joints_is_clamped_by_the_arm(self):
+        self.avi._twin = lambda: None    # the arm's clamp, not the twin's veto
         self.run_call("move_joints", wrist=5)
         self.assertEqual(self.arm.pose["wrist"], 20.0)
 

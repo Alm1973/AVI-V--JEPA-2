@@ -167,6 +167,8 @@ class Avi:
             "play_emotion": self._play,
             "nudge": self._nudge,
             "move_joints": self._move_joints,
+            "aim_camera": self._aim_camera,
+            "try_pose": self._try_pose,
             "motion_sequence": self._sequence,
             "perform": self._perform,
             "go_to_pose": self._go_to_pose,
@@ -396,15 +398,68 @@ class Avi:
                       "degrees": round(abs(target - start), 1),
                       "steps": steps, "verdict": _combined(verdicts)}
 
-    def _too_low(self, target):
-        """Words if this pose would bring the arm down onto the desk, by the 3D body
-        model. Joint limits alone don't know where the desk is. A pose that's low but
-        higher than where the arm already is stays allowed, so it can always climb out."""
+    def _twin(self):
+        """The digital twin (motion/twin.py), or None. A missing one is never in the way."""
+        try:
+            from avi_bot.motion import twin as twin_mod
+            return twin_mod.load()
+        except Exception:
+            return None
+
+    def _try_pose(self, **joints):
+        twin = self._twin()
+        if twin is None:
+            return "I don't have my digital twin.", None
+        here = dict(self.arm.snapshot()) if self.arm is not None else {}
+        pose = {**poses_mod.get_pose("HOME"), **here,
+                **{j: float(v) for j, v in joints.items() if v is not None}}
+        got = twin.check(pose)
+        path = twin.check_path(here, pose) if here else None
+        return None, {"ok": got["ok"] and path is None, "why": (path or got)["why"],
+                      "desk_cm": round(got["desk_m"] * 100, 1), "self_cm": round(got["self_m"] * 100, 1),
+                      "camera_elevation": round(twin.body.elevation(pose), 1),
+                      "camera_azimuth": round(twin.body.azimuth(pose), 1), "moved": False}
+
+    def _aim_camera(self, elevation, azimuth=0.0):
+        import numpy as np
+        from pathlib import Path
+        from avi_bot.motion import twin as twin_mod
+        if self.arm is None:
+            return "I have no arm attached.", None
+        twin = self._twin()
+        table = None
+        if twin is not None:
+            path = Path(os.environ.get("USERPROFILE", ".")) / "avi-remote" / "twin-map.npy"
+            if path.exists():
+                table = np.load(path)
+            else:
+                table = twin.sweep(self.arm.config.soft_limits, step=20.0)
+        if table is None:
+            return "I don't have my digital twin.", None
+        pose = twin.aim(table, float(azimuth), float(elevation), near=dict(self.arm.snapshot()))
+        if pose is None:
+            return "I can't find a safe way to look there.", {"moved": {}}
+        got = pose.pop("elevation")
+        said, data = self._move_joints(**pose)
+        return said, dict(data or {}, aimed_elevation=round(got, 1), pose=pose)
+
+    def _too_low(self, target, start=None):
+        """Words if this move would hit the desk or the arm itself. Joint limits alone don't
+        know where the desk is. The twin checks the whole way there, with the arm's real
+        shape, and the line model stands in without it. A pose that's low but higher than
+        where the arm already is stays allowed, so it can always climb out."""
+        here = dict(start or self.arm.snapshot())
+        twin = self._twin()
+        if twin is not None:
+            try:
+                bad = twin.check_path(here, {**here, **target})
+                return f"I tried that on my twin and {bad['why']}, so I didn't move." if bad else None
+            except (KeyError, ValueError, TypeError):
+                pass
         from avi_bot.motion import body as body_mod
         body = body_mod.load()
         if body is None:
             return None
-        here = dict(self.arm.snapshot())
         pose = {**here, **target}
         low = body.clearance(pose)
         if body.safe(pose) or low >= body.clearance(here):
@@ -470,12 +525,13 @@ class Avi:
         holds = [min(3.0, max(0.1, float(st.get("hold_s") or 0.5)))
                  for st in steps]
         start = dict(self.arm.snapshot())
-        reached = {}
+        reached = dict(start)
         for st in steps:
-            reached.update({j: float(st[j]) for j in tools.JOINT_NAMES if st.get(j) is not None})
-            low = self._too_low(reached)
+            step = {j: float(st[j]) for j in tools.JOINT_NAMES if st.get(j) is not None}
+            low = self._too_low(step, start=reached)
             if low:
                 return low, {"steps": 0, "too_low": True}
+            reached.update(step)
         self._hold(sum(holds) + 30.0)
 
         def run():
@@ -557,10 +613,23 @@ class Avi:
             except Exception:
                 emotion, style = None, None
         try:
-            move, info = choreo.compose(moves, stage or here, config=config,
-                                        body=body, scale=scale,
-                                        name=f"perform {name}"[:40],
-                                        style=style)
+            twin = self._twin()
+            for _ in range(3):
+                move, info = choreo.compose(moves, stage or here, config=config,
+                                            body=body, scale=scale,
+                                            name=f"perform {name}"[:40],
+                                            style=style)
+                # Rehearse it on the twin first. A dance that would hit something gets
+                # smaller, the same way one that fell outside the joint limits does.
+                try:
+                    bad = twin.rehearse(stage or here, move) if twin is not None else None
+                except (KeyError, ValueError, TypeError):
+                    bad = None
+                if bad is None:
+                    break
+                scale *= 0.7
+            else:
+                return f"I rehearsed that and {bad['why']}, so I didn't do it.", {"missed": True}
         except ValueError as exc:
             return f"I can't do that one: {exc}.", {"missed": True}
         self._hold(info["seconds"] + 40.0)

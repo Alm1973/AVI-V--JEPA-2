@@ -91,6 +91,12 @@ TOOLS = [
     _tool("look_at", "Turn the camera to him ('me') or to a named object "
                      "AVI has seen (it searches the desk if unknown).",
           {"target": {"type": "string", "maxLength": 40}}, ["target"]),
+    _tool("aim_camera", "Point the camera in a direction, degrees: azimuth right of centre "
+                        "and elevation above level. Your digital twin works out a safe pose.",
+          {"azimuth": {"type": "number"}, "elevation": {"type": "number"}}, ["elevation"]),
+    _tool("try_pose", "Try a pose on your digital twin, without moving: would it hit the "
+                      "desk or itself, and where would the camera look?",
+          {j: {"type": "number", "minimum": 0, "maximum": 180} for j in JOINT_NAMES}),
     _tool("play_emotion", "Play one of the arm's built-in gestures.",
           {"name": {"type": "string", "enum": list(ARM_GESTURES)}},
           ["name"]),
