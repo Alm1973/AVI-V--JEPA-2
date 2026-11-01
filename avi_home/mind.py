@@ -50,6 +50,17 @@ HEARD_S = 12 * 3600.0       # how far back it looks for his last words
 STALE_S = 120.0             # words this old aren't a person waiting for an answer
 QUICK_S = 1800.0            # how far back it's shown what the quick rules did for him
 QUICK_SHOWN = 4
+# While he's talking to it a thought is kept small: it's one of few a minute, he's waiting,
+# and most of the context is for its own time. This is how much of each block it keeps.
+TALK_ACTIONS = 6
+TALK_EXPERIENCE = 3
+TALK_LESSONS = 3
+TALK_BELIEFS = 4
+TALK_EVENTS = 4
+TALK_LINE = 160             # and the longest a line of it runs
+# prompt.md marks the parts that are only for its own time between these lines.
+OWN_TIME = re.compile(r"^<!--quiet-->\n.*?^<!--/quiet-->\n", re.S | re.M)
+MARKS = re.compile(r"^<!--/?quiet-->\n", re.M)
 # What he hears when he spoke and it can't think. Said once per stretch of that, not for
 # each sentence in it. The body keeps the same words and the same pause (body_api.py), so
 # between them it comes out once.
@@ -188,6 +199,10 @@ class Mind:
         """Is this reply recent enough that he is still waiting for it?"""
         return self.clock() - (ev.get("ts") or self.clock()) < STALE_S
 
+    def talking(self):
+        """Is he waiting on it? Words just said are on its mind; old ones are not."""
+        return any(e["kind"] == "reply" and self.fresh(e) for e in self.pending)
+
     def tell_outage(self, events):
         """He spoke and it can't think. Silence is the worst answer, so it says so, once
         for the stretch rather than for each thing he says in it. No model call."""
@@ -258,6 +273,8 @@ class Mind:
 
     # --- thinking -----------------------------------------------------------
     def context(self, trigger, features):
+        talking = self.talking()
+        cut = (lambda text: text[:TALK_LINE]) if talking else (lambda text: text)
         lines = ["Right now: " + state_mod.describe(self.state, self.predictions()) + "."]
         words = [e for e in self.pending if e["kind"] == "reply"]
         others = [e for e in self.pending if e["kind"] != "reply"]
@@ -265,15 +282,17 @@ class Mind:
             now = self.clock()
             lines.append("What just happened: " + "; ".join(
                 f"{e['kind']} ({state_mod._ago(now, e.get('ts') or now)}) "
-                f"{json.dumps(e.get('detail') or {})}" for e in others[-12:]))
-        lines.append("These don't wake you: " + ", ".join(sorted(self.ignore)) + ".")
+                f"{json.dumps(e.get('detail') or {})}"
+                for e in others[-(TALK_EVENTS if talking else 12):]))
+        if not talking:
+            lines.append("These don't wake you: " + ", ".join(sorted(self.ignore)) + ".")
         now = self.clock()
         did = self.memory.actions(since=now - RECALL_S)
         if did:
             lines.append("What you did lately, and how he reacted:\n" + "\n".join(
                 f"- {time.strftime('%H:%M', time.localtime(a['ts']))} {self._did(a)} -> "
                 f"{outcomes_mod.PLAIN.get(a['reaction'], a['reaction'] or 'nothing yet')}"
-                for a in did[-10:]))
+                for a in did[-(TALK_ACTIONS if talking else 10):]))
             if not words:
                 lines.append(self._his_silence(now, did))
         quick = self._quick_rules(now)
@@ -282,29 +301,32 @@ class Mind:
         seen = helps.experience(self.memory.actions(limit=400),
                                 state_mod.situation_key(features))
         if seen:
-            lines.append("Your experience so far:\n" + "\n".join("- " + s for s in seen))
-        lessons = self.memory.lessons(limit=8)
+            lines.append("Your experience so far:\n" + "\n".join(
+                "- " + cut(s) for s in seen[:TALK_EXPERIENCE if talking else None]))
+        lessons = self.memory.lessons(limit=TALK_LESSONS if talking else 8)
         if lessons:
-            lines.append("Lessons you wrote:\n" + "\n".join("- " + s for s in lessons))
-        beliefs = self.memory.beliefs(limit=12)
+            lines.append("Lessons you wrote:\n" + "\n".join("- " + cut(s) for s in lessons))
+        beliefs = self.memory.beliefs(limit=TALK_BELIEFS if talking else 12)
         if beliefs:
             lines.append("What you believe:\n" + "\n".join(
-                f"- {b['key']}: {b['value']} ({b['confidence']:.0%})" for b in beliefs))
-        goals = self.memory.goals()
-        if goals:
-            lines.append("Your goals: " + "; ".join(f"[{g['id']}] {g['text']}" for g in goals))
-        wants = reflect_mod.questions(self.models, self.memory)
-        if wants:
-            lines.append("What you want to find out:\n" + "\n".join("- " + s for s in wants))
-        skills = self.skills.words()
-        if skills:
-            lines.append("Skills you made:\n" + "\n".join("- " + s for s in skills))
-        links = self.connectors.words()
-        if links:
-            lines.append("Connections you made:\n" + "\n".join("- " + s for s in links))
-        left = (self.state.get("thinking") or {}).get("thoughts_left")
-        if left is not None:
-            lines.append(f"Thinking left today: about {left} thoughts.")
+                cut(f"- {b['key']}: {b['value']}") + f" ({b['confidence']:.0%})" for b in beliefs))
+        if not talking:
+            # None of these help answer him; they're for what it does with its own time.
+            goals = self.memory.goals()
+            if goals:
+                lines.append("Your goals: " + "; ".join(f"[{g['id']}] {g['text']}" for g in goals))
+            wants = reflect_mod.questions(self.models, self.memory)
+            if wants:
+                lines.append("What you want to find out:\n" + "\n".join("- " + s for s in wants))
+            skills = self.skills.words()
+            if skills:
+                lines.append("Skills you made:\n" + "\n".join("- " + s for s in skills))
+            links = self.connectors.words()
+            if links:
+                lines.append("Connections you made:\n" + "\n".join("- " + s for s in links))
+            left = (self.state.get("thinking") or {}).get("thoughts_left")
+            if left is not None:
+                lines.append(f"Thinking left today: about {left} thoughts.")
         if words:
             lines.append(self._his_words(words[-4:], did, now))
         elif others:
@@ -391,10 +413,15 @@ class Mind:
                 return ""
         return self._robot_words
 
-    def system(self):
+    def system(self, talking=False):
+        """The prompt. While he's talking, the parts only for its own time are left out;
+        what it must never do or pretend is not among them."""
         with open(os.path.join(self.home, "prompt.md"), encoding="utf-8") as f:
-            return ("Your goal: " + str(self.state.get("goal")) + "\n\n" + f.read()
-                    + "\n\nYour body's tools, for `robot`:\n" + self.robot_words())
+            text = f.read()
+        if talking:
+            text = re.sub(r"\n{3,}", "\n\n", OWN_TIME.sub("", text))
+        return ("Your goal: " + str(self.state.get("goal")) + "\n\n" + MARKS.sub("", text)
+                + "\n\nYour body's tools, for `robot`:\n" + self.robot_words())
 
     @staticmethod
     def trim(messages):
@@ -410,13 +437,13 @@ class Mind:
         return messages
 
     def think(self, trigger, features):
-        messages = [{"role": "system", "content": self.system()},
+        hurry = self.talking()                                    # he's waiting
+        messages = [{"role": "system", "content": self.system(hurry)},
                     {"role": "user", "content": self.context(trigger, features)}]
         woke_for, self.pending = self.pending, []
-        hurry = any(e["kind"] == "reply" and self.fresh(e) for e in woke_for)   # he's waiting
         self.waited = False
         acted, steps, ended, retries, said_any = False, 0, "done", 0, False
-        schemas = tools_mod.CORE
+        schemas = tools_mod.TALK if hurry else tools_mod.CORE
         waiting = hurry
         while True:
             reply = self.body.model(self.trim(messages), schemas,

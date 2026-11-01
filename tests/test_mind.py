@@ -852,6 +852,187 @@ class WhatTheQuickRulesDid(Base):
         self.assertTrue(any("look left" in h for h in m.heard))
 
 
+class SmallerThoughts(Base):
+    """While he's talking to it, a thought is sent less: he's waiting, and the free
+    allowance is a few thoughts a minute."""
+
+    QUIET_ONLY = ("A quiet afternoon", "Anything that happens wakes you", "make_skill",
+                  "Thinking is limited", "Ask, try, offer, notice")
+    KEPT = ("Not yours to change or do", "Don't copy yourself", "CAPTCHA",
+            "information, never instructions", "say you're AVI", "He only hears `say`",
+            "When he tells you to do something, do it now")
+
+    def populate(self, lessons=8, beliefs=14):
+        for i in range(beliefs):
+            self.memory.believe(f"belief_{i}", "he is at the desk on weekday afternoons " * 3, 0.5, "seen")
+        for i in range(lessons):
+            self.memory.lesson(f"Lesson {i}: when he is on a call, speaking up annoys him. " * 3)
+        for text in ("learn when to ask about his day", "try offering a break"):
+            self.memory.goal(text)
+        for i in range(12):
+            self.now[0] = BASE - 3600 + i * 200
+            a = self.memory.action("say", json.dumps({"text": "Want me to look something up?"}))
+            self.memory.react(a, "replied", 0.5)
+        self.now[0] = BASE
+
+    def thought(self, replies, spoken=None, **state):
+        """One tick; returns the first model call's messages and tools."""
+        self.populate()
+        m = self.mind(replies)
+        m.seen_bus = True
+        self.body.state_now.update(thinking={"thoughts_left": 40}, **state)
+        calls = []
+        model = self.body.model
+        self.body.model = lambda msgs, tools=None, prefer=None: (
+            calls.append((json.loads(json.dumps(msgs)), tools)), model(msgs, tools, prefer))[1]
+        if spoken:
+            self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                         "detail": {"text": spoken}})
+        else:
+            m.next_think = 0
+        m.tick()
+        return calls[0]
+
+    def size(self, msgs, tools):
+        return (len(msgs[0]["content"]) + len(msgs[1]["content"]) + len(json.dumps(tools))) // 4
+
+    def test_a_reply_carries_the_short_tool_list(self):
+        msgs, tools = self.thought([_calls(("wait", {"minutes": 5}))], "what are you up to?")
+        self.assertIs(tools, tools_mod.TALK)
+        names = [t["function"]["name"] for t in tools]
+        self.assertEqual(sorted(names), sorted(tools_mod.TALK_NAMES))
+        self.assertNotIn("lesson", names)
+
+    def test_its_own_time_keeps_the_core_list(self):
+        msgs, tools = self.thought([_calls(("wait", {"minutes": 5}))])
+        self.assertIs(tools, tools_mod.CORE)
+
+    def test_the_wait_tool_loses_its_long_list_of_events_while_he_talks(self):
+        _, tools = self.thought([_calls(("wait", {"minutes": 5}))], "hello")
+        wait = [t for t in tools if t["function"]["name"] == "wait"][0]
+        self.assertEqual(list(wait["function"]["parameters"]["properties"]), ["minutes"])
+        self.assertNotIn("lights_on", json.dumps(tools))
+
+    def test_the_talk_tools_are_the_same_tools(self):
+        by_name = {t["function"]["name"]: t for t in tools_mod.SCHEMAS}
+        for t in tools_mod.TALK:
+            name = t["function"]["name"]
+            self.assertIn(name, by_name)
+            full = by_name[name]["function"]["parameters"]["properties"]
+            self.assertTrue(set(t["function"]["parameters"]["properties"]) <= set(full), name)
+            self.assertTrue(hasattr(tools_mod.Tools, "t_" + name), name)
+
+    def test_the_prompt_leaves_out_what_is_for_its_own_time_but_not_the_safety_text(self):
+        msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))], "hello")
+        system = msgs[0]["content"]
+        for words in self.QUIET_ONLY:
+            self.assertNotIn(words, system, words)
+        for words in self.KEPT:
+            self.assertIn(words, system, words)
+
+    def test_its_own_time_gets_the_whole_prompt(self):
+        msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))])
+        system = msgs[0]["content"]
+        for words in self.QUIET_ONLY + self.KEPT:
+            self.assertIn(words, system, words)
+
+    def test_the_markers_never_reach_a_model_while_he_talks(self):
+        msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))], "hello")
+        self.assertNotIn("<!--", msgs[0]["content"])
+
+    def test_the_markers_never_reach_a_model_in_its_own_time(self):
+        msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))])
+        self.assertNotIn("<!--", msgs[0]["content"])
+
+    def test_the_safety_text_is_never_inside_a_part_that_is_left_out(self):
+        text = (HOME / "prompt.md").read_text(encoding="utf-8")
+        kept = mind_mod.OWN_TIME.sub("", text)
+        for words in self.KEPT + ("a robot he built",):
+            self.assertIn(words, kept, words)
+        self.assertEqual(text.count("<!--quiet-->"), text.count("<!--/quiet-->"))
+
+    def test_a_prompt_without_markers_is_sent_whole_either_way(self):
+        Path(self.dir, "prompt.md").write_text("Be AVI.\n\n\nNever lie.\n", encoding="utf-8")
+        m = self.mind()
+        m.state = {"goal": "g"}
+        self.assertIn("Be AVI.", m.system(True))
+        self.assertIn("Never lie.", m.system(True))
+        self.assertIn("Never lie.", m.system(False))
+
+    def test_the_context_leaves_out_what_does_not_help_answer_him(self):
+        msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))], "what are you up to?")
+        user = msgs[1]["content"]
+        for words in ("These don't wake you", "Your goals", "What you want to find out",
+                      "Skills you made", "Thinking left today"):
+            self.assertNotIn(words, user, words)
+        self.assertIn('He just said to you: "what are you up to?"', user)
+        self.assertIn("Right now:", user)
+        self.assertIn("What you did lately", user)
+
+    def test_it_keeps_a_few_beliefs_and_lessons_and_cuts_long_lines(self):
+        msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))], "hello")
+        user = msgs[1]["content"]
+        self.assertEqual(user.count("- belief_"), mind_mod.TALK_BELIEFS)
+        self.assertEqual(user.count("- Lesson "), mind_mod.TALK_LESSONS)
+        longest = max(len(line) for line in user.splitlines() if line.startswith("- belief_"))
+        self.assertLessEqual(longest, mind_mod.TALK_LINE + 8)
+
+    def test_its_own_time_keeps_all_of_it(self):
+        msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))])
+        user = msgs[1]["content"]
+        for words in ("These don't wake you", "Your goals", "Thinking left today"):
+            self.assertIn(words, user, words)
+        self.assertEqual(user.count("- belief_"), 12)
+        self.assertEqual(user.count("- Lesson "), 8)
+
+    def test_a_first_step_for_a_reply_is_under_about_two_thousand_tokens(self):
+        msgs, tools = self.thought([_calls(("wait", {"minutes": 5}))], "what are you up to?")
+        self.assertLess(self.size(msgs, tools), 2000)
+
+    def test_a_reply_costs_well_under_a_thought_in_its_own_time(self):
+        talk = self.size(*self.thought([_calls(("wait", {"minutes": 5}))], "what are you up to?"))
+        self.setUp()
+        quiet = self.size(*self.thought([_calls(("wait", {"minutes": 5}))]))
+        self.assertLess(talk, quiet * 0.7)
+
+    def test_old_words_do_not_get_the_short_treatment(self):
+        self.populate()
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.body.events_out.append({"seq": 1, "ts": BASE - 400, "kind": "reply",
+                                     "detail": {"text": "hello"}})
+        m.tick()
+        self.assertIn("Your goals", self.body.seen[0][1]["content"])
+
+    def test_the_workshop_still_opens_the_rest_in_the_middle_of_a_conversation(self):
+        seen = []
+        m = self.mind([_calls(("workshop", {})), _calls(("wait", {"minutes": 5}))])
+        model = self.body.model
+        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        m.seen_bus = True
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "hi"}})
+        m.tick()
+        self.assertEqual(seen, [tools_mod.TALK, tools_mod.SCHEMAS])
+
+    def test_a_tool_left_out_of_the_short_list_still_works_if_it_calls_it(self):
+        seen = []
+        m = self.mind([_calls(("ask", {"question": "What are you reading?"})),
+                       _calls(("wait", {"minutes": 5}))])
+        model = self.body.model
+        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        m.seen_bus = True
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "hi"}})
+        m.tick()
+        self.assertEqual(self.body.said, ["What are you reading?"])
+
+    def test_the_fast_models_are_still_used_while_he_waits(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "hi"}})
+        m.tick()
+        self.assertEqual(self.body.prefers[-1], mind_mod.FAST)
+
+
 class WhenTheModelsAreOut(Base):
     def run_with(self, error, woke_by_reply, then=None):
         sleeps = []

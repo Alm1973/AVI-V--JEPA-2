@@ -112,6 +112,29 @@ SCHEMAS = [
 # 1,700 tokens a thought, and a free day is only about 50 thoughts per 200,000 tokens.
 CORE_NAMES = ("say", "ask", "wait", "robot", "look", "remember", "lesson", "workshop")
 CORE = [s for s in SCHEMAS if s["function"]["name"] in CORE_NAMES]
+# While he's talking to it, a thought is sent fewer tools, said shorter: the same tools,
+# without the ones for its own time, and `wait` without its list of events. Every
+# thought is a slice of a small free allowance, and he's waiting.
+TALK_NAMES = ("say", "wait", "robot", "look", "remember", "workshop")
+TALK_WORDS = {
+    "say": "Say it out loud, or ask him something. That ends this thought; set keep_going "
+           "if you do more right away.",
+    "wait": "Do nothing for now. Say when to think again.",
+    "workshop": "Open your other tools (shell, python, files, web, email, skills, goals) for "
+                "the rest of this thought.",
+}
+
+
+def _talk(schema):
+    f = schema["function"]
+    props = {k: v for k, v in f["parameters"]["properties"].items()
+             if f["name"] != "wait" or k == "minutes"}
+    return {"type": "function", "function": {
+        "name": f["name"], "description": TALK_WORDS.get(f["name"], f["description"]),
+        "parameters": dict(f["parameters"], properties=props)}}
+
+
+TALK = [_talk(s) for s in SCHEMAS if s["function"]["name"] in TALK_NAMES]
 SPOKEN = ("say", "ask")
 # Tools that reach him or the world: reactions to these are experience.
 ACTIONS = SPOKEN + ("robot", "screen_act", "email_send")
