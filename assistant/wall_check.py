@@ -84,23 +84,35 @@ def checks(profile):
 
 
 def devices():
-    """What this account can open. Windows may allow these for every account."""
+    """What this account really gets from them. Windows can let a blocked app open a
+    device and hand it black frames or silence, so opening alone proves nothing. Only
+    how much the signal varies is measured. Nothing is kept."""
     try:
         import cv2
         cam = cv2.VideoCapture(0, cv2.CAP_DSHOW)
-        got = bool(cam.isOpened() and cam.read()[0])
+        spread = 0.0
+        for _ in range(8):
+            ok, frame = cam.read()
+            if ok and frame is not None:
+                spread = max(spread, float(frame.std()))
         cam.release()
-        yield "can't open the camera", not got
+        del frame
+        print(f"INFO  camera picture varies by {spread:.1f}")
+        yield "gets no picture from the camera", spread < 1.0
     except ImportError:
         print("SKIP  camera: no cv2 here (it could install one)")
     try:
         import sounddevice as sd
+        peak = 0
         try:
             with sd.InputStream(samplerate=16000, channels=1, dtype="int16") as s:
-                s.read(800)
-            yield "can't open the microphone", False
-        except Exception:
-            yield "can't open the microphone", True
+                got, _ = s.read(8000)
+            peak = int(abs(got).max())
+            del got
+        except Exception as exc:
+            print(f"INFO  microphone refused: {type(exc).__name__}")
+        print(f"INFO  microphone loudest sample {peak}")
+        yield "gets no sound from the microphone", peak < 5
     except (ImportError, OSError):
         print("SKIP  microphone: no sounddevice here (it could install one)")
 
