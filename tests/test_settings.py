@@ -34,6 +34,39 @@ class Survives(unittest.TestCase):
         self.assertEqual(settings.load(self.p), {})
 
 
+class HearingDebug(unittest.TestCase):
+    """His words are kept only while he is deliberately testing."""
+
+    def setUp(self):
+        self.p = os.path.join(tempfile.mkdtemp(), "s.json")
+
+    def test_off_by_default(self):
+        self.assertFalse(settings.hearing_debug(self.p, now=100.0))
+
+    def test_on_for_fifteen_minutes_then_off_by_itself(self):
+        settings.set_hearing_debug(self.p, True, now=100.0)
+        self.assertTrue(settings.hearing_debug(self.p, now=100.0 + 899))
+        self.assertFalse(settings.hearing_debug(self.p, now=100.0 + 901))
+        self.assertIs(settings.load(self.p)["hearing_debug"], False)
+        self.assertFalse(settings.hearing_debug(self.p, now=100.0 + 10))
+
+    def test_turned_off_by_hand(self):
+        settings.set_hearing_debug(self.p, True, now=100.0)
+        settings.set_hearing_debug(self.p, False, now=101.0)
+        self.assertFalse(settings.hearing_debug(self.p, now=102.0))
+
+    def test_a_plain_true_in_the_file_still_expires(self):
+        settings.save(self.p, "hearing_debug", True)
+        self.assertTrue(settings.hearing_debug(self.p, now=500.0))
+        self.assertTrue(settings.hearing_debug(self.p, now=500.0 + 899))
+        self.assertFalse(settings.hearing_debug(self.p, now=500.0 + 901))
+
+    def test_junk_in_the_file_is_off(self):
+        for junk in ("yes", [], {}, None, 0, -5):
+            settings.save(self.p, "hearing_debug", junk)
+            self.assertFalse(settings.hearing_debug(self.p, now=100.0), junk)
+
+
 class TheDashboardUsesIt(unittest.TestCase):
     def test_server_restores_and_saves_latents(self):
         src = (Path(__file__).resolve().parents[1]
@@ -41,6 +74,18 @@ class TheDashboardUsesIt(unittest.TestCase):
         self.assertIn('settings_mod.load(settings_mod.path()).get("latents")',
                       src)
         self.assertIn('settings_mod.save(settings_mod.path(), "latents"', src)
+
+    def test_server_wires_the_hearing_windows_and_test_mode(self):
+        # server.py needs the MSI's modules to import, so this reads the source
+        src = (Path(__file__).resolve().parents[1]
+               / "avi_bot/dashboard/server.py").read_text()
+        for want in ("settings_mod.hearing_debug(settings_mod.path())",
+                     "settings_mod.set_hearing_debug(",
+                     "said.put_nowait((utt, ear.last_began))",
+                     "hearing.hear(samples, began)",
+                     "host.ask(text)\n            # A move with no speech",
+                     "self.listener.speaking(on, self.speaker_padded_s)"):
+            self.assertIn(want, src)
 
 
 if __name__ == "__main__":

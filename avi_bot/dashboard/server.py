@@ -1102,11 +1102,15 @@ class Arm:
         if spk is None:
             return output_mod.winsound_play
         self.note(f"speaker: {sd.query_devices(spk)['name']} (device {spk})")
-        return output_mod.device_play(sd, spk)
+        play = output_mod.device_play(sd, spk)
+        self.speaker_padded_s = play.padded_s
+        return play
+
+    speaker_padded_s = 0.0
 
     def _sound(self, on):
         if self.listener is not None:
-            self.listener.speaking(on)
+            self.listener.speaking(on, self.speaker_padded_s)
         hearing = getattr(self, "hearing_now", None)
         if not on and hearing is not None:
             hearing.spoke()
@@ -1138,7 +1142,9 @@ class Arm:
             return
         self.listener = listener_mod.Listener()
         ear = ear_mod.Ear(self.listener)
-        hearing = self.hearing_now = ear_mod.Hearing(spot, careful)
+        hearing = self.hearing_now = ear_mod.Hearing(
+            spot, careful,
+            debug=lambda: settings_mod.hearing_debug(settings_mod.path()))
         channel = int(os.environ.get("AVI_MIC_CHANNEL", "0"))
         frames = queue.Queue(maxsize=250)       # 20 s of slack
         said = queue.Queue(maxsize=8)
@@ -1153,10 +1159,10 @@ class Arm:
             # One at a time: the CPU models must not pile up on each other.
             while time.time() < deadline:
                 try:
-                    samples = said.get(timeout=1.0)
+                    samples, began = said.get(timeout=1.0)
                 except queue.Empty:
                     continue
-                self._heard(hearing, samples)
+                self._heard(hearing, samples, began)
         threading.Thread(target=worker, daemon=True).start()
 
         ch = sd.query_devices(mic)["max_input_channels"]
@@ -1182,7 +1188,12 @@ class Arm:
                         "utterances": ear.utterances, "woke": hearing.woke,
                         "commands": self.hearing_commands,
                         "ignored": ear.ignored, "level": peak,
-                        "floor": round(ear.floor or 0)}
+                        "floor": round(ear.floor or 0),
+                        # misses, as counts only (scripts/mic_report.py)
+                        "blank": hearing.blank, "near": hearing.near,
+                        "rescued": hearing.rescued,
+                        "fillers": hearing.fillers, "cut": ear.cut,
+                        "clicks": ear.clicks}
                     if not on:
                         continue
                     utt = ear.feed(frame)
@@ -1190,7 +1201,7 @@ class Arm:
                         self.voices_at = time.time()
                     if utt is not None:
                         try:
-                            said.put_nowait(utt)
+                            said.put_nowait((utt, ear.last_began))
                         except queue.Full:
                             pass
         except Exception as exc:
@@ -1199,13 +1210,23 @@ class Arm:
 
     hearing_commands = 0
 
-    def _heard(self, hearing, samples):
+    def _heard(self, hearing, samples, began=None):
         t0 = time.time()
         try:
-            got = hearing.hear(samples)
+            got = hearing.hear(samples, began)
         except Exception as exc:
             self.note(f"hearing: transcription failed: {exc!r}")
             return
+        if hearing.trace:
+            # His words, so only while hearing_debug is on: off by default and
+            # off by itself 15 minutes after he turns it on (settings.py).
+            try:
+                log = os.path.join(os.path.dirname(settings_mod.path()),
+                                   "hearing-debug.log")
+                with open(log, "a", encoding="utf-8") as f:
+                    f.write(ear_mod.trace_line(hearing.trace))
+            except OSError:
+                pass
         if got is None:
             return
         kind, text = got
@@ -1242,6 +1263,9 @@ class Arm:
             return
         if host is not None:
             host.ask(text)
+            # A move with no speech ends no sound, so nothing else reopens
+            # the follow-up window (a sound's end does, for a spoken reply).
+            hearing.spoke()
 
     def avi_status(self):
         """Is AVI okay? For the line at the top of the page."""
@@ -2738,6 +2762,11 @@ def make_handler(st):
                     settings_mod.save(path, "listen", bool(body["listen"]))
                     arm.note("listening: "
                              + ("on" if body["listen"] else "off"))
+                if "hearing_debug" in body:
+                    settings_mod.set_hearing_debug(
+                        path, bool(body["hearing_debug"]))
+                    arm.note("hearing test log: " + (
+                        "on for 15 min" if body["hearing_debug"] else "off"))
                 self._json(settings_mod.load(path))
             elif self.path == "/resume":
                 arm.engine.release()

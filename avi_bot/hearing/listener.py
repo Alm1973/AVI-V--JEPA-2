@@ -24,7 +24,8 @@ import re
 import time
 import wave
 
-ECHO_TAIL_S = 0.3              # BUILD_SPEC 7.3
+ECHO_TAIL_S = 0.3              # BUILD_SPEC 7.3: after the last audible sound
+MIN_TAIL_S = 0.1               # room and mic latency, whatever silence was played
 WAKE_WORD = "hey avi"          # spotted by speech recognition (ear.py)
 SAMPLE_RATE = 16000            # what both faster-whisper and oWW want
 # What Whisper writes for "hey AVI", said "AH-vee" or as letters. A greeting
@@ -76,21 +77,32 @@ class Listener:
         self.ignored = 0            # wake words dropped by the echo gate
 
     # --- the echo gate ---------------------------------------------------
-    def speaking(self, on):
+    def speaking(self, on, padded_s=0.0):
         """Tell the listener whether AVI is making sound right now.
 
         Called by the audio output path. On the falling edge the gate stays
         shut for the echo tail, because the speaker is still moving and the
         input buffer still holds what it said.
+
+        padded_s: silence the output played after the sound, before this
+        call. The tail is counted from the last audible sound, so that
+        silence is part of it already (a named device adds 0.4 s, which with
+        the full tail kept the gate shut 0.7 s after AVI stopped).
         """
         self._speaking = bool(on)
         if not on:
-            self._speaking_until = self.clock() + self.echo_tail_s
+            tail = max(MIN_TAIL_S, self.echo_tail_s - max(0.0, padded_s))
+            self._speaking_until = self.clock() + tail
 
     @property
     def deaf(self):
         """True while the wake word must be ignored."""
         return self._speaking or self.clock() < self._speaking_until
+
+    @property
+    def in_tail(self):
+        """Deaf only because of the echo tail: AVI itself has stopped."""
+        return not self._speaking and self.clock() < self._speaking_until
 
     # --- hearing ---------------------------------------------------------
     def offer(self, samples, rate=SAMPLE_RATE):

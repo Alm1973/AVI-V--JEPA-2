@@ -123,6 +123,34 @@ class TheEchoGate(unittest.TestCase):
     def test_the_tail_is_three_hundred_milliseconds(self):
         self.assertAlmostEqual(hear.ECHO_TAIL_S, 0.3)
 
+    def test_silence_the_output_already_played_is_part_of_the_tail(self):
+        """A named device plays 0.4 s of silence before the gate learns the
+        sound ended; the full tail on top shut it for 0.7 s after the voice."""
+        self.lis.speaking(True)
+        self.lis.speaking(False, padded_s=0.4)
+        self.assertTrue(self.lis.deaf)            # never open at once
+        self.clock.tick(hear.MIN_TAIL_S - 0.01)
+        self.assertTrue(self.lis.deaf)
+        self.clock.tick(0.02)
+        self.assertFalse(self.lis.deaf)
+
+    def test_a_little_padding_shortens_it_only_by_that_much(self):
+        self.lis.speaking(True)
+        self.lis.speaking(False, padded_s=0.1)
+        self.clock.tick(0.19)
+        self.assertTrue(self.lis.deaf)
+        self.clock.tick(0.02)
+        self.assertFalse(self.lis.deaf)
+
+    def test_in_tail_is_only_after_it_stopped(self):
+        self.assertFalse(self.lis.in_tail)
+        self.lis.speaking(True)
+        self.assertFalse(self.lis.in_tail)        # speaking, not the tail
+        self.lis.speaking(False)
+        self.assertTrue(self.lis.in_tail)
+        self.clock.tick(1.0)
+        self.assertFalse(self.lis.in_tail)
+
     def test_dropped_wake_words_are_counted(self):
         """A gate that is too eager looks exactly like a wake word that does
         not work, and this number is the only way to tell them apart later."""

@@ -9,6 +9,7 @@ No heavy imports, so it is testable on the Mac.
 """
 import json
 import os
+import time
 
 
 def path():
@@ -36,3 +37,30 @@ def save(p, key, value):
     with open(tmp, "w") as f:
         json.dump(got, f, indent=1)
     os.replace(tmp, p)
+
+
+# A test mode for the hearing log (hearing-debug.log in this folder): it keeps
+# what the microphone heard, in his words, which nothing else ever does. So it
+# is stored as the time it ends, never as a plain on, and goes off by itself
+# 15 minutes after he turns it on. A hand-edited `true` is treated as "on from
+# now". Off by default.
+HEARING_DEBUG_S = 15 * 60
+
+
+def set_hearing_debug(p, on, now=None):
+    now = time.time() if now is None else now
+    save(p, "hearing_debug", now + HEARING_DEBUG_S if on else False)
+
+
+def hearing_debug(p, now=None):
+    """Is the hearing test mode on right now? Switches itself off when due."""
+    now = time.time() if now is None else now
+    got = load(p).get("hearing_debug")
+    if got is True:
+        got = now + HEARING_DEBUG_S
+        save(p, "hearing_debug", got)
+    if isinstance(got, (int, float)) and not isinstance(got, bool) and got > now:
+        return True
+    if got:
+        save(p, "hearing_debug", False)
+    return False

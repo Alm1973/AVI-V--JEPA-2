@@ -66,6 +66,7 @@ def device_play(sd, device):
         sd.play(np.concatenate([a, tail]), rate, device=device)
         sd.wait()
     play.stop = getattr(sd, "stop", None)
+    play.padded_s = TAIL_S          # the echo gate counts this as tail already
     return play
 
 

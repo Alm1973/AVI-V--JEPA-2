@@ -19,8 +19,9 @@ THE PIECES
   wall time, so the tests are exact.
 - Hearing decides what an utterance is: nothing, a stop, a bare wake ("hey
   AVI" and a pause: the next utterance within AWAKE_S is the command, no wake
-  word needed), a command, or a follow-up (his answer right after AVI spoke,
-  which needs no wake word either).
+  word needed), a command, or a follow-up (his answer right after AVI spoke
+  or acted, which needs no wake word either). A window is judged by when he
+  began speaking, and an "um" or a cough does not use one up.
 - A stop works with no wake word and no model: the fast transcript alone
   decides, so "stop" can't wait on the cloud. The off switch is not up to AVI.
 - The echo gate (listener.deaf) stops an utterance from starting while AVI
@@ -51,6 +52,7 @@ SPEECH_OVER_FLOOR = 3.0
 TARGET_PEAK = 0.5            # what a utterance is scaled to before transcribing
 MAX_GAIN = 12.0
 SPOT_S = 3.0                 # the wake word is in the first seconds
+NEAR_MAX_S = 4.0             # a near-miss is re-heard by the careful model only if this short
 AWAKE_S = 6.0                # after a bare "hey AVI", the command window
 FOLLOW_S = 10.0              # after AVI speaks, his reply needs no wake word
 STOP_MAX_WORDS = 5           # longer is talk that happens to contain "stop"
@@ -71,12 +73,110 @@ def is_stop(text):
                 and STOP_WORDS.search(text))
 
 
+GREETING = re.compile(r"^(?:h[ae]+y+a?|hi+|high|hay|hei|okay|ok|yo)$")
+# Words that sound like the name on a far mic but are everyday talk.
+NOT_THE_NAME = {"away", "above", "aware", "about", "abide", "avoid"}
+NAMES = ("avi", "avri")          # avri: "Avery", "Aubrey"
+
+
+def _key(word):
+    """A rough sound of a word: b/f/w read as v, the first vowel as a, the last
+    as i, the ones between dropped. 'Abby', 'Ava', 'ay vee', 'Avie' -> 'avi'."""
+    w = re.sub(r"[^a-z]", "", word.lower())
+    w = w[:1] + w[1:].replace("h", "")
+    w = re.sub(r"[bfw]", "v", w)
+    w = re.sub(r"(.)\1+", r"\1", w)
+    parts = re.findall(r"[aeiouy]+|[^aeiouy]+", w)
+    out = []
+    for i, part in enumerate(parts):
+        if part[0] in "aeiouy":
+            if i == 0:
+                out.append("a" if part[0] == "a" else part)
+            elif i == len(parts) - 1:
+                out.append("i")
+        else:
+            out.append(part)
+    return re.sub(r"(.)\1+", r"\1", "".join(out))
+
+
+def _distance(a, b):
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1,
+                                       prev + (ca != cb))
+    return row[-1]
+
+
+def _name_len(tokens, near=False, sizes=(1, 2, 3)):
+    """How many leading tokens sound like the name (0: none). Short pieces may
+    run together ('a v i', 'ay vee'); a longer word must stand alone."""
+    for n in sizes:
+        group = tokens[:n]
+        if len(group) < n or (n > 1 and any(len(t) > 3 for t in group)):
+            continue
+        word = "".join(group)
+        if word in NOT_THE_NAME:
+            continue
+        key = _key(word)
+        if key in NAMES or (near and key[:1] == "a"
+                            and min(_distance(key, k) for k in NAMES) <= 1):
+            return n
+    return 0
+
+
+def _lead(text, near=False):
+    """(end offset in text, words matched) of a wake-like start, or None."""
+    toks = [(m.group().lower(), m.end()) for m in re.finditer(r"[A-Za-z]+", text)]
+    words = [t for t, _ in toks[:5]]
+    if words and GREETING.match(words[0]):
+        n = _name_len(words[1:], near)
+        return (toks[n][1], n + 1) if n else None
+    if _name_len(words, near, sizes=(3,)):
+        # no "hey" heard, but spelled out: "a v i", "ay vee eye"
+        return toks[2][1], 3
+    if near and words and _name_len(words[:1], near):
+        return toks[0][1], 1
+    return None
+
+
 def wake_split(text):
-    """'Hey AVI, look left.' -> (True, 'look left.'); no wake -> (False, '')."""
-    m = HEY_AVI.match(text or "")
-    if not m:
+    """'Hey AVI, look left.' -> (True, 'look left.'); no wake -> (False, '').
+
+    The strict spellings first, then the way a small model hears "hey AVI"
+    from across a room ('hey Ava', 'hey Abby', 'hey ay vee', 'a v i', 'hey
+    Avery'), judged by sound on the first few words only. A greeting is still
+    required unless the name is spelled out, so talk that merely starts with a
+    name, and 'hey everybody', do not wake it.
+    """
+    text = text or ""
+    m = HEY_AVI.match(text)
+    if m:
+        return True, text[m.end():].strip()
+    got = _lead(text)
+    if not got:
         return False, ""
-    return True, text[m.end():].strip()
+    return True, re.sub(r"^\W+", "", text[got[0]:]).strip()
+
+
+def wake_near(text):
+    """Is this close to a wake word without being one? The fast model's text
+    only; the careful model decides."""
+    return not wake_split(text)[0] and _lead(text or "", near=True) is not None
+
+
+FILLERS = {"um", "umm", "uh", "uhh", "er", "erm", "hm", "hmm", "mm", "mhm",
+           "ah", "oh", "eh", "huh", "ha", "hah"}
+
+
+def is_filler(text):
+    """An 'um', a cough written as [coughs], or less than two letters: nothing
+    to answer, so it must not use up a window."""
+    text = re.sub(r"[\[(*][^\])*]*[\])*]", " ", text or "")
+    words = re.findall(r"[a-z']+", text.lower())
+    return (not words or all(w in FILLERS for w in words)
+            or sum(len(w) for w in words) < 2)
 
 
 def _frames(seconds):
@@ -105,14 +205,19 @@ def echo_of(heard, said):
 class Ear:
     """Utterances out of a stream of FRAME-sized int16 chunks."""
 
-    def __init__(self, listener=None):
+    def __init__(self, listener=None, clock=time.time):
         self.listener = listener
+        self.clock = clock
         self.pre = collections.deque(maxlen=_frames(PREROLL_S))
         self.buf = None
         self.floor = None
         self.loud = 0
         self.utterances = 0
         self.ignored = 0             # speech starts dropped by the echo gate
+        self.cut = 0                 # utterances cut off when AVI began to talk
+        self.clicks = 0              # sounds too short to be speech
+        self.began = self.last_began = 0.0    # when the latest utterance started
+        self.gated = False           # this speech start is already counted
 
     def threshold(self):
         return max(MIN_SPEECH_RMS, SPEECH_OVER_FLOOR * (self.floor or 0.0))
@@ -141,22 +246,36 @@ class Ear:
             self.pre.append(frame)
             self.loud = self.loud + 1 if loud else 0
             self._track_floor(level)
+            if not loud:
+                self.gated = False
             if self.loud < START_FRAMES:
                 return None
             if self.listener is not None and self.listener.deaf:
-                self.ignored += 1
-                self.loud = 0
+                if not self.gated:
+                    self.ignored += 1
+                    self.gated = True
+                # AVI is talking: that is its own voice. In the echo tail after
+                # it stopped, though, he may already have begun: keep the count
+                # so the moment the gate opens the speech starts, with the
+                # pre-roll holding what he said under the tail.
+                if not getattr(self.listener, "in_tail", False):
+                    self.loud = 0
+                else:
+                    self.loud = START_FRAMES
                 return None
             self.buf = list(self.pre)
             self.voiced = self.loud
             self.silent = 0
             self.loud = 0
+            self.gated = False
+            self.began = self.clock()
             return None
         if self.listener is not None and self.listener.deaf:
             # AVI started talking over this, so the rest would be its own voice.
             self.buf = None
             self.pre.clear()
             self.ignored += 1
+            self.cut += 1
             return None
         self.buf.append(frame)
         if loud:
@@ -171,52 +290,108 @@ class Ear:
         self.buf = None
         self.pre.clear()
         if voiced < _frames(MIN_VOICED_S):
+            self.clicks += 1
             return None
         self.utterances += 1
+        self.last_began = self.began
         return out
 
 
 class Hearing:
     """An utterance -> ("stop", text), ("command", text), ("followup", text),
-    ("wake", "") or None."""
+    ("wake", "") or None.
 
-    def __init__(self, spot, transcribe, clock=time.time, awake_s=AWAKE_S):
+    The counts say what went wrong without keeping a word: spotted/woke, blank
+    (the fast model heard nothing in it), near (a wake word it nearly heard),
+    rescued (of those, the careful model confirmed), fillers (an um or a
+    cough in a window, which was kept open).
+    """
+
+    def __init__(self, spot, transcribe, clock=time.time, awake_s=AWAKE_S,
+                 debug=None):
         self.spot = spot                  # (samples, rate) -> rough text
         self.transcribe = transcribe      # (samples, rate) -> careful text
         self.clock = clock
         self.awake_s = awake_s
+        self.debug = debug or (lambda: False)
+        self._t = None
+        self.trace = None                 # set only while debug() is on
         self.awake_until = 0.0
         self.follow_until = 0.0
         self.spotted = 0                  # utterances checked for the wake
         self.woke = 0
+        self.blank = 0
+        self.near = 0
+        self.rescued = 0
+        self.fillers = 0
 
     def spoke(self, follow_s=FOLLOW_S):
-        """AVI just finished speaking: his next words may be the reply."""
+        """AVI just finished speaking, or acted: his next words may be the
+        reply."""
         self.follow_until = self.clock() + follow_s
 
     def _careful(self, samples):
         text = (self.transcribe(samples, RATE) or "").strip()
+        if self._t is not None:
+            self._t["careful"] = text
         woke, rest = wake_split(text)
         return rest if woke else text
 
-    def hear(self, samples):
+    def hear(self, samples, began=None):
+        """began: when he started speaking. A window is judged by that, not
+        by when the utterance and its transcription were finished."""
+        self._t = {} if self.debug() else None
+        got = self._decide(samples, began)
+        if got and got[0] in ("command", "followup"):
+            # He may keep talking once it answers or acts, even in silence.
+            self.spoke()
+        self.trace = None
+        if self._t is not None:
+            self.trace = dict(self._t, got=got[0] if got else None)
+        return got
+
+    def _decide(self, samples, began):
         self.spotted += 1
-        rough = self.spot(samples[:int(SPOT_S * RATE)], RATE) or ""
+        rough = (self.spot(samples[:int(SPOT_S * RATE)], RATE) or "").strip()
+        if self._t is not None:
+            self._t["spot"] = rough
+        if not rough:
+            self.blank += 1
         if is_stop(rough) or is_stop(wake_split(rough)[1]):
             self.awake_until = self.follow_until = 0.0
-            return ("stop", rough.strip())
+            return ("stop", rough)
         now = self.clock()
-        if now < self.awake_until:
+        at = now if began is None else began
+        if at < self.awake_until:
             # Right after a bare "hey AVI": this is the command.
-            self.awake_until = 0.0
             text = self._careful(samples)
-            return ("command", text) if text else None
-        if wake_split(rough)[0]:
+            if is_filler(text):
+                self.fillers += 1
+                return None               # the window stays open
+            self.awake_until = 0.0
+            return ("command", text)
+        careful = None
+        woke = wake_split(rough)[0]
+        if (not woke and len(samples) <= NEAR_MAX_S * RATE
+                and wake_near(rough)):
+            # Close to "hey AVI" but not it: let the careful model decide.
+            self.near += 1
+            careful = (self.transcribe(samples, RATE) or "").strip()
+            if self._t is not None:
+                self._t["careful"] = careful
+            if wake_split(careful)[0]:
+                woke = True
+                self.rescued += 1
+        if woke:
             self.woke += 1
             self.follow_until = 0.0
-            text = (self.transcribe(samples, RATE) or "").strip()
-            woke, rest = wake_split(text)
-            if not woke:
+            text = careful
+            if text is None:
+                text = (self.transcribe(samples, RATE) or "").strip()
+                if self._t is not None:
+                    self._t["careful"] = text
+            heard, rest = wake_split(text)
+            if not heard:
                 # The careful model heard the wake word differently ("Hey,
                 # everybody"); the fast one already placed it at the start.
                 rest = " ".join(text.split()[2:])
@@ -224,11 +399,26 @@ class Hearing:
                 self.awake_until = now + self.awake_s
                 return ("wake", "")
             return ("command", rest)
-        if now < self.follow_until:
+        if at < self.follow_until:
+            if careful is not None:
+                heard, rest = wake_split(careful)
+                text = rest if heard else careful
+            else:
+                text = self._careful(samples)
+            if is_filler(text) or NOT_SPEECH.search(text):
+                self.fillers += 1
+                return None               # the window stays open
             self.follow_until = 0.0
-            text = self._careful(samples)
-            return ("followup", text) if text and not NOT_SPEECH.search(text) else None
+            return ("followup", text)
         return None                       # not for AVI: dropped, unlogged
+
+
+def trace_line(trace, now=None):
+    """One line for hearing-debug.log: what each model heard. His words, so
+    only ever written while the test mode is on (dashboard/settings.py)."""
+    return "%s spot=%r careful=%r -> %s\n" % (
+        time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+        trace.get("spot"), trace.get("careful"), trace.get("got"))
 
 
 # --- the real devices and models (MSI only; imported lazily) -------------
