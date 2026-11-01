@@ -531,6 +531,10 @@ class DeviceTest(unittest.TestCase):
         pad = int(output_mod.TAIL_S * 22050)      # so the end is not cut off
         self.assertEqual(sd.played, [(300 + pad, 22050, 5)])
 
+    def test_device_play_says_how_much_silence_it_added(self):
+        play = output_mod.device_play(FakeSD([], []), 5)
+        self.assertEqual(play.padded_s, output_mod.TAIL_S)
+
     def test_from_wav_round_trip(self):
         a, rate = output_mod.from_wav(output_mod.to_wav([0.0, 1.0], 16000))
         self.assertEqual(rate, 16000)
@@ -639,6 +643,52 @@ class HealthTest(unittest.TestCase):
                              hearing={"state": "ok", "heard": 2})
         self.assertEqual(h["hearing"], {"state": "ok", "heard": 2})
         self.assertNotIn("hearing", h["summary"])
+
+
+class MicReportTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import mic_report
+        self.mic_report = mic_report
+
+    def test_counts_are_listed_and_no_words_are_needed(self):
+        text = "\n".join(self.mic_report.report({
+            "state": "ok", "utterances": 24, "woke": 2, "commands": 4,
+            "ignored": 75, "blank": 6, "near": 5, "rescued": 1,
+            "fillers": 2, "cut": 3, "clicks": 9, "level": 800, "floor": 35}))
+        for want in ("ignored", "75", "blank", "near", "rescued", "level",
+                     "echo gate", "hearing_debug"):
+            self.assertIn(want, text)
+
+    def test_missing_or_off_hearing_still_reports(self):
+        self.assertEqual(self.mic_report.report(None), ["hearing: not reported"])
+        out = self.mic_report.report({"state": "off", "why": "no microphone"})
+        self.assertIn("no microphone", out[0])
+
+    def test_it_asks_the_dashboard_with_the_shared_host(self):
+        sent = []
+
+        class Reply:
+            def read(self):
+                return b'{"hearing": {"state": "ok", "blank": 1}}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+        mr = self.mic_report
+        real_host, real_open = mr._host, mr.urllib.request.urlopen
+        mr._host = lambda: "http://robot:8000"
+        mr.urllib.request.urlopen = lambda req, timeout=0: (
+            sent.append((req.full_url, req.data)) or Reply())
+        try:
+            self.assertEqual(mr.post("/health"),
+                             {"hearing": {"state": "ok", "blank": 1}})
+        finally:
+            mr._host, mr.urllib.request.urlopen = real_host, real_open
+        self.assertEqual(sent, [("http://robot:8000/health", b"{}")])
 
 
 if __name__ == "__main__":
