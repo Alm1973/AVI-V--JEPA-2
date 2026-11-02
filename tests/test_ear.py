@@ -427,13 +427,34 @@ class HearingMissesTest(unittest.TestCase):
     def test_the_window_is_about_twenty_five_seconds(self):
         self.assertEqual(ear_mod.FOLLOW_S, 25.0)
 
-    def test_each_exchange_starts_the_window_again(self):
+    def test_avi_answering_starts_the_window_again(self):
         h = self.make(["sure", "and one more thing", "later"],
                       ["Sure.", "And one more thing.", "Later."])
-        h.spoke()
         for _ in range(3):
+            h.spoke()
             self.clock.t += ear_mod.FOLLOW_S - 5.0       # nearly out each time
             self.assertEqual(h.hear(self.secs(1))[0], "followup")
+
+    def test_he_can_add_to_what_he_said_before_avi_answers(self):
+        h = self.make(["ok then can you start", "tracking me actively"],
+                      ["Ok then can you start?", "Tracking me actively."])
+        h.spoke()
+        self.clock.t += ear_mod.FOLLOW_S - 5.0
+        self.assertEqual(h.hear(self.secs(1))[0], "followup")
+        self.clock.t += ear_mod.FOLLOW_MORE_S - 2.0      # past the first window
+        self.assertEqual(h.hear(self.secs(1))[0], "followup")
+
+    def test_people_talking_cant_hold_the_window_open(self):
+        # AVI said one thing, and then a conversation in the room carried on without it.
+        lines = 40
+        h = self.make(["and then we went"] * lines, ["And then we went."] * lines)
+        h.spoke()
+        got = 0
+        for _ in range(lines):
+            self.clock.t += 5.0
+            if h.hear(self.secs(1)):
+                got += 1
+        self.assertLessEqual(got * 5.0, ear_mod.FOLLOW_CAP_S)
 
     def test_a_late_reply_after_it_closes_needs_the_wake_word(self):
         h = self.make(["sure"], [])

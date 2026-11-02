@@ -57,6 +57,11 @@ AWAKE_S = 6.0                # after a bare "hey AVI", the command window
 # After AVI speaks or acts, his reply needs no wake word. Ten seconds was too short to
 # think of one, and every exchange starts it again (Hearing.spoke).
 FOLLOW_S = 25.0
+# His words keep it open only a little, and never long past AVI's last words or act. They
+# used to start the full window again, so once open, anyone talking in the room kept it
+# open for good, and all of it went to the models (2026-11-01, a whole conversation).
+FOLLOW_MORE_S = 12.0
+FOLLOW_CAP_S = 45.0
 STOP_MAX_WORDS = 5           # longer is talk that happens to contain "stop"
 SPOT_MODEL = "tiny.en"
 ASR_MODEL = "small.en"
@@ -332,6 +337,7 @@ class Hearing:
         self.trace = None                 # set only while debug() is on
         self.awake_until = 0.0
         self.follow_until = 0.0
+        self.follow_cap = 0.0             # his words can't hold it open past this
         self.spotted = 0                  # utterances checked for the wake
         self.woke = 0
         self.blank = 0
@@ -342,7 +348,9 @@ class Hearing:
     def spoke(self, follow_s=FOLLOW_S):
         """AVI just finished speaking, or acted: his next words may be the
         reply."""
-        self.follow_until = self.clock() + follow_s
+        now = self.clock()
+        self.follow_until = now + follow_s
+        self.follow_cap = now + max(follow_s, FOLLOW_CAP_S)
 
     def _careful(self, samples):
         text = (self.transcribe(samples, RATE) or "").strip()
@@ -356,9 +364,13 @@ class Hearing:
         by when the utterance and its transcription were finished."""
         self._t = {} if self.debug() else None
         got = self._decide(samples, began)
-        if got and got[0] in ("command", "followup"):
-            # He may keep talking once it answers or acts, even in silence.
+        if got and got[0] == "command":
+            # He spoke to it by name, so he may keep talking.
             self.spoke()
+        elif got and got[0] == "followup":
+            # He may add to what he said. Only AVI answering opens it fully again.
+            self.follow_until = max(self.follow_until,
+                                    min(self.clock() + FOLLOW_MORE_S, self.follow_cap))
         self.trace = None
         if self._t is not None:
             self.trace = dict(self._t, got=got[0] if got else None)
@@ -422,7 +434,6 @@ class Hearing:
             if is_filler(text) or not_a_reply(text):
                 self.fillers += 1
                 return None               # the window stays open
-            self.follow_until = 0.0
             return ("followup", text)
         return None                       # not for AVI: dropped, unlogged
 
