@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import poses
+from . import aim_tilt, poses
 
 TWIN_PATH = Path(__file__).resolve().parents[2] / "config" / "twin.npz"
 DESK_MARGIN_M = 0.015       # the scan is good to a centimetre or so
@@ -38,6 +38,12 @@ def _rotate(pts, pivot, deg):
     out[:, 0] = pivot[0] + c * dx + s * dz
     out[:, 2] = pivot[2] - s * dx + c * dz
     return out
+
+
+def _looks(row):
+    """A sweep row's elevation: measured if the fit covers it, else what the table holds."""
+    got = aim_tilt.measured({"shoulder": row[0], "elbow": row[1], "wrist": row[2]})
+    return row[5] if got is None else got
 
 
 class Twin:
@@ -147,15 +153,19 @@ class Twin:
         safe = table[(table[:, 6] > 0.5) & (np.abs(table[:, 5]) <= 90.0)]
         if not len(safe):
             return None
-        miss = np.abs(safe[:, 5] - elevation)
+        # Where each row really looks. Rows are only ever chosen from the safe ones above,
+        # and the table keeps the geometry, so this can't change what counts as safe.
+        looks = np.array([_looks(row) for row in safe])
+        miss = np.abs(looks - elevation)
         if near is not None:
             miss = miss + 0.02 * (np.abs(safe[:, 0] - near["shoulder"])
                                   + np.abs(safe[:, 1] - near["elbow"])
                                   + np.abs(safe[:, 2] - near["wrist"]))
-        row = safe[int(np.argmin(miss))]
+        best = int(np.argmin(miss))
+        row = safe[best]
         return {"base_yaw": self.body.centre_yaw + azimuth / self.body.yaw_gain,
                 "shoulder": float(row[0]), "elbow": float(row[1]), "wrist": float(row[2]),
-                "elevation": float(row[5])}
+                "elevation": float(looks[best])}
 
 
 def learn(limits, out, body=None, path=TWIN_PATH):

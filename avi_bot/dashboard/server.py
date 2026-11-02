@@ -73,6 +73,7 @@ from avi_bot.senses import store as senses_store_mod              # noqa: E402
 from avi_bot.voice import tts as tts_mod                          # noqa: E402
 from avi_bot.perception import look_check as look_check_mod       # noqa: E402
 from avi_bot.motion import body as body_mod                      # noqa: E402
+from avi_bot.motion import aim_tilt as aim_tilt_mod              # noqa: E402
 from avi_bot import birth as birth_mod                             # noqa: E402
 from avi_bot.perception import room_model as room_mod             # noqa: E402
 from avi_bot.perception import selfmodel as selfmodel_mod          # noqa: E402
@@ -842,10 +843,11 @@ class Arm:
             "born_at": birth_mod.load().get("born_at"),
         })
         try:
-            # Where its own 3D geometry (motion/body.py) puts the camera.
+            # Where its own 3D geometry (motion/body.py) puts the camera, and
+            # its tilt as measured wherever that was measured (motion/aim_tilt.py).
             model, pose = body_mod.load(), self.snapshot()
             out["camera"] = {"azimuth": round(model.azimuth(pose)),
-                             "elevation": round(model.elevation(pose)),
+                             "elevation": round(aim_tilt_mod.elevation(model, pose)),
                              "clearance_cm": round(model.clearance(pose) * 100)}
         except Exception:
             pass

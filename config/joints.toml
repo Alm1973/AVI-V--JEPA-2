@@ -457,3 +457,37 @@ elbow_gain = 0.79
 # a move the camera barely saw). The old rule predicted none of them. So the
 # move judge now uses shoulder and elbow too.
 reach_judged = true
+
+[aim_tilt]
+# Where the camera REALLY looks, for aim_camera and the state line only
+# (avi_bot/motion/aim_tilt.py). NOT body geometry: these gains put the arm below
+# the desk at REST and LOW, so they must not go in [body] above.
+#
+#   elevation = offset - shoulder_gain * shoulder - elbow_gain * elbow
+#                      + wrist_gain * wrist
+#
+# MEASURED from image roll during base turns (POST /probe_pitch):
+#
+#     shoulder  elbow  wrist   measured   fit    residual
+#     78.4      88     176     +17.7     +21.2    -3.5    TALL
+#     84        95     147.9   -17.0     -20.9    +3.9    OBSERVE
+#     45        85     125     +20.7     +19.9    +0.8
+#     70        115    150     -13.6     -12.4    -1.2
+#     45        140    125     -19.1     -19.1    +0.0
+#
+# Held-out error 8.9 deg, against 15.6 for the [body] geometry. Five poses and
+# three gains is a thin fit. The offset is the least-squares one with the gains
+# held fixed, which is the mean of what the gains leave over.
+shoulder_gain = 1.47
+elbow_gain = 0.71
+wrist_gain = 1.03
+offset_deg = 17.668
+# The box the five poses span. Outside it the geometry's answer stands. Its far
+# corners were never measured: the fit reads +72 at (45, 85, 176) and -76 at
+# (84, 140, 125), where the measurements themselves only span -19 to +21.
+shoulder_min = 45.0
+shoulder_max = 84.0
+elbow_min = 85.0
+elbow_max = 140.0
+wrist_min = 125.0
+wrist_max = 176.0
