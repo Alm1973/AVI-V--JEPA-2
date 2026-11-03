@@ -58,6 +58,10 @@ SCENARIOS = [
     ("three steps, batched", "look left, nod twice, then look back at me", 0,
      [[("robot", {"name": "motion_sequence", "args": {}}),
        ("say", {"text": "Done.", "move": "nod"})]]),
+    ("he speaks while it's busy", "what's the weather like", 0,
+     [[("say", {"text": "Sunny and 72.", "move": "perk_up"})]], {"busy_s": 4.0}),
+    ("he adds to what he said", "can you track me", 0,
+     [[("say", {"text": "On it.", "move": "nod"})]], {"more": (0.8, "around the room")}),
     ("three steps, one at a time", "look left, nod twice, then look back at me", 0,
      [[("robot", {"name": "nudge", "args": {"direction": "left", "degrees": 30}})],
       [("robot", {"name": "play_emotion", "args": {"name": "nod"}})],
@@ -72,6 +76,7 @@ class Body:
     def __init__(self, replies, model_s, t0):
         self.replies, self.model_s, self.t0 = list(replies), model_s, t0
         self.events_out, self.log, self.calls = [], [], 0
+        self.require = None
         self.state_now = {"now": time.time(), "here": True, "goal": "help him",
                           "thinking": {"thoughts_left": 500}}
 
@@ -115,8 +120,11 @@ class Body:
 
     def model(self, messages, tools=None, prefer=None):
         self.calls += 1
+        self.seen = getattr(self, "seen", []) + [messages]
         time.sleep(self.model_s)
-        if not self.replies:
+        # A thought that never saw what he added gets nothing scripted: it would be let
+        # go anyway, and mustn't use up the answer meant for the one that saw it all.
+        if not self.replies or (self.require and self.require not in json.dumps(messages)):
             return _reply([("wait", {"minutes": 30})])
         return _reply(self.replies.pop(0))
 
@@ -127,8 +135,10 @@ def _reply(calls):
         for i, (n, a) in enumerate(calls)]}}]}}
 
 
-def run_mind(words, replies, model_s):
-    """Real mind, real time. Returns the body's log, seconds after his words reached it."""
+def run_mind(words, replies, model_s, busy_s=0.0, more=None):
+    """Real mind, real time. Returns the body's log, seconds after his words reached it.
+    busy_s: it's in a slow thought of its own (a model call this long) when he speaks.
+    more: (seconds later, words) he adds while it thinks."""
     home = tempfile.mkdtemp()
     shutil.copy(ROOT / "avi_home" / "prompt.md", home)
     t0 = [time.perf_counter()]
@@ -136,19 +146,40 @@ def run_mind(words, replies, model_s):
     mind = mind_mod.Mind(body, Memory(":memory:"), home, log=lambda m: None)
     mind.tick()                                   # wakes once, and waits
     body.model_s = model_s
+    if busy_s:
+        # Its own check-in, on a slow model, already under way when he speaks.
+        real = body.model
+
+        def model(messages, tools=None, prefer=None):
+            if body.calls == 1:                   # the slow thought of its own
+                body.calls += 1
+                time.sleep(busy_s)
+                return _reply([("wait", {"minutes": 30})])
+            return real(messages, tools, prefer)
+        body.model = model
+        mind.next_think = 0.0
     th = threading.Thread(target=mind.run, daemon=True)
     th.start()
     time.sleep(0.6)
     t0[0] = time.perf_counter()
     body.events_out.append({"seq": 1, "ts": time.time(), "kind": "reply",
                             "detail": {"text": words}})
-    end = time.time() + 5 + model_s * (len(replies) + 1)
+    if more:
+        body.require = more[1]
+
+        def add():
+            time.sleep(more[0])
+            body.events_out.append({"seq": 2, "ts": time.time(), "kind": "reply",
+                                    "detail": {"text": more[1]}})
+        threading.Thread(target=add, daemon=True).start()
+    end = time.time() + 5 + busy_s + model_s * (len(replies) + 2)
     while time.time() < end and not any(e[1] == "say" for e in body.log):
         time.sleep(0.02)
     time.sleep(0.2)
     mind.restart_wanted = "sim over"
     shutil.rmtree(home, ignore_errors=True)
-    return body.log, body.calls - 1
+    saw_both = more is not None and any(more[1] in json.dumps(m) for m in body.seen)
+    return body.log, body.calls - 1 - (1 if busy_s else 0), saw_both
 
 
 def main():
@@ -163,10 +194,12 @@ def main():
     rng = random.Random(3)
     tw, body = twin_mod.load(), body_mod.load()
     results = []
-    for name, words, side, replies in SCENARIOS:
+    for scenario in SCENARIOS:
+        name, words, side, replies = scenario[:4]
+        extra = scenario[4] if len(scenario) > 4 else {}
         transcribe = rng.choice(TRANSCRIBE_S)
         heard = ear_mod.END_SILENCE_S + transcribe        # his last word -> the mind's event
-        log, calls = run_mind(words, replies, a.model_s)
+        log, calls, saw_both = run_mind(words, replies, a.model_s, **extra)
         say = next(e for e in log if e[1] == "say")
         t_say = heard + say[0]
         # The body turns to him as he starts talking to it (server.he_starts_talking).
@@ -210,7 +243,8 @@ def main():
                         "move_with_words": None if overlap is None else
                         round(overlap / max(speech_s, 0.1), 2),
                         "faced_before_voice": t_faced <= t_voice, "safe": safe,
-                        "still_while_talking_s": round(still, 2), "speech_s": round(speech_s, 1)})
+                        "still_while_talking_s": round(still, 2), "speech_s": round(speech_s, 1),
+                        "heard_all_he_said": None if "more" not in extra else saw_both})
     print(f"model call {a.model_s:.1f} s (assumed), servos {a.speed:.0f} deg/s; "
           "seconds after his last word:\n")
     print(f"{'scenario':28s} {'calls':>5s} {'heard':>6s} {'faced':>6s} {'voice':>6s} "
@@ -219,6 +253,9 @@ def main():
         print(f"{r['scenario']:28s} {r['model_calls']:5d} {r['heard_s']:6.2f} {r['faced_s']:6.2f} "
               f"{r['voice_s']:6.2f} {str(r['move_starts_s']):>6s} "
               f"{r['speech_s']:6.1f} {r['still_while_talking_s']:6.2f} {str(r['safe']):>5s}")
+    for r in results:
+        if r["heard_all_he_said"] is not None:
+            print(f"{r['scenario']}: its answer saw both things he said: {r['heard_all_he_said']}")
     print(f"\nmedian first word: {statistics.median(r['voice_s'] for r in results):.2f} s")
     if a.json:
         Path(a.json).write_text(json.dumps(results, indent=1))

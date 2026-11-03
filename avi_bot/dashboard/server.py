@@ -999,7 +999,27 @@ class Arm:
         if abs(x - w / 2) < near * w and abs(y - h / 2) < near * h:
             return True
         self.hold(LOOK_HOLD_S + 5.0)
-        return centre_on(self, x, y, w, h, settle=0.0) is not None
+        return centre_on(self, x, y, w, h, settle=0.0, safe=self.twin_allows) is not None
+
+    def twin_allows(self, here, there):
+        """The way from here to there, rehearsed on the twin first (motion/twin.py). A
+        missing twin is never in the way."""
+        twin = getattr(self, "_twin", None)
+        if twin is None:
+            try:
+                from avi_bot.motion import twin as twin_mod
+                twin = self._twin = twin_mod.load() or False
+            except Exception:
+                twin = self._twin = False
+        if not twin:
+            return True
+        try:
+            bad = twin.check_path(here, there)
+        except (KeyError, ValueError, TypeError):
+            return True
+        if bad:
+            self.note(f"didn't turn to him: {bad['why']}")
+        return bad is None
 
     def body_tool(self, name, args):
         host = getattr(self, "brain_host", None)
@@ -3933,7 +3953,7 @@ def steady_detections(arm, latest, frames=3, floor=0.25, sure=0.50,
     return kept, w, h, looks
 
 
-def centre_on(arm, px, py, w, h, settle=0.6):
+def centre_on(arm, px, py, w, h, settle=0.6, safe=None):
     """Turn so picture point (px, py) of a w x h frame comes to the
     centre (world.View.recentre). Returns (yaw, wrist), or None without a
     calibrated view."""
@@ -3948,6 +3968,8 @@ def centre_on(arm, px, py, w, h, settle=0.6):
     yaw = max(lo, min(hi, yaw))
     lo, hi = arm.config.soft_limits("wrist")
     wrist = max(lo, min(hi, wrist))
+    if safe is not None and not safe(here, dict(here, base_yaw=yaw, wrist=wrist)):
+        return None
     _yaw_to(arm, yaw, settle)
     arm.set("wrist", wrist)
     time.sleep(settle)

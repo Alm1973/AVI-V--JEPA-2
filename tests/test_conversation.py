@@ -312,3 +312,38 @@ class ItsOwnPoses(unittest.TestCase):
         self.assertEqual(saved[-1]["leaning_in"]["wrist"], 130.0)
         self.assertFalse(a.save_pose("attentive")["ok"])
         self.assertFalse(a.save_pose("  ")["ok"])
+
+
+class TurningIsRehearsed(unittest.TestCase):
+    def centre_on(self, moved):
+        tree = ast.parse(SRC.read_text(encoding="utf-8"))
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "centre_on")
+        space = {"time": time, "_yaw_to": lambda arm, yaw, settle: moved.append(("yaw", yaw))}
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), str(SRC), "exec"), space)
+        return space["centre_on"]
+
+    def arm(self, moved):
+        view = type("V", (), {"width": 640, "height": 480,
+                              "recentre": staticmethod(lambda x, y, yaw, wrist: (yaw + 20, wrist - 5))})()
+        cfg = type("C", (), {"soft_limits": staticmethod(lambda j: (0, 180))})()
+        arm = type("A", (), {})()
+        arm.roommap, arm.config = type("R", (), {"view": view})(), cfg
+        arm.snapshot = lambda: {"base_yaw": 90.0, "shoulder": 80.0, "elbow": 88.0, "wrist": 150.0}
+        arm.set = lambda j, v: moved.append((j, v))
+        return arm
+
+    def test_a_turn_the_twin_refuses_isnt_made(self):
+        moved = []
+        got = self.centre_on(moved)(self.arm(moved), 600, 100, 640, 480, settle=0.0,
+                                    safe=lambda here, there: False)
+        self.assertIsNone(got)
+        self.assertEqual(moved, [])
+
+    def test_a_safe_turn_is(self):
+        moved = []
+        seen = []
+        got = self.centre_on(moved)(self.arm(moved), 600, 100, 640, 480, settle=0.0,
+                                    safe=lambda here, there: seen.append(there) or True)
+        self.assertEqual(got, (110.0, 145.0))
+        self.assertEqual(seen[0]["base_yaw"], 110.0)
+        self.assertIn(("yaw", 110.0), moved)
