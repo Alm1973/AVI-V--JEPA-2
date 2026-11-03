@@ -73,6 +73,15 @@ class JobsTest(unittest.TestCase):
             self.assertTrue(self.jobs.start("nap", {"s": 60})[0])
         self.assertFalse(self.jobs.start("nap", {"s": 60})[0])
 
+    def test_jobs_left_from_before_a_restart_end_and_are_reported(self):
+        self.skills.make("nap", "sleeps", LOOP, TEST)
+        self.jobs.start("nap", {"s": 60})
+        self.assertIn(jobs_mod.MARK, self.jobs.running[next(iter(self.jobs.running))]["proc"].args)
+        again = jobs_mod.Jobs(os.path.join(self.home, "jobs"), self.skills, self.home)
+        ended = again.take_ended()
+        self.assertEqual([e["why"] for e in ended], ["ended by my restart"])
+        self.assertEqual(again.take_ended(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

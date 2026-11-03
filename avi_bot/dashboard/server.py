@@ -784,6 +784,7 @@ class Arm:
         if host is not None and host.speaker is not None:
             host.speaker.halt()
         killed = self.kill_mind()
+        threading.Thread(target=kill_jobs, name="stop-jobs", daemon=True).start()
         ms = round((time.time() - t0) * 1000)
         self.bus.publish("stopped", {"why": why, "ms": ms, "mind": killed})
         self.note(f"STOP ({why}): done in {ms} ms"
@@ -922,11 +923,17 @@ class Arm:
         except Exception as exc:
             self.note(f"facing him: {exc!r}")
 
+    def arm_free(self):
+        """Nothing else has the arm: no stop, no move playing, no survey, and not
+        turning to him. A small move pushed mid-turn would pull the base back."""
+        return not (self.engine.held() or self.engine.busy() or self.survey_lock.locked()
+                    or self._facing.locked())
+
     def _acknowledge(self):
         """His words are in: it faces him and moves a little, the way someone shows
         they heard before they answer. The answer itself is seconds away."""
         self._face_him_quietly()
-        if not (self.engine.held() or self.engine.busy() or self.survey_lock.locked()):
+        if self.arm_free():
             self.engine.push(gestures.beat(0.8))
 
     def he_starts_talking(self, hearing):
@@ -954,7 +961,7 @@ class Arm:
                 time.sleep(wait)
                 if time.time() > end - 0.4:
                     return
-                if not (self.engine.held() or self.engine.busy() or self.survey_lock.locked()):
+                if self.arm_free():
                     self.engine.push(gestures.beat(min(1.0, end - time.time())))
                 wait = random.uniform(*BEAT_EVERY_S)
         threading.Thread(target=run, name="beats", daemon=True).start()
@@ -971,6 +978,10 @@ class Arm:
             self._facing.release()
 
     def _face_him(self, near=FACING_FRACTION):
+        # A small move ends in about a second: wait for it rather than not turning.
+        end = time.time() + FACE_WAIT_S
+        while self.engine.busy() and time.time() < end:
+            time.sleep(0.1)
         if (self.engine.held() or self.engine.busy() or self.survey_lock.locked()
                 or self.latest is None):
             return False
@@ -3470,6 +3481,23 @@ def _clipped(d, frame):
 DEFAULT_VOICE = "en_US-amy-medium.onnx"
 
 
+def kill_jobs():
+    """End every background program AVI started (avi_home/jobs.py marks them). The mind
+    ends them on his stop, and killing the mind ends its own, but one left from a mind
+    that crashed has no parent to take it down."""
+    import subprocess
+    if os.name != "nt":
+        return
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+                    "Where-Object { $_.CommandLine -like '*" + JOB_MARK + "*' } | "
+                    "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
+                   capture_output=True, timeout=30)
+
+
+JOB_MARK = "--avi-job"    # the same as avi_home/jobs.py MARK
+
+
 def voice_path(name=None):
     """The Piper model for a voice name; the default if it is missing.
     Only a bare file name in assistant/ -- the setting comes over HTTP."""
@@ -3826,9 +3854,10 @@ def desk_scan(arm, latest, min_conf=0.30, el_step=10.0, az_step=16.0,
 # moved it.
 LOOK_HOLD_S = 15.0
 SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under way
-FACING_FRACTION = 0.12
-FACE_AGAIN_S = 3.0
-BEAT_EVERY_S = (1.6, 2.3)  # between the small moves it makes while talking         # turning to him when he starts talking, at most this often    # he is "in front of it" within this share of the view from the middle
+FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle
+FACE_AGAIN_S = 3.0        # turning to him when he starts talking, at most this often
+BEAT_EVERY_S = (1.6, 2.3)  # between the small moves it makes while talking
+FACE_WAIT_S = 1.5         # how long a turn to him waits for a small move to finish
 VLM_PRELOAD_S = 90.0      # after start, so the camera, ear and arm come up first
 
 

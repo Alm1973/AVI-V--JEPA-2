@@ -14,6 +14,7 @@ import sys
 import time
 
 MAX_S = 24 * 3600.0
+MARK = "--avi-job"        # on every job's command line, so the body's stop can find them
 MAX_JOBS = 4
 TAIL = 600
 RUNNER = """
@@ -36,6 +37,39 @@ class Jobs:
         self.running = {}                 # id -> {"name", "args", "started", "proc", "log"}
         self.seq = 0
         os.makedirs(folder, exist_ok=True)
+        self._ended = self._end_leftovers()
+
+    def _pids_path(self):
+        return os.path.join(self.folder, "running.json")
+
+    def _remember(self):
+        try:
+            with open(self._pids_path(), "w") as f:
+                json.dump({job: {"pid": j["proc"].pid, "name": j["name"]}
+                           for job, j in self.running.items()}, f)
+        except OSError:
+            pass
+
+    def _end_leftovers(self):
+        """Jobs from before a restart are nobody's now, so nothing could stop them: they
+        end, and the mind hears which, to start again if they still matter."""
+        try:
+            with open(self._pids_path()) as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            return []
+        out = []
+        for job, j in old.items():
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(int(j["pid"]))],
+                               capture_output=True)
+            out.append({"job": job, "name": j.get("name"), "why": "ended by my restart",
+                        "ok": False, "said": "", "ran_s": None})
+        try:
+            os.remove(self._pids_path())
+        except OSError:
+            pass
+        return out
 
     def start(self, name, args=None):
         if name not in self.skills.names():
@@ -47,7 +81,8 @@ class Jobs:
         job = f"{name}-{int(self.clock())}-{self.seq}"
         log = os.path.join(self.folder, job + ".log")
         with open(log, "w", encoding="utf-8") as out:
-            proc = self.popen([self.python, "-u", "-c", RUNNER, self.skills._dir(name), self.home],
+            proc = self.popen([self.python, "-u", "-c", RUNNER, self.skills._dir(name), self.home,
+                               MARK],
                               stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
                               cwd=self.home, text=True, encoding="utf-8", errors="replace")
         try:
@@ -57,6 +92,7 @@ class Jobs:
             pass
         self.running[job] = {"name": name, "args": args or {}, "started": self.clock(),
                              "proc": proc, "log": log}
+        self._remember()
         return True, f"started job {job}"
 
     def _tail(self, log):
@@ -71,6 +107,7 @@ class Jobs:
 
     def _end(self, job, why):
         j = self.running.pop(job)
+        self._remember()
         p = j["proc"]
         if p.poll() is None:
             if os.name == "nt":
