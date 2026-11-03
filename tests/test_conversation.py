@@ -24,6 +24,7 @@ def arm_class(*names):
     picked = [n for n in arm.body if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in picked} == set(names), "missing from Arm"
     space = {"os": os, "time": time, "threading": threading, "ear_mod": ear_mod,
+             "SAY_WAIT_S": 0.3,
              "body_api_mod": B,
              "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
              "settings_mod": None}
@@ -237,3 +238,35 @@ class TheOneHonestLine(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpeakingDoesntHoldTheMind(unittest.TestCase):
+    def make(self, seconds):
+        Say = arm_class("body_say")
+        a = Say()
+        spoken = []
+
+        class Speaker:
+            def enabled(self):
+                return True
+
+            def say(self, text):
+                time.sleep(seconds)
+                spoken.append(text)
+                return True
+        a.brain_host = type("Host", (), {"speaker": Speaker(), "_brain": None})()
+        a.engine = type("Engine", (), {"held": staticmethod(lambda: False)})
+        a.last_heard_at, a.note = 0.0, lambda m: None
+        a.body_language = lambda move=None: None
+        return a, spoken
+
+    def test_a_long_answer_returns_once_it_is_under_way(self):
+        a, spoken = self.make(2.0)
+        t0 = time.time()
+        self.assertEqual(a.body_say("a long answer"), {"said": True, "speaking": True})
+        self.assertLess(time.time() - t0, 1.0)
+
+    def test_a_short_one_says_how_it_went(self):
+        a, spoken = self.make(0.0)
+        self.assertEqual(a.body_say("hi"), {"said": True})
+        self.assertEqual(spoken, ["hi"])

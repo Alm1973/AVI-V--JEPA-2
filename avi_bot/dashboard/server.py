@@ -882,7 +882,23 @@ class Arm:
                   else f"AVI says: {text}")
         self.last_heard_at = 0.0
         self.body_language(move)
-        return {"said": bool(host.speaker.say(text))}
+        # Back to the mind once it's under way, not when it's over: a long answer held
+        # the mind for up to 17 s, when it could already be doing what it said it would.
+        # The speaker keeps one voice at a time, so a second say waits its turn.
+        box, done = {}, threading.Event()
+
+        def speak():
+            try:
+                box["said"] = bool(host.speaker.say(text))
+            except Exception as exc:
+                box["said"] = False
+                self.note(f"speaking: {exc!r}")
+            finally:
+                done.set()
+        threading.Thread(target=speak, name="body-say", daemon=True).start()
+        if done.wait(SAY_WAIT_S):
+            return {"said": box["said"]}
+        return {"said": True, "speaking": True}
 
     def body_language(self, move=None):
         """While it talks: turn to face him, then the gesture the mind chose for the
@@ -3733,6 +3749,7 @@ def desk_scan(arm, latest, min_conf=0.30, el_step=10.0, az_step=16.0,
 # and a find used to leave the arm staring at a pen until something else
 # moved it.
 LOOK_HOLD_S = 15.0
+SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under way
 FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle
 VLM_PRELOAD_S = 90.0      # after start, so the camera, ear and arm come up first
 
