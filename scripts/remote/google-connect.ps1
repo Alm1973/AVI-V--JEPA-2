@@ -7,6 +7,9 @@
 #>
 param([string]$Client = "")
 $ErrorActionPreference = "Stop"
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  throw "Open PowerShell with Run as administrator, then run this again. Only an administrator can reach AVI's folder."
+}
 $home_ = "C:\AVI\home"
 if (-not $Client) {
   $Client = Get-ChildItem "$env:USERPROFILE\Downloads\client_secret*.json" -ErrorAction SilentlyContinue |
