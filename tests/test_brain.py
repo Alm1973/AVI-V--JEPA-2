@@ -658,4 +658,4 @@ class NeverPaid(unittest.TestCase):
         """OpenRouter bills any slug without ':free' to the account."""
         for name, url, model, per_day, per_min in providers.CHAIN:
             if name == "openrouter":
-                self.assertTrue(model.endswith(":free"), model)
+                self.assertTrue(model.endswith(":free") or providers.PAID.get(name) == model, model)

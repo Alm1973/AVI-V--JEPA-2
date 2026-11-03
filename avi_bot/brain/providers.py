@@ -56,14 +56,24 @@ CHAIN = [
      "nvidia/nemotron-3-ultra-550b-a55b:free", 700, 20),
     ("openrouter-super", "https://openrouter.ai/api/v1",
      "nvidia/nemotron-3.5-super-vl:free", 300, 20),
+    # The one paid model, which he chose (2026-11-03: "would it be better to use a
+    # stronger model? if yes go do that"). $0.10 a million tokens in and $0.50 out on
+    # OpenRouter that day, about $0.0005 a thought, so the day's cap here is at most
+    # about $0.45, from his $10 of credit. Last in the plain order, so his quick
+    # commands stay free; the mind asks for it first. Anything else paid needs his say.
+    ("openrouter-haiku", "https://openrouter.ai/api/v1", "anthropic/claude-haiku-5.5",
+     600, 30),
     ("github", "https://models.github.ai/inference", "openai/gpt-4o-mini",
      150, 15),
     ("local", None, "Qwen2.5-VL-3B-Instruct", None, None),
 ]
 
+# Paid models he chose, by name. Every other OpenRouter slug must be :free.
+PAID = {"openrouter-haiku": "anthropic/claude-haiku-5.5"}
+
 KEY_ENV = {"groq": "GROQ_API_KEY", "groq-120b": "GROQ_API_KEY",
            "groq-qwen": "GROQ_API_KEY", "openrouter": "OPENROUTER_API_KEY",
-           "openrouter-super": "OPENROUTER_API_KEY",
+           "openrouter-super": "OPENROUTER_API_KEY", "openrouter-haiku": "OPENROUTER_API_KEY",
            "github": "GITHUB_TOKEN", "local": None}
 
 # Stay this far inside each free limit. Not 100%: the counter and the

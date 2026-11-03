@@ -11,7 +11,11 @@ from learn import copy_model, curiosity, gestures, helps, identity, routine
 DAY = 86400.0
 PROMPT = """You are AVI reviewing your day. Below is what happened and how he reacted.
 Write what you learned about helping him: specific and useful, grounded in what
-happened. Reply as JSON only: {"lessons": ["..."], "goals": ["small things to try tomorrow"]}
+happened. Then set yourself goals that would make you more useful to him: something to
+learn about him, a skill to build or fix (one that failed, or something he asked for that
+you couldn't do), a connection to make. Each one concrete enough to work on in your own
+time and to tell when it's done.
+Reply as JSON only: {"lessons": ["..."], "goals": ["..."]}
 
 """
 

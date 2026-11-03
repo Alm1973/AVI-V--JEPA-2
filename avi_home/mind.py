@@ -271,7 +271,10 @@ class Mind:
             return None
         features = state_mod.features(self.state, self.memory_view())
         strong = any(e["kind"] in ("reply", "stopped") for e in self.pending)
-        if not strong and self.models.copy.should_skip(features):
+        # Its own check-ins are where it works on its goals and builds skills, so the
+        # copy, which learns that most moments need nothing, never skips those.
+        if (not strong and trigger != "your check-in"
+                and self.models.copy.should_skip(features)):
             # An obvious moment: nothing to do, and a thought saved.
             self.memory.decision(trigger, features, False, by="copy")
             self.pending = []
