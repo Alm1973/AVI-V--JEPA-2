@@ -534,6 +534,28 @@ class BodyLanguage(Base):
         self.assertTrue(set(tools_mod.GESTURES) <= set(arm_tools.ARM_GESTURES))
 
 
+class NotesArentSaid(Base):
+    def reply(self, m):
+        self.body.events_out.append({"seq": 3, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "no goal"}})
+
+    def test_a_note_about_him_isnt_said_and_it_is_asked_to_speak(self):
+        m = self.mind([_text("wait"), _text("I stopped talking after he said no goal."),
+                       _calls(("wait", {"minutes": 10}))])
+        m.tick()
+        self.reply(m)
+        m.tick()
+        self.assertEqual(self.body.said, [])
+        self.assertIn("reached only you", self.body.seen[-1][-1]["content"])
+
+    def test_words_for_him_are_still_said(self):
+        m = self.mind([_text("wait"), _text("Mostly English, as far as I know.")])
+        m.tick()
+        self.reply(m)
+        m.tick()
+        self.assertEqual(self.body.said, ["Mostly English, as far as I know."])
+
+
 class JobsInTheMind(Base):
     def test_his_stop_ends_jobs_and_an_ended_job_wakes_it(self):
         m = self.mind([_calls(("wait", {"minutes": 30}))] * 3)

@@ -71,6 +71,10 @@ OUT_OF_THINKING = "I heard you, but I'm out of thinking for now."
 OUT_OF_THINKING_EVERY_S = 600.0
 BAD_CALL = ("That tool call wasn't valid. Your body's tools go through `robot`, like "
             "robot(name=\"lamp\", args={\"action\": \"on\"}). The rest open with `workshop`.")
+# Text written about him in the third person is a note to itself, not something to say.
+ABOUT_HIM = re.compile(r"\b(he|him|his|he's|Shaurya)\b", re.I)
+TEXT_IS_PRIVATE = ("That text reached only you: he hears nothing unless you call `say`. If "
+                   "you meant to answer him, say it to him now; if not, `wait`.")
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 MAIL_CHECK_S = 300.0        # how often to look for new mail, once it has an account
 
@@ -461,7 +465,7 @@ class Mind:
         acted, steps, ended, retries, said_any = False, 0, "done", 0, False
         schemas = tools_mod.TALK if hurry else tools_mod.CORE
         waiting = hurry
-        interrupts = 0
+        interrupts, asked_to_say = 0, False
         while True:
             reply, new = self.ask_model(
                 self.trim(messages), schemas,
@@ -522,6 +526,16 @@ class Mind:
                 note = (message.get("content") or "").strip()
                 if note:
                     self.log(f"thought: {note[:200]}")
+                if note and not said_any and hurry and ABOUT_HIM.search(note):
+                    # A note to itself about him, not words for him: Haiku wrote "I stopped
+                    # talking after he said..." and he heard it (2026-11-03). It's asked
+                    # once to use say if it meant to speak.
+                    if not asked_to_say:
+                        asked_to_say = True
+                        messages.append({"role": "assistant", "content": note})
+                        messages.append({"role": "user", "content": TEXT_IS_PRIVATE})
+                        continue
+                    break
                 if note and not said_any and hurry:
                     # He spoke to it and it answered in text, which goes nowhere.
                     # Stronger models do this. He shouldn't get silence for it.
