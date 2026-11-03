@@ -198,7 +198,7 @@ class Host:
             return {"error": f"brain unavailable: {self.error}"}
         try:
             with self._turn:
-                r = brain.skills.run(name, dict(args or {}))
+                r = brain.skills.run(name, dict(args or {}), lenient=True)
         except Exception as exc:
             return {"error": repr(exc)}
         return {"ok": r.ok, "error": r.error, "say": r.text,

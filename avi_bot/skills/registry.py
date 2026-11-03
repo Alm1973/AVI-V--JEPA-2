@@ -70,10 +70,11 @@ class Registry:
         """
         return sorted(set(tools.BY_NAME) - set(self.handlers))
 
-    def run(self, name, args=None):
-        """Execute one call. Never raises."""
+    def run(self, name, args=None, lenient=False):
+        """Execute one call. Never raises. lenient: the args came from a model, so a
+        number past a limit becomes the limit (tools.validate_call)."""
         started = self.clock()
-        clean, err = tools.validate_call(name, args or {})
+        clean, err = tools.validate_call(name, args or {}, lenient=lenient)
         if err is not None:
             return Result(name, False, error=err,
                           ms=(self.clock() - started) * 1000)

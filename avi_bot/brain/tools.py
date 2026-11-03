@@ -271,10 +271,17 @@ def validate_call(name, args, lenient=False):
                 value = int(value)
             except (TypeError, ValueError):
                 return None, f"{name}.{key}: {value!r} is not an integer"
+            # From a model, a number past a limit becomes the limit: refused, it cost a
+            # whole model call to send look_around 6 instead of 8 (2026-11-01). The
+            # limit is still the limit either way.
             if "minimum" in rule and value < rule["minimum"]:
-                return None, f"{name}.{key}: {value} below {rule['minimum']}"
+                if not lenient:
+                    return None, f"{name}.{key}: {value} below {rule['minimum']}"
+                value = rule["minimum"]
             if "maximum" in rule and value > rule["maximum"]:
-                return None, f"{name}.{key}: {value} above {rule['maximum']}"
+                if not lenient:
+                    return None, f"{name}.{key}: {value} above {rule['maximum']}"
+                value = rule["maximum"]
         elif kind == "boolean":
             if not isinstance(value, bool):
                 return None, f"{name}.{key}: {value!r} is not true/false"
@@ -282,12 +289,16 @@ def validate_call(name, args, lenient=False):
             if not isinstance(value, list):
                 return None, f"{name}.{key}: {value!r} is not a list"
             if "maxItems" in rule and len(value) > rule["maxItems"]:
-                return None, f"{name}.{key}: more than {rule['maxItems']}"
+                if not lenient:
+                    return None, f"{name}.{key}: more than {rule['maxItems']}"
+                value = value[:rule["maxItems"]]
         elif kind == "string":
             if not isinstance(value, str):
                 return None, f"{name}.{key}: {value!r} is not a string"
             if "maxLength" in rule and len(value) > rule["maxLength"]:
-                return None, f"{name}.{key}: longer than {rule['maxLength']}"
+                if not lenient:
+                    return None, f"{name}.{key}: longer than {rule['maxLength']}"
+                value = value[:rule["maxLength"]]
             if "enum" in rule and value not in rule["enum"]:
                 return None, (f"{name}.{key}: {value!r} not in "
                               f"{rule['enum']}")

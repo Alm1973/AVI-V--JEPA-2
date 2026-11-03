@@ -22,5 +22,23 @@ class Filler(unittest.TestCase):
             self.assertIsNone(intents.match(words), words)
 
 
+
+class OutOfRange(unittest.TestCase):
+    def test_a_models_number_past_a_limit_becomes_the_limit(self):
+        from avi_bot.brain import tools
+        args, err = tools.validate_call("look_around", {"count": 8}, lenient=True)
+        self.assertIsNone(err)
+        self.assertEqual(args["count"], 6)
+
+    def test_the_strict_check_still_refuses(self):
+        from avi_bot.brain import tools
+        self.assertIsNotNone(tools.validate_call("look_around", {"count": 8})[1])
+
+    def test_a_wrong_choice_is_still_refused(self):
+        from avi_bot.brain import tools
+        self.assertIsNotNone(tools.validate_call("play_emotion", {"name": "backflip"},
+                                                 lenient=True)[1])
+
+
 if __name__ == "__main__":
     unittest.main()
