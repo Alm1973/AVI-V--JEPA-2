@@ -890,10 +890,17 @@ class Arm:
         # the mind for up to 17 s, when it could already be doing what it said it would.
         # The speaker keeps one voice at a time, so a second say waits its turn.
         box, done = {}, threading.Event()
+        asked = time.time()
+
+        def sentence(i, seconds):
+            if i == 0:
+                # How long the voice takes to start: the last unmeasured part of a reply.
+                self.note(f"voice started {time.time() - asked:.2f} s after the say")
+            self.on_sentence(i, seconds)
 
         def speak():
             try:
-                box["said"] = bool(host.speaker.say(text, on_sentence=self.on_sentence))
+                box["said"] = bool(host.speaker.say(text, on_sentence=sentence))
             except Exception as exc:
                 box["said"] = False
                 self.note(f"speaking: {exc!r}")
