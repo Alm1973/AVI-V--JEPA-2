@@ -21,12 +21,12 @@ print("\\n@@RESULT@@" + json.dumps(skill.run(json.loads(sys.stdin.read())), defa
 """
 
 
-def run_bounded(argv, timeout, cwd=None, stdin=None):
+def run_bounded(argv, timeout, cwd=None, stdin=None, env=None):
     """(returncode or None if it was stopped, stdout, stderr). Always comes back. Plain
     subprocess.run can wait forever if the command left something running that holds its
     output open, and on a timeout it only stops the first process, not what that started."""
     p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else None,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env,
                          text=True, encoding="utf-8", errors="replace")
     try:
         out, err = p.communicate(input=stdin, timeout=float(timeout))
@@ -53,6 +53,12 @@ class Skills:
     def _dir(self, name):
         return os.path.join(self.folder, name)
 
+    def env(self):
+        """Its home on the path, so a skill can use its body: from body import Body."""
+        home = os.path.dirname(os.path.abspath(self.folder))
+        return dict(os.environ, PYTHONPATH=os.pathsep.join(
+            p for p in (home, os.environ.get("PYTHONPATH")) if p))
+
     def _meta(self, name):
         with open(os.path.join(self._dir(name), "meta.json")) as f:
             return json.load(f)
@@ -78,7 +84,8 @@ class Skills:
             f.write(code)
         with open(os.path.join(trial, "test_skill.py"), "w", encoding="utf-8") as f:
             f.write(test)
-        code_, out, err = run_bounded([self.python, "test_skill.py"], timeout, cwd=trial)
+        code_, out, err = run_bounded([self.python, "test_skill.py"], timeout, cwd=trial,
+                                      env=self.env())
         if code_ is None:
             shutil.rmtree(trial, ignore_errors=True)
             return False, f"its test ran longer than {timeout:.0f} s"
@@ -103,7 +110,7 @@ class Skills:
         meta["uses"] += 1
         meta["last_used"] = self.clock()
         code_, out, err = run_bounded([self.python, "-c", RUNNER, self._dir(name)], timeout,
-                                      stdin=json.dumps(args or {}))
+                                      stdin=json.dumps(args or {}), env=self.env())
         if code_ is None:
             meta["failed"] += 1
             self._save(name, meta)

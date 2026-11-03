@@ -95,6 +95,13 @@ SCHEMAS = [
            "code": _s("skill.py"), "test": _s("test_skill.py"),
            "params": {"type": "object"}}, ["name", "description", "code", "test"]),
     _tool("run_skill", "Run a skill you made.", {"name": _s("skill"), "args": {"type": "object"}}, ["name"]),
+    _tool("start_job", "Run a skill in the background with no time limit, for anything "
+          "that goes on over time: an alarm, watching for something, following him. Its "
+          "code can use your body: from body import Body; b = Body(); b.say(text), "
+          "b.tool(name, args), b.look(question), b.state(), b.events(after). You hear "
+          "when it ends, and his stop ends it.",
+          {"name": _s("skill"), "args": {"type": "object"}}, ["name"]),
+    _tool("stop_job", "Stop a background job, or all of them with no id.", {"id": _s("job id")}),
     _tool("drop_skill", "Delete a skill that isn't earning its place.", {"name": _s("skill")}, ["name"]),
     _tool("connect", "Connect to an MCP server, by command or url. Returns its tools.",
           {"name": _s("your name for it"), "command": _s("command to start it"),
@@ -379,6 +386,16 @@ class Tools:
     def t_run_skill(self, name, args=None):
         ok, out = self.skills.run(name, args)
         return out if ok else f"it failed: {out}"
+
+    def t_start_job(self, name, args=None):
+        ok, out = self.mind.jobs.start(name, args) if self.mind else (False, "no mind")
+        if ok:
+            self._feed("job", f"{name} {json.dumps(args or {})[:120]}")
+        return out
+
+    def t_stop_job(self, id=None):
+        ended = self.mind.jobs.stop(id or None) if self.mind else []
+        return f"stopped {len(ended)}" if ended else "no such job running"
 
     def t_drop_skill(self, name):
         gone = self.skills.drop(name)

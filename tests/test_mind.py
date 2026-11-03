@@ -516,6 +516,23 @@ class ListeningWhileThinking(Base):
         self.assertIn("loud sound", line)
 
 
+class JobsInTheMind(Base):
+    def test_his_stop_ends_jobs_and_an_ended_job_wakes_it(self):
+        m = self.mind([_calls(("wait", {"minutes": 30}))] * 3)
+        m.tick()
+        stops = []
+        done = [{"job": "alarm-1", "name": "alarm", "why": "finished", "ok": True,
+                 "said": "he got up", "ran_s": 60}]
+        m.jobs.stop = lambda job=None, why="stopped": stops.append(why) or []
+        m.jobs.take_ended = lambda: [done.pop()] if done else []
+        self.body.events_out.append({"seq": 5, "ts": BASE, "kind": "stopped", "detail": {}})
+        m.tick()
+        self.assertEqual(stops, ["he stopped me"])
+        context = self.body.seen[-1][1]["content"]
+        self.assertIn("job_ended", context)
+        self.assertIn("he got up", context)
+
+
 class WhatItSaid(Base):
     def said(self, minutes_ago, text, reaction=None, kind="say"):
         self.now[0] = BASE - minutes_ago * 60

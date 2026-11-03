@@ -19,6 +19,7 @@ HOME = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOME))
 
 import outcomes as outcomes_mod                       # noqa: E402
+import jobs as jobs_mod                               # noqa: E402
 import state as state_mod                             # noqa: E402
 import tools as tools_mod                             # noqa: E402
 from body import FAST, MODELS, Body, BodyError        # noqa: E402,F401
@@ -83,6 +84,8 @@ class Mind:
         self.sleep = sleep
         self.log = log
         self.skills = Skills(os.path.join(self.home, "skills"))
+        self.jobs = jobs_mod.Jobs(os.path.join(self.home, "jobs"), self.skills, self.home,
+                                  clock=clock)
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
         self.tools = tools_mod.Tools(body, memory, self.skills, self.connectors,
                                      self.home, mind=self)
@@ -124,6 +127,8 @@ class Mind:
         for ev in got["events"]:
             self.memory.event(ev)
             self.outcomes.on_event(ev)
+            if ev["kind"] == "stopped":
+                self.jobs.stop(why="he stopped me")     # his off switch ends them too
             if ev["kind"] in ("reply", "command"):
                 self.heard = (self.heard + [str((ev.get("detail") or {}).get("text") or "")])[-3:]
             if self.seen_bus and (ev["kind"] in ALWAYS_WAKE or ev["kind"] not in self.ignore):
@@ -248,6 +253,8 @@ class Mind:
                 return "off"
         self.run_once()
         self.read_events()
+        for done in self.jobs.take_ended():
+            self.pending.append({"kind": "job_ended", "ts": now, "detail": done})
         self.check_mail()
         try:
             self.state = self.body.state()
@@ -297,6 +304,9 @@ class Mind:
                 for a in did[-(TALK_ACTIONS if talking else 10):]))
             if not words:
                 lines.append(self._his_silence(now, did))
+        jobs = self.jobs.words()
+        if jobs:
+            lines.append("Jobs you have running: " + "; ".join(jobs))
         quick = self._quick_rules(now)
         if quick:
             lines.append(quick)
