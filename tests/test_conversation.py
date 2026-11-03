@@ -66,7 +66,7 @@ class Host:
     def reads_as_command(self, text):
         return self.command
 
-    def ask(self, text):
+    def ask(self, text, quick=False):
         self.asked.append(text)
         return self.out
 

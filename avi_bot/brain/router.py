@@ -299,7 +299,7 @@ class Router:
         return speech.CHAT
 
     # --- the one entry point -------------------------------------------
-    def handle(self, utterance, context=None):
+    def handle(self, utterance, context=None, quick=False):
         """Decide what should happen. Never raises, always returns a Decision.
 
         The speech policy is applied here, at the end, once, to every route --
@@ -310,8 +310,11 @@ class Router:
         decision = None
         try:
             local = self._local(utterance)
+            # quick: the body already judged the rules cover this request as it stands
+            # (brain_host.reads_as_command). The cloud first cost "what time is it"
+            # 4 s for the same answer (2026-11-01).
             instant = bool(local is not None and local.calls
-                           and local.calls[0][0] in self.INSTANT)
+                           and (quick or local.calls[0][0] in self.INSTANT))
             short = self._shortcut(utterance)
             if short is not None and short[1] and not instant:
                 decision = self._learned(utterance, short[0])

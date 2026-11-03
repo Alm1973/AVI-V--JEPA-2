@@ -1527,8 +1527,8 @@ class Arm:
         self.hearing_commands += 1
         self.last_heard_at = t0
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
-        if (self.mind_can_think()
-                and not (host is not None and host.reads_as_command(text))):
+        quick = host is not None and host.reads_as_command(text)
+        if self.mind_can_think() and not quick:
             # The mind can plan, compose and build. A plain request takes the
             # short path below, and so does everything if the mind can't think.
             if kind == "command" and host is not None and host.speaker is not None:
@@ -1539,7 +1539,7 @@ class Arm:
                              daemon=True).start()
             return
         if host is not None:
-            out = host.ask(text)
+            out = host.ask(text, quick=quick)
             # A move with no speech ends no sound, so nothing else reopens
             # the follow-up window (a sound's end does, for a spoken reply).
             hearing.spoke()

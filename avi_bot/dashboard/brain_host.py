@@ -278,8 +278,9 @@ class Host:
             return False
         return False
 
-    def ask(self, text):
-        """One text turn. Never raises."""
+    def ask(self, text, quick=False):
+        """One text turn. Never raises. quick: reads_as_command said the quick rules
+        cover it as it stands, so they answer it here, without the cloud."""
         text = (text or "").strip()
         if not text:
             return {"error": "say something"}
@@ -289,7 +290,7 @@ class Host:
             return {"error": f"brain unavailable: {self.error}"}
         try:
             with self._turn:
-                decision, results = brain.handle(text)
+                decision, results = brain.handle(text, quick=quick)
         except Exception as exc:
             self.note(f"brain turn failed: {exc!r}")
             return {"error": repr(exc)}

@@ -83,7 +83,7 @@ class TheDashboardUsesIt(unittest.TestCase):
                      "settings_mod.set_hearing_debug(",
                      "said.put_nowait((utt, ear.last_began))",
                      "hearing.hear(samples, began)",
-                     "host.ask(text)\n            # A move with no speech",
+                     "host.ask(text, quick=quick)\n            # A move with no speech",
                      "self.listener.speaking(on, self.speaker_padded_s)"):
             self.assertIn(want, src)
 

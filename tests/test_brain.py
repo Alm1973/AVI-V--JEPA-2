@@ -653,6 +653,24 @@ class TheQuickRulesHint(unittest.TestCase):
         self.assertIn("Now: x.", seen[0])
 
 
+class QuickRequestsStayLocal(unittest.TestCase):
+    def test_a_request_the_rules_cover_never_waits_on_the_cloud(self):
+        sent = []
+        r = router_mod.Router(chain=chain(lambda *a: sent.append(a) or {}), cloud_first=True)
+        d = r.handle("what time is it real quick?", quick=True)
+        self.assertEqual(sent, [])
+        self.assertEqual(d.calls[0][0], "get_time")
+
+    def test_without_quick_the_cloud_still_goes_first(self):
+        sent = []
+
+        def send(*a):
+            sent.append(a)
+            raise providers.ProviderError("groq", "down")
+        router_mod.Router(chain=chain(send), cloud_first=True).handle("what time is it")
+        self.assertTrue(sent)
+
+
 class NeverPaid(unittest.TestCase):
     def test_every_openrouter_model_is_a_free_slug(self):
         """OpenRouter bills any slug without ':free' to the account."""

@@ -801,7 +801,7 @@ class Avi:
         return ", ".join(on) or None
 
     # --- the two entry points --------------------------------------------
-    def handle(self, utterance):
+    def handle(self, utterance, quick=False):
         """One turn: hear, route, execute, speak. Never raises."""
         sit = {}
         if self.situation is not None:
@@ -825,7 +825,7 @@ class Avi:
             moves=self._moves_words(),
             mood=(self.mood.emotion() if self.mood else None),
             turns=self.turns[-6:])
-        decision = self.router.handle(utterance, context=ctx)
+        decision = self.router.handle(utterance, context=ctx, quick=quick)
         results = self.skills.run_all(decision.calls)
 
         # A skill that produced something sayable overrides the model's own
