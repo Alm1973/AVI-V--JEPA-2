@@ -748,7 +748,8 @@ class Avi:
         if self.arm is None:
             return "I have no arm attached.", None
         self._hold(60.0)
-        self._safe(lambda: self.arm.recall(name))
+        if self._safe(lambda: self.arm.recall(name)) is False:
+            return f"I don't have a pose called {name}.", {"missed": True}
         return None, {"pose": name}
 
     def _play(self, name):

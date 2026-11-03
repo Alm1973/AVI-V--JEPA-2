@@ -33,6 +33,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 import collections
 import threading
@@ -208,6 +209,8 @@ class Arm:
         # One survey at a time: a scheduled desk scan must never start while
         # a /survey or a probe is sweeping the arm.
         self.survey_lock = threading.Lock()
+        self._facing = threading.Lock()
+        self._faced_at = 0.0
         self.latents = threading.Event()
         if settings_mod.load(settings_mod.path()).get("latents"):
             self.latents.set()          # it was on before the restart
@@ -889,7 +892,7 @@ class Arm:
 
         def speak():
             try:
-                box["said"] = bool(host.speaker.say(text))
+                box["said"] = bool(host.speaker.say(text, on_sentence=self.on_sentence))
             except Exception as exc:
                 box["said"] = False
                 self.note(f"speaking: {exc!r}")
@@ -919,9 +922,55 @@ class Arm:
         except Exception as exc:
             self.note(f"facing him: {exc!r}")
 
+    def _acknowledge(self):
+        """His words are in: it faces him and moves a little, the way someone shows
+        they heard before they answer. The answer itself is seconds away."""
+        self._face_him_quietly()
+        if not (self.engine.held() or self.engine.busy() or self.survey_lock.locked()):
+            self.engine.push(gestures.beat(0.8))
+
+    def he_starts_talking(self, hearing):
+        """Someone starts speaking while a conversation is open: turn to him then, not
+        after his words are written down. With him off to the side it used to start
+        answering before it had finished turning (conversation sim, 2026-11-03)."""
+        now = time.time()
+        talking_to_it = max(hearing.follow_until, hearing.awake_until) > hearing.clock()
+        if not talking_to_it or now - self._faced_at < FACE_AGAIN_S:
+            return
+        self._faced_at = now
+        threading.Thread(target=self._face_him_quietly, name="face-him", daemon=True).start()
+
+    def on_sentence(self, i, seconds):
+        """Each sentence after the first starts with a small movement, so a long answer
+        isn't said by a statue: one gesture covered 15% of a long answer in the
+        conversation sim (scripts/conversation_sim.py)."""
+        def run():
+            # A small move every couple of seconds while the sentence lasts, whenever
+            # the arm is free: after the chosen gesture, and within long sentences.
+            import random
+            end = time.time() + seconds
+            wait = 0.0 if i > 0 else BEAT_EVERY_S[0]
+            while True:
+                time.sleep(wait)
+                if time.time() > end - 0.4:
+                    return
+                if not (self.engine.held() or self.engine.busy() or self.survey_lock.locked()):
+                    self.engine.push(gestures.beat(min(1.0, end - time.time())))
+                wait = random.uniform(*BEAT_EVERY_S)
+        threading.Thread(target=run, name="beats", daemon=True).start()
+
     def face_him(self, near=FACING_FRACTION):
         """Turn to him if the camera sees him and nothing else has the arm. Quiet: no
-        gesture, and no move at all when he's already near the middle of the view."""
+        gesture, and no move at all when he's already near the middle of the view.
+        One turn at a time: two at once fought over the base."""
+        if not self._facing.acquire(blocking=False):
+            return True                   # already turning to him
+        try:
+            return self._face_him(near)
+        finally:
+            self._facing.release()
+
+    def _face_him(self, near=FACING_FRACTION):
         if (self.engine.held() or self.engine.busy() or self.survey_lock.locked()
                 or self.latest is None):
             return False
@@ -947,9 +996,25 @@ class Arm:
             return {"error": "no brain yet"}
         if self.engine.held():
             return {"ok": False, "error": "he pressed stop, so stay still until he talks to you"}
+        if name == "save_pose":
+            return self.save_pose(str((args or {}).get("name") or ""))
         out = host.run_tool(name, args)
         self.hold(60.0)
         return out
+
+    def save_pose(self, name):
+        """Keep where the arm is now under a name of its own, to go back to with
+        go_to_pose. The named poses it was given were examples, not the limit."""
+        name = re.sub(r"[^a-z0-9_]+", "_", name.strip().lower()).strip("_")[:40]
+        if not name:
+            return {"ok": False, "error": "give it a name"}
+        taught = load_taught() or {}
+        if name.upper() in taught or name.upper() in poses.POSES:
+            return {"ok": False, "error": f"{name} is one of the poses you started with; pick a new name"}
+        here = self.snapshot()
+        taught[name] = {j: round(float(here[j]), 1) for j in poses.JOINTS}
+        save_taught(taught)
+        return {"ok": True, "say": None, "data": {"saved": name, **taught[name]}}
 
     @staticmethod
     def body_tools():
@@ -961,9 +1026,15 @@ class Arm:
             if f["name"] == "go_to_pose":
                 # The poses it can actually ask for: taught ones can change.
                 params = json.loads(json.dumps(params))
-                params["properties"]["name"]["enum"] = sorted(poses.POSES)
+                params["properties"]["name"]["enum"] = sorted(
+                    set(poses.POSES) | set(load_taught() or {}))
             out.append({"name": f["name"], "description": f.get("description"),
                         "parameters": params})
+        out.append({"name": "save_pose", "description":
+                    "Keep where your arm is now under a new name, to come back to with "
+                    "go_to_pose. Make your own: the named poses were only a start.",
+                    "parameters": {"type": "object", "properties": {"name": {"type": "string"}},
+                                   "required": ["name"]}})
         return out
 
     def body_look(self, question):
@@ -1363,9 +1434,12 @@ class Arm:
                         "clicks": ear.clicks}
                     if not on:
                         continue
+                    was_listening = ear.listening
                     utt = ear.feed(frame)
                     if ear.listening:
                         self.voices_at = time.time()
+                        if not was_listening:
+                            self.he_starts_talking(hearing)
                     if utt is not None:
                         try:
                             said.put_nowait((utt, ear.last_began))
@@ -1429,8 +1503,8 @@ class Arm:
             if kind == "command" and host is not None and host.speaker is not None:
                 host.speaker.chirp_later("curious")
             self.bus.publish("reply", {"text": text})
-            # It turns to him while it thinks of an answer, as anyone would.
-            threading.Thread(target=self._face_him_quietly, name="face-him",
+            # It turns to him and shows it heard while it thinks of an answer.
+            threading.Thread(target=self._acknowledge, name="acknowledge",
                              daemon=True).start()
             return
         if host is not None:
@@ -1595,6 +1669,8 @@ class Arm:
             taught = load_taught() or {}
             if name in taught:
                 self.set_pose({j: taught[name][j] for j in poses.JOINTS})
+                return True
+            return False
 
         def make():
             from avi_bot import main as main_mod
@@ -3750,7 +3826,9 @@ def desk_scan(arm, latest, min_conf=0.30, el_step=10.0, az_step=16.0,
 # moved it.
 LOOK_HOLD_S = 15.0
 SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under way
-FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle
+FACING_FRACTION = 0.12
+FACE_AGAIN_S = 3.0
+BEAT_EVERY_S = (1.6, 2.3)  # between the small moves it makes while talking         # turning to him when he starts talking, at most this often    # he is "in front of it" within this share of the view from the middle
 VLM_PRELOAD_S = 90.0      # after start, so the camera, ear and arm come up first
 
 

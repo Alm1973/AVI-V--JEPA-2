@@ -326,6 +326,19 @@ NO_OP_UNTIL_M1 = ()
 START_POSE = {"yawn_wake": "REST"}
 
 
+def beat(seconds=0.8, rng=None):
+    """A small movement on the start of a sentence, the way people move a little as they
+    talk. Never the same twice, and small enough to go with anything said."""
+    import random
+    rng = rng or random
+    side = rng.choice((-1.0, 1.0)) * rng.uniform(1.5, 3.5)
+    dip = -rng.uniform(2.0, 4.5)
+    keys = [(0.0, {"base_yaw": 0.0, "wrist": 0.0}),
+            (rng.uniform(0.35, 0.5), {"base_yaw": side, "wrist": dip}),
+            (1.0, {"base_yaw": 0.0, "wrist": 0.0})]
+    return _kf("beat", keys, duration=max(0.5, min(1.2, seconds)))
+
+
 def make(name, **kw):
     try:
         return GESTURES[name](**kw)

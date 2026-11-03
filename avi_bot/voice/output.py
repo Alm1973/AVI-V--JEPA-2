@@ -102,8 +102,9 @@ class Speaker:
         self.last_backend = None
         self.last_error = None
 
-    def say(self, text):
-        """Speak, sentence by sentence. Returns True if anything played."""
+    def say(self, text, on_sentence=None):
+        """Speak, sentence by sentence. Returns True if anything played. on_sentence(i,
+        seconds) is told as each one starts, so the body can move with the words."""
         if not text or not self.enabled() or self.voice is None:
             return False
         if not self._join_line():
@@ -113,11 +114,18 @@ class Speaker:
         try:
             with self._lock:
                 halted = self.halted
+                n_sentence = 0
                 for spoken in self.voice.stream(text):
                     if self.halted != halted:
                         break              # told to stop mid-sentence
                     self.last_backend = getattr(spoken, "backend", None)
                     if spoken.samples:
+                        if on_sentence is not None:
+                            try:
+                                on_sentence(n_sentence, len(spoken.samples) / float(spoken.rate))
+                            except Exception:
+                                pass
+                        n_sentence += 1
                         self._play(to_wav(spoken.samples, spoken.rate))
                         played = True
         finally:

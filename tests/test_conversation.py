@@ -24,7 +24,7 @@ def arm_class(*names):
     picked = [n for n in arm.body if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in picked} == set(names), "missing from Arm"
     space = {"os": os, "time": time, "threading": threading, "ear_mod": ear_mod,
-             "SAY_WAIT_S": 0.3,
+             "SAY_WAIT_S": 0.3, "FACE_AGAIN_S": 3.0,
              "body_api_mod": B,
              "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
              "settings_mod": None}
@@ -97,7 +97,7 @@ def arm(host, thinking_left=100, mind_alive=True):
     a.note = a.notes.append
     a.halt = lambda why: None
     a.faced = threading.Event()
-    a._face_him_quietly = a.faced.set
+    a._face_him_quietly = a._acknowledge = a.faced.set
     a.be_born = lambda: None
     a.body_say = lambda text: (a.said.append(text) or {"said": True})
     a.body_api = B.API({"say": a.body_say}, bus=a.bus)
@@ -250,7 +250,7 @@ class SpeakingDoesntHoldTheMind(unittest.TestCase):
             def enabled(self):
                 return True
 
-            def say(self, text):
+            def say(self, text, on_sentence=None):
                 time.sleep(seconds)
                 spoken.append(text)
                 return True
@@ -258,6 +258,7 @@ class SpeakingDoesntHoldTheMind(unittest.TestCase):
         a.engine = type("Engine", (), {"held": staticmethod(lambda: False)})
         a.last_heard_at, a.note = 0.0, lambda m: None
         a.body_language = lambda move=None: None
+        a.on_sentence = lambda i, s: None
         return a, spoken
 
     def test_a_long_answer_returns_once_it_is_under_way(self):
@@ -270,3 +271,44 @@ class SpeakingDoesntHoldTheMind(unittest.TestCase):
         a, spoken = self.make(0.0)
         self.assertEqual(a.body_say("hi"), {"said": True})
         self.assertEqual(spoken, ["hi"])
+
+
+class TurningToHim(unittest.TestCase):
+    def make(self, follow_until):
+        A = arm_class("he_starts_talking")
+        a = A()
+        a._faced_at, a.turned = 0.0, threading.Event()
+        a._face_him_quietly = a.turned.set
+        hearing = type("H", (), {"follow_until": follow_until, "awake_until": 0.0,
+                                 "clock": staticmethod(time.time)})()
+        return a, hearing
+
+    def test_it_turns_when_he_starts_talking_to_it(self):
+        a, hearing = self.make(time.time() + 10)
+        a.he_starts_talking(hearing)
+        self.assertTrue(a.turned.wait(2.0))
+
+    def test_not_for_talk_that_isnt_to_it(self):
+        a, hearing = self.make(0.0)
+        a.he_starts_talking(hearing)
+        self.assertFalse(a.turned.wait(0.3))
+
+
+class ItsOwnPoses(unittest.TestCase):
+    def test_it_keeps_a_pose_it_made_under_a_new_name(self):
+        import json, tempfile
+        A = arm_class("save_pose")
+        a = A()
+        store = {"ATTENTIVE": {"base_yaw": 90, "shoulder": 80, "elbow": 88, "wrist": 150}}
+        saved = []
+        A.save_pose.__globals__.update(
+            re=__import__("re"),
+            load_taught=lambda: dict(store),
+            save_taught=lambda d: saved.append(d),
+            poses=type("P", (), {"POSES": {"ATTENTIVE": {}}, "JOINTS": ("base_yaw", "shoulder", "elbow", "wrist")}))
+        a.snapshot = lambda: {"base_yaw": 70.0, "shoulder": 60.0, "elbow": 100.0, "wrist": 130.0}
+        out = a.save_pose("Leaning In")
+        self.assertTrue(out["ok"])
+        self.assertEqual(saved[-1]["leaning_in"]["wrist"], 130.0)
+        self.assertFalse(a.save_pose("attentive")["ok"])
+        self.assertFalse(a.save_pose("  ")["ok"])
