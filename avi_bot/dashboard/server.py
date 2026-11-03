@@ -833,7 +833,8 @@ class Arm:
             })
         view, seat = self.view_now()
         out.update({
-            "voices_at": self.voices_at, "last_gesture": self.last_gesture,
+            "voices_at": self.voices_at, "heard_at": self.last_heard_at or None,
+            "last_gesture": self.last_gesture,
             "view": "moving" if view is None else
                     ("his chair" if seat else "elsewhere"),
             "pose": {j: round(float(v), 1) for j, v in self.snapshot().items()},
@@ -920,13 +921,33 @@ class Arm:
         if frame is None:
             return {"error": "no frame"}
         with self._vlm_lock:
-            if self.vlm is None:
-                self.note("loading the local vision model for a look ...")
-                from vlm import DeskVLM
-                self.vlm = DeskVLM()
+            self._load_vlm()
             t0 = time.time()
-            text = self.vlm.ask(question, frame)
+            # Told plainly that the picture is its camera's: asked bare, it has answered
+            # "there is no image attached" about the frame it was given (2026-11-01).
+            text = self.vlm.ask("This photo is what my camera sees right now. "
+                                + question + " Answer in a sentence or two.", frame)
         return {"answer": text, "seconds": round(time.time() - t0, 2)}
+
+    def _load_vlm(self):
+        """Under _vlm_lock. Loading takes about 45 s, which the first look of the day
+        used to spend while he waited (a 68 s answer, 2026-11-01)."""
+        if self.vlm is None:
+            self.note("loading the local vision model ...")
+            from vlm import DeskVLM
+            self.vlm = DeskVLM()
+
+    def preload_vlm(self, after_s=VLM_PRELOAD_S):
+        """Load it once the body has settled, so the first look is quick. It stays
+        loaded after a first look anyway, so this changes when, not how much."""
+        def run():
+            time.sleep(after_s)
+            try:
+                with self._vlm_lock:
+                    self._load_vlm()
+            except Exception as exc:
+                self.note(f"couldn't preload the vision model: {exc!r}")
+        threading.Thread(target=run, name="vlm-preload", daemon=True).start()
 
     def body_vectors(self, kind, since, limit):
         from avi_bot.senses.store import unpack
@@ -952,6 +973,7 @@ class Arm:
                                 "live": "thinking.json"})
         thinking = body_api_mod.Thinking(brain.chain, path=path)
         self.thinking = thinking
+        self.preload_vlm()
         self.mind.enabled = self.mind_enabled()
         api = body_api_mod.API({
             "state": self.body_state, "say": self.body_say,
@@ -3665,6 +3687,7 @@ def desk_scan(arm, latest, min_conf=0.30, el_step=10.0, az_step=16.0,
 # and a find used to leave the arm staring at a pen until something else
 # moved it.
 LOOK_HOLD_S = 15.0
+VLM_PRELOAD_S = 90.0      # after start, so the camera, ear and arm come up first
 
 
 class LockedDetector:

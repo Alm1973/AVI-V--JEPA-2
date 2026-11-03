@@ -1,5 +1,6 @@
 """AVI's mind, with a fake body and scripted models: no robot, no keys."""
 import json
+import time
 import os
 import shutil
 import sys
@@ -453,6 +454,66 @@ class Thinking(Base):
         m = self.mind([_calls(("restart_self", {"why": "changed my code"}))])
         m.tick()
         self.assertEqual(m.restart_wanted, "changed my code")
+
+
+class ListeningWhileThinking(Base):
+    """He spoke while it was busy with something else (2026-11-01: 30 s for an answer)."""
+
+    def slow_body(self, m, words_at_call):
+        """The model call during which he speaks, and how often the model was asked."""
+        model, asked = self.body.model, []
+
+        def slow(messages, tools=None, prefer=None):
+            asked.append(prefer)
+            if len(asked) == words_at_call:
+                self.body.events_out.append({"seq": 9, "ts": self.now[0], "kind": "reply",
+                                             "detail": {"text": "what time is it"}})
+                time.sleep(0.6)               # long enough for the mind to hear him
+            return model(messages, tools, prefer)
+        self.body.model = slow
+        return asked
+
+    def test_a_background_thought_gives_way_to_his_words(self):
+        m = self.mind([_calls(("wait", {"minutes": 30})), _calls(("say", {"text": "12:01"}))])
+        asked = self.slow_body(m, 1)
+        self.assertEqual(m.tick(), "thought")         # let go of, unfinished
+        self.assertEqual(self.body.said, [])
+        self.assertEqual([e["kind"] for e in m.pending], ["reply"])
+        self.body.replies[:] = [_calls(("say", {"text": "12:01"}))]
+        m.tick()
+        self.assertEqual(self.body.said, ["12:01"])
+        self.assertEqual(asked[-1], mind_mod.FAST)
+
+    def test_halfway_through_a_job_his_words_join_it(self):
+        m = self.mind([_calls(("robot", {"name": "nudge", "args": {"direction": "up"}})),
+                       _calls(("say", {"text": "12:01"}))])
+        self.slow_body(m, 2)
+        m.tick()
+        self.assertEqual(self.body.tool_calls[0][0], "nudge")
+        last = self.body.seen[-1][-1]
+        self.assertEqual(last["role"], "user")
+        self.assertIn("what time is it", last["content"])
+        self.assertEqual(self.body.said, ["12:01"])
+
+    def test_a_reply_with_no_answer_doesnt_take_it_down(self):
+        m = self.mind([{"provider": "fake", "result": {"error": {"message": "oops"}}}])
+        m.tick()                                      # no KeyError
+        self.assertEqual(self.body.said, [])
+
+    def test_the_pause_between_ticks_ends_when_he_speaks(self):
+        m = self.mind()
+        m.tick()
+        naps = []
+        m.sleep = naps.append
+        self.body.events_out.append({"seq": 3, "ts": BASE, "kind": "reply", "detail": {"text": "hi"}})
+        m.nap()
+        self.assertEqual(len(naps), 1)
+
+    def test_his_own_voice_isnt_a_mystery_sound(self):
+        line = state_mod.describe({"now": BASE, "voices_at": BASE - 3, "heard_at": BASE - 2})
+        self.assertNotIn("loud sound", line)
+        line = state_mod.describe({"now": BASE, "voices_at": BASE - 3, "heard_at": BASE - 300})
+        self.assertIn("loud sound", line)
 
 
 class WhatItSaid(Base):

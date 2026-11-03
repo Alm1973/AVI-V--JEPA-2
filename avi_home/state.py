@@ -48,6 +48,8 @@ def describe(state, extra=None):
     if state.get("lights_on") is not None:
         bits.append("lights on" if state["lights_on"] else "lights off")
     voices = _ago(now, state.get("voices_at"))
+    if voices and _his_words(state):
+        voices = None             # the loud sound was him, and his words are shown
     if voices:
         # The mic only measures loudness unless it hears "hey AVI". It can't tell a voice
         # from a door or a video, and saying "voices" made AVI act as if it could.
@@ -93,6 +95,13 @@ def describe(state, extra=None):
     if extra:
         bits += [e for e in extra if e]
     return " · ".join(str(b) for b in bits)
+
+
+def _his_words(state):
+    """Was the last loud sound him talking? The mic marks any loud sound, and his own
+    words then read as something it couldn't place ("I heard a loud sound": 2026-11-01)."""
+    loud, heard = state.get("voices_at"), state.get("heard_at")
+    return bool(loud and heard and heard - 60.0 <= loud <= heard + 5.0)
 
 
 def features(state, memory_view=None):

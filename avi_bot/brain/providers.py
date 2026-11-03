@@ -292,6 +292,14 @@ class Chain:
         rank = {name: i for i, name in enumerate(prefer)}
         return sorted(self.chain, key=lambda p: rank.get(p[0], len(rank)))
 
+    @staticmethod
+    def _answer(name, result):
+        """A reply with no answer in it, like an error sent with a 200, is that provider
+        failing, so the next one is tried. The mind crashed on one (2026-11-01)."""
+        if isinstance(result, dict) and not result.get("choices"):
+            raise ProviderError(name, f"no answer in the reply: {str(result)[:160]}")
+        return result
+
     def ask(self, messages, tools=None, prefer=None):
         """First provider that answers, `prefer` tried first. Returns (name, result).
 
@@ -315,7 +323,7 @@ class Chain:
                 continue
             try:
                 try:
-                    result = self.send(name, url, model, safe, tools)
+                    result = self._answer(name, self.send(name, url, model, safe, tools))
                 except ProviderError as exc:
                     wait = retry_after(exc.why)
                     if wait is not None and wait > self.RETRY_MAX_WAIT_S:
@@ -330,7 +338,7 @@ class Chain:
                     self.tried.append((name, f"rate limited; retried after "
                                              f"{wait:.1f}s"))
                     self.sleep(wait + 0.3)
-                    result = self.send(name, url, model, safe, tools)
+                    result = self._answer(name, self.send(name, url, model, safe, tools))
             except ProviderError as exc:
                 self.budget.note(name, failed=True)
                 self.tried.append((name, exc.why))

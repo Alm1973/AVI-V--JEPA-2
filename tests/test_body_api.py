@@ -20,7 +20,7 @@ from avi_bot.brain import providers as P                       # noqa: E402
 def chain(send=None, per_day=1000):
     env = {"GROQ_API_KEY": "x"}
     return P.Chain(chain=[("groq", "u", "m", per_day, 30)],
-                   send=send or (lambda *a: {"choices": [],
+                   send=send or (lambda *a: {"choices": [{"message": {"content": "ok"}}],
                                              "usage": {"total_tokens": 1000}}),
                    env=env)
 
@@ -64,6 +64,13 @@ class ThinkingTest(unittest.TestCase):
 
 
 class ThinkTest(unittest.TestCase):
+    def test_a_reply_with_no_answer_tries_the_next_model(self):
+        c = P.Chain(chain=[("groq", "u", "m", 1000, 30), ("groq-qwen", "u", "m", 1000, 30)],
+                    send=lambda name, *a: ({"error": {"message": "x"}} if name == "groq"
+                                           else {"choices": [{"message": {"content": "ok"}}]}),
+                    env={"GROQ_API_KEY": "x"})
+        self.assertEqual(c.ask([{"role": "user", "content": "hi"}])[0], "groq-qwen")
+
     def test_a_thought_goes_through_and_is_counted(self):
         c = chain()
         t = B.Thinking(c)

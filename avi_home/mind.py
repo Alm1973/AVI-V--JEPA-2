@@ -28,6 +28,8 @@ from memory import Memory                             # noqa: E402
 from skills import Skills                             # noqa: E402
 
 POLL_S = 2.0
+LISTEN_S = 0.25             # how often it listens for him while it waits or thinks
+MAX_INTERRUPTS = 3          # his new words restart a thought at most this often
 HEARTBEAT_S = 20.0
 CHECK_IN_MIN = 30.0         # when it gave no time of its own
 BACKOFF_S = 120.0           # the models are unreachable
@@ -352,7 +354,8 @@ class Mind:
                 + (" You told him at the time that you were out of thinking."
                    if self.told_at is not None and self.told_at >= old[0]["ts"] else ""))
         if new:
-            line = "He just said to you: " + " / ".join(
+            line = ("He just said to you, oldest first: " if len(new) > 1
+                    else "He just said to you: ") + " / ".join(
                 json.dumps((e.get("detail") or {}).get("text") or "")
                 + ("" if now - (e.get("ts") or now) < 60 else f" ({state_mod._ago(now, e['ts'])})")
                 for e in new)
@@ -445,10 +448,36 @@ class Mind:
         acted, steps, ended, retries, said_any = False, 0, "done", 0, False
         schemas = tools_mod.TALK if hurry else tools_mod.CORE
         waiting = hurry
+        interrupts = 0
         while True:
-            reply = self.body.model(self.trim(messages), schemas,
-                                    prefer=MODELS if schemas is tools_mod.SCHEMAS or not waiting else FAST)
+            reply, new = self.ask_model(
+                self.trim(messages), schemas,
+                MODELS if schemas is tools_mod.SCHEMAS or not waiting else FAST,
+                listen=interrupts < MAX_INTERRUPTS)
+            if new:
+                interrupts += 1
+                self.pending = [e for e in self.pending if all(e is not n for n in new)]
+                if not acted and not said_any:
+                    # Nothing done yet, so start again with what he just said, as a
+                    # thought about him.
+                    self.pending = woke_for + new + self.pending
+                    self.log("he spoke while I was thinking: thinking again with his words")
+                    ended = "interrupted"
+                    break
+                # Halfway through a job for him: he hears an answer, and the job goes on.
+                messages.append({"role": "user", "content": "He just said to you: " + " / ".join(
+                    json.dumps((e.get("detail") or {}).get("text") or "") for e in new)
+                    + ". Answer him, and carry on with what you were doing only if it "
+                      "still fits."})
+                hurry = waiting = True
+                continue
             steps += 1
+            choices = (reply.get("result") or {}).get("choices") if "error" not in reply else None
+            if "error" not in reply and not (choices and isinstance(choices[0], dict)
+                                             and isinstance(choices[0].get("message"), dict)):
+                # A reply with no answer in it. The body tries the next model for these,
+                # and this keeps one from ever taking the mind down again.
+                reply = {"error": "provider", "why": f"no answer: {str(reply)[:120]}"}
             if "error" in reply:
                 why = str(reply.get("why") or "")
                 pause = self.retry_pause(reply, hurry)
@@ -526,7 +555,7 @@ class Mind:
             holding = self.waited and hurry and tried and not said_any
             if (self.waited and not holding) or self.restart_wanted or spoke:
                 break
-        if not self.waited and not ended.startswith(("budget", "provider")):
+        if not self.waited and not ended.startswith(("budget", "provider", "interrupted")):
             self.next_think = self.clock() + CHECK_IN_MIN * 60.0
         self.memory.decision(trigger, features, acted)
         self.memory.thought(trigger, steps, ended)
@@ -573,6 +602,54 @@ class Mind:
                     pass
             wait(HEARTBEAT_S)
 
+    def nap(self):
+        """The pause between ticks, cut short when he speaks: waiting out a whole
+        POLL_S before even reading his words added up to two seconds to every reply."""
+        for _ in range(int(POLL_S / LISTEN_S)):
+            self.sleep(LISTEN_S)
+            if self.his_new_words():
+                return
+
+    def his_new_words(self):
+        try:
+            self.read_events()
+        except BodyError:
+            return []
+        return [e for e in self.pending if e["kind"] == "reply"]
+
+    def ask_model(self, messages, schemas, prefer, listen=True):
+        """One model call, listening for him while it runs. A background thought on a
+        slow model once kept him waiting 30 s for an answer to his question
+        (2026-11-01). Returns (reply, his new words); with new words the call is let
+        go, and whatever it costs is spent."""
+        if listen:
+            new = self.his_new_words()
+            if new:
+                return None, new
+        box, done = {}, threading.Event()
+
+        def call():
+            try:
+                box["reply"] = self.body.model(messages, schemas, prefer=prefer)
+            except Exception as exc:        # raised again below, on this thread
+                box["error"] = exc
+            finally:
+                done.set()
+
+        started = time.monotonic()
+        threading.Thread(target=call, name="thought", daemon=True).start()
+        while not done.wait(LISTEN_S):
+            if listen:
+                new = self.his_new_words()
+                if new:
+                    return None, new
+        if "error" in box:
+            raise box["error"]
+        reply = box["reply"]
+        if "result" in reply:
+            self.log(f"  ({reply.get('provider')} took {time.monotonic() - started:.1f}s)")
+        return reply, []
+
     def run(self):
         reflect_mod.retrain(self.models, self.memory, body=None, now=self.clock())
         while not self.restart_wanted:
@@ -583,7 +660,7 @@ class Mind:
             except BodyError as exc:
                 self.log(f"can't reach the body: {exc}")
                 self.sleep(10.0)
-            self.sleep(POLL_S)
+            self.nap()
         self.log(f"restarting: {self.restart_wanted}")
         return 3
 
