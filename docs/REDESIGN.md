@@ -167,3 +167,32 @@ stays logging only. As of 2026-11-01, on 8 days of latents, it doesn't.
 3. The brain loop with tools and memory. Reactions logged as feedback.
 4. Bandit over actions, and nightly reflection.
 5. Pre-registered 4-week run and the ablation.
+
+## 11. Built since, up to launch (2026-11-01 to 11-03)
+
+- **Thinking.** Claude Haiku 5.5 on OpenRouter thinks first, by his choice, capped at
+  600 calls a day (about $0.45); the free models follow (`brain/providers.py` `PAID`).
+  The mind listens while it thinks: his words drop a thought of its own and restart it
+  with them, or join a job already under way. It checks for his words every 0.25 s, and
+  a model reply with no answer in it moves on to the next model instead of crashing it.
+- **Hearing.** People talking in the room can't hold the listening window open: his
+  words extend it a little, and only AVI answering opens it fully again, never past 45 s
+  after its last words (`hearing/ear.py`).
+- **Body language.** It turns to him as he starts talking to it, makes a small move when
+  his words are in, faces him and plays the gesture the mind picked for its words, and
+  moves a little every couple of seconds while it talks. One turn at a time, rehearsed on
+  the twin, and never mid-turn. A `say` hands back to the mind once speech is under way.
+- **Growing.** Background jobs (`avi_home/jobs.py`): a skill run with no time limit,
+  reaching the body from code, for alarms, watching, following, anything over time. His
+  stop ends them all, from the body too. Its own check-ins always run, so it works on its
+  goals; reflection sets concrete ones. It can save poses it makes up (`save_pose`).
+- **Connections.** His Gmail, Drive and Calendar, read-only, once he signs in
+  (`avi_home/google_tool.py`, `scripts/remote/google-connect.ps1`).
+- **The twin.** Its safety check is about 150x faster with the same answers (8 ms a
+  dance). `scripts/twin_conditions.py` draws thousands of possible real arms, keeps those
+  that fit the measured tilts, and picks the six poses to measure next.
+  `scripts/twin_face_sim.py` times turning to him; `scripts/conversation_sim.py` runs the
+  real mind against scripted models to time a whole exchange.
+- **Open.** The arm's measured 27 deg/s probably counts the camera's delay (one sweep
+  length only); timing a short and a long sweep would settle it. No servo position
+  feedback without wiring. `scripts/bringup.sh` deploys and measures the real delays.
