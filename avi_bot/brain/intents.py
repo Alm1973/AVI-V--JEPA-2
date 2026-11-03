@@ -388,6 +388,12 @@ def _schedule(m):
     return Intent("get_schedule", {"day": day}, reason="reminder")
 
 
+LEAD_FILLER = re.compile(r"^(?:(?:hey|ok|okay|so|um|uh|alright|all\s+right|yo|and|but|"
+                         r"well)[,\s]+)+", re.I)
+TAIL_FILLER = re.compile(r"(?:[,\s]+(?:real\s+quick|really\s+quick|quickly|quick|for\s+me|"
+                         r"please|right\s+now|for\s+a\s+sec(?:ond)?))+$", re.I)
+
+
 def match(utterance):
     """First matching rule, or None. Normalises whitespace and punctuation."""
     if not utterance:
@@ -397,7 +403,12 @@ def match(utterance):
     text = re.sub(r"^(?:go\s+ahead\s+and|please|could\s+you|would\s+you)\s+", "", text.strip(),
                   flags=re.I)
     text = text.strip().rstrip(".!")
-    if not text:
+    # Words that change nothing about the request. "what time is it real quick?" went to
+    # the cloud and took 4 s for want of them (2026-11-01).
+    text = LEAD_FILLER.sub("", text)
+    question = text.endswith("?")
+    text = TAIL_FILLER.sub("", text.rstrip("?").strip()) + ("?" if question else "")
+    if not text or text == "?":
         return None
     for pattern, fn in RULES:
         m = pattern.match(text)
