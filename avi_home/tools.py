@@ -281,6 +281,9 @@ class Tools:
 
     # --- talking and the body ------------------------------------------------
     def t_say(self, text, keep_going=False, move=None):
+        if not (text or "").strip() and move:
+            # A nod with nothing said: Haiku did this on its first thought (2026-11-03).
+            return self.t_robot("play_emotion", {"name": move})
         return json.dumps(self.body.say(text, move))
 
     def t_ask(self, question, about=None, keep_going=False, move=None):

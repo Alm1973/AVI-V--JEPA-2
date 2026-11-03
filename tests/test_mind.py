@@ -523,6 +523,12 @@ class BodyLanguage(Base):
         m.tick()
         self.assertEqual((self.body.said, self.body.moves), (["Alarm set for 11:45."], ["nod"]))
 
+    def test_a_move_with_nothing_said_is_just_the_move(self):
+        m = self.mind([_calls(("say", {"text": "", "move": "nod"}))])
+        m.tick()
+        self.assertEqual(self.body.said, [])
+        self.assertEqual(self.body.tool_calls[-1], ("play_emotion", {"name": "nod"}))
+
     def test_every_move_offered_is_one_the_arm_has(self):
         from avi_bot.brain import tools as arm_tools
         self.assertTrue(set(tools_mod.GESTURES) <= set(arm_tools.ARM_GESTURES))
