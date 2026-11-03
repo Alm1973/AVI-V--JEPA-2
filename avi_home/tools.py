@@ -33,14 +33,22 @@ def _s(desc):
     return {"type": "string", "description": desc}
 
 
+# What the arm does while it talks. Its body turns to face him by itself; this is the
+# part that goes with the words, chosen to fit them each time.
+GESTURES = ("nod", "shake", "perk_up", "droop", "celebrate", "ahem", "thinking",
+            "embarrassed", "curious_lean", "excited_wiggle", "startled", "wave")
+MOVE = {"type": "string", "enum": list(GESTURES),
+        "description": "how your arm moves while you say it, to fit the words; leave it "
+                       "out to stay still"}
+
 SCHEMAS = [
     _tool("say", "Say something out loud to the room. That ends this thought, so you can see "
           "how he reacts. Set keep_going if you're about to do something more right away.",
-          {"text": _s("the words"), "keep_going": {"type": "boolean"}}, ["text"]),
+          {"text": _s("the words"), "keep_going": {"type": "boolean"}, "move": MOVE}, ["text"]),
     _tool("ask", "Ask him something out loud. His answer comes back as a reply event, and "
           "needs no wake word.", {"question": _s("the question"),
                                   "about": _s("belief key this would settle, if any"),
-                                  "keep_going": {"type": "boolean"}},
+                                  "keep_going": {"type": "boolean"}, "move": MOVE},
           ["question"]),
     _tool("wait", "Do nothing for now. Say when to think again. You can also change which "
           "events wake you. Leave those out to keep things as they are.",
@@ -272,11 +280,11 @@ class Tools:
             pass
 
     # --- talking and the body ------------------------------------------------
-    def t_say(self, text, keep_going=False):
-        return json.dumps(self.body.say(text))
+    def t_say(self, text, keep_going=False, move=None):
+        return json.dumps(self.body.say(text, move))
 
-    def t_ask(self, question, about=None, keep_going=False):
-        out = self.body.say(question)
+    def t_ask(self, question, about=None, keep_going=False, move=None):
+        out = self.body.say(question, move)
         if about:
             self.memory.asked(about)
         return json.dumps(out) + " (his answer will arrive as a reply event)"

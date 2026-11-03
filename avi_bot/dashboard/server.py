@@ -53,6 +53,7 @@ from avi_bot.motion import (backends, engine, gestures, poses,     # noqa: E402
 from avi_bot.personality import (attention as att_mod,            # noqa: E402
                                  mood as mood_mod)
 from avi_bot import env as env_mod                                # noqa: E402
+from avi_bot.brain import tools as brain_tools_mod                # noqa: E402
 from avi_bot.perception import parallax                           # noqa: E402
 from avi_bot.perception import depth as depth_mod                 # noqa: E402
 from avi_bot.perception import desk_changes as desk_mod           # noqa: E402
@@ -864,7 +865,7 @@ class Arm:
                 out["coming_up"] = host.coming_up()
         return out
 
-    def body_say(self, text):
+    def body_say(self, text, move=None):
         host = getattr(self, "brain_host", None)
         if host is None or host.speaker is None:
             return {"said": False, "why": "no speaker"}
@@ -880,7 +881,49 @@ class Arm:
         self.note(f"AVI says ({since:.1f} s after he spoke): {text}" if since < 120.0
                   else f"AVI says: {text}")
         self.last_heard_at = 0.0
+        self.body_language(move)
         return {"said": bool(host.speaker.say(text))}
+
+    def body_language(self, move=None):
+        """While it talks: turn to face him, then the gesture the mind chose for the
+        words. In the background, so speech starts at once. It used to speak without
+        moving: "it barely moves and isn't connected" (2026-11-03)."""
+        def run():
+            try:
+                self.face_him()
+                if move in brain_tools_mod.ARM_GESTURES and not self.engine.held():
+                    self._gesture_unless_busy(move, " (with words)")
+            except Exception as exc:
+                self.note(f"body language: {exc!r}")
+        threading.Thread(target=run, name="body-language", daemon=True).start()
+
+    def _face_him_quietly(self):
+        try:
+            self.face_him()
+        except Exception as exc:
+            self.note(f"facing him: {exc!r}")
+
+    def face_him(self, near=FACING_FRACTION):
+        """Turn to him if the camera sees him and nothing else has the arm. Quiet: no
+        gesture, and no move at all when he's already near the middle of the view."""
+        if (self.engine.held() or self.engine.busy() or self.survey_lock.locked()
+                or self.latest is None):
+            return False
+        frame, _ = _frame(self.latest)
+        if frame is None:
+            return False
+        self.get_detector()
+        people = [d for d in self.detector.everything(frame, min_conf=self.PERSON_MIN_CONF)
+                  if d["label"] == "person"]
+        if not people:
+            return False
+        p = max(people, key=lambda d: d["w"] * d["h"])
+        h, w = frame.shape[:2]
+        x, y = p["cx"], p["cy"] - p["h"] * 0.25         # his face, not his middle
+        if abs(x - w / 2) < near * w and abs(y - h / 2) < near * h:
+            return True
+        self.hold(LOOK_HOLD_S + 5.0)
+        return centre_on(self, x, y, w, h, settle=0.0) is not None
 
     def body_tool(self, name, args):
         host = getattr(self, "brain_host", None)
@@ -1370,6 +1413,9 @@ class Arm:
             if kind == "command" and host is not None and host.speaker is not None:
                 host.speaker.chirp_later("curious")
             self.bus.publish("reply", {"text": text})
+            # It turns to him while it thinks of an answer, as anyone would.
+            threading.Thread(target=self._face_him_quietly, name="face-him",
+                             daemon=True).start()
             return
         if host is not None:
             out = host.ask(text)
@@ -3687,6 +3733,7 @@ def desk_scan(arm, latest, min_conf=0.30, el_step=10.0, az_step=16.0,
 # and a find used to leave the arm staring at a pen until something else
 # moved it.
 LOOK_HOLD_S = 15.0
+FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle
 VLM_PRELOAD_S = 90.0      # after start, so the camera, ear and arm come up first
 
 

@@ -4,6 +4,7 @@ methods under test are pulled out of its source and run on a stand-in."""
 import ast
 import os
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -22,7 +23,8 @@ def arm_class(*names):
     arm = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Arm")
     picked = [n for n in arm.body if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in picked} == set(names), "missing from Arm"
-    space = {"os": os, "time": time, "ear_mod": ear_mod, "body_api_mod": B,
+    space = {"os": os, "time": time, "threading": threading, "ear_mod": ear_mod,
+             "body_api_mod": B,
              "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
              "settings_mod": None}
     exec(compile(ast.Module(body=picked, type_ignores=[]), str(SRC), "exec"), space)
@@ -93,6 +95,8 @@ def arm(host, thinking_left=100, mind_alive=True):
     a.notes, a.said = [], []
     a.note = a.notes.append
     a.halt = lambda why: None
+    a.faced = threading.Event()
+    a._face_him_quietly = a.faced.set
     a.be_born = lambda: None
     a.body_say = lambda text: (a.said.append(text) or {"said": True})
     a.body_api = B.API({"say": a.body_say}, bus=a.bus)
@@ -167,6 +171,11 @@ class HeardWhenTheMindCannotThink(unittest.TestCase):
 
 
 class HeardWhenTheMindCanThink(unittest.TestCase):
+    def test_it_turns_to_him_while_it_thinks_of_an_answer(self):
+        a = arm(Host("x"))
+        hear(a, "what should I eat")
+        self.assertTrue(a.faced.wait(2.0))
+
     def test_talk_goes_to_the_mind_and_the_quick_rules_never_see_it(self):
         host = Host(EMPTY, command=False)
         a = arm(host)

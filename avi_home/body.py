@@ -53,8 +53,9 @@ class Body:
     def heartbeat(self, pid, note=None):
         return self._call("/heartbeat", {"pid": pid, "note": note}, timeout=10.0)
 
-    def say(self, text):
-        return self._call("/say", {"text": text}, timeout=180.0)
+    def say(self, text, move=None):
+        return self._call("/say", {"text": text, "move": move} if move else {"text": text},
+                          timeout=180.0)
 
     def tool(self, name, args=None):
         return self._call("/tool", {"name": name, "args": args or {}}, timeout=180.0)

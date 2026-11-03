@@ -63,6 +63,15 @@ class ThinkingTest(unittest.TestCase):
         self.assertEqual(B.Thinking(c).left()["thoughts_left"], 0)
 
 
+class SayWithAMove(unittest.TestCase):
+    def test_the_move_reaches_the_body(self):
+        got = []
+        api = B.API({"say": lambda text, move=None: got.append((text, move)) or {"said": True}})
+        api.post("/say", {"text": "on it", "move": "nod"})
+        api.post("/say", {"text": "hi"})
+        self.assertEqual(got, [("on it", "nod"), ("hi", None)])
+
+
 class ThinkTest(unittest.TestCase):
     def test_a_reply_with_no_answer_tries_the_next_model(self):
         c = P.Chain(chain=[("groq", "u", "m", 1000, 30), ("groq-qwen", "u", "m", 1000, 30)],

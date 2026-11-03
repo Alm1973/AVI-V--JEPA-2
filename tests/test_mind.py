@@ -60,8 +60,9 @@ class FakeBody:
     def heartbeat(self, pid, note=None):
         return {"enabled": self.enabled}
 
-    def say(self, text):
+    def say(self, text, move=None):
         self.said.append(text)
+        self.moves = getattr(self, "moves", []) + [move]
         return {"said": True}
 
     def tool(self, name, args=None):
@@ -514,6 +515,17 @@ class ListeningWhileThinking(Base):
         self.assertNotIn("loud sound", line)
         line = state_mod.describe({"now": BASE, "voices_at": BASE - 3, "heard_at": BASE - 300})
         self.assertIn("loud sound", line)
+
+
+class BodyLanguage(Base):
+    def test_the_move_it_picks_goes_with_its_words(self):
+        m = self.mind([_calls(("say", {"text": "Alarm set for 11:45.", "move": "nod"}))])
+        m.tick()
+        self.assertEqual((self.body.said, self.body.moves), (["Alarm set for 11:45."], ["nod"]))
+
+    def test_every_move_offered_is_one_the_arm_has(self):
+        from avi_bot.brain import tools as arm_tools
+        self.assertTrue(set(tools_mod.GESTURES) <= set(arm_tools.ARM_GESTURES))
 
 
 class JobsInTheMind(Base):

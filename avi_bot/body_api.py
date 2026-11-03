@@ -354,7 +354,8 @@ class API:
             apology = text == OUT_OF_THINKING
             if apology and not self.outage.due():
                 return {"said": False, "why": "he was told that a moment ago"}
-            out = self.body["say"](text)
+            move = body.get("move")
+            out = self.body["say"](text, move) if move else self.body["say"](text)
             if out.get("said"):
                 if apology:
                     self.outage.told()
