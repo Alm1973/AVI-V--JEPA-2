@@ -966,18 +966,18 @@ class Arm:
                 wait = random.uniform(*BEAT_EVERY_S)
         threading.Thread(target=run, name="beats", daemon=True).start()
 
-    def face_him(self, near=FACING_FRACTION):
+    def face_him(self, near=None):
         """Turn to him if the camera sees him and nothing else has the arm. Quiet: no
         gesture, and no move at all when he's already near the middle of the view.
         One turn at a time: two at once fought over the base."""
         if not self._facing.acquire(blocking=False):
             return True                   # already turning to him
         try:
-            return self._face_him(near)
+            return self._face_him(FACING_FRACTION if near is None else near)
         finally:
             self._facing.release()
 
-    def _face_him(self, near=FACING_FRACTION):
+    def _face_him(self, near):
         # A small move ends in about a second: wait for it rather than not turning.
         end = time.time() + FACE_WAIT_S
         while self.engine.busy() and time.time() < end:
@@ -1098,11 +1098,11 @@ class Arm:
             from vlm import DeskVLM
             self.vlm = DeskVLM()
 
-    def preload_vlm(self, after_s=VLM_PRELOAD_S):
+    def preload_vlm(self, after_s=None):
         """Load it once the body has settled, so the first look is quick. It stays
         loaded after a first look anyway, so this changes when, not how much."""
         def run():
-            time.sleep(after_s)
+            time.sleep(VLM_PRELOAD_S if after_s is None else after_s)
             try:
                 with self._vlm_lock:
                     self._load_vlm()

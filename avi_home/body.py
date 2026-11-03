@@ -8,7 +8,9 @@ BASE = "http://127.0.0.1:8765"
 MODELS = ("openrouter-haiku", "openrouter", "openrouter-super", "groq-120b", "groq-qwen", "groq")
 # When he's waiting for an answer. Super answers in 1-4 s where the big Nemotron took up to
 # 14, and it has the daily room for a conversation, which Groq's small allowance doesn't.
-FAST = ("openrouter-haiku", "openrouter-super", "groq-qwen", "groq", "groq-120b", "openrouter")
+# Measured on the robot 2026-11-03 with the real prompt: Haiku 0.98 s median, groq-qwen
+# 0.37 s, Nemotron Super VL 3.25 s and up to 8.7 s. So the free fallback is Groq's.
+FAST = ("openrouter-haiku", "groq-qwen", "groq", "groq-120b", "openrouter-super", "openrouter")
 
 
 class BodyError(Exception):

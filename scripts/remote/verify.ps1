@@ -17,4 +17,7 @@ a = main.Avi(send=lambda *x: (_ for _ in ()).throw(RuntimeError('offline')), env
 print('avi_bot imports on the MSI; tools wired:', len(a.skills.handlers),
       'missing:', a.skills.missing())
 a.close()
+# The body itself: a mistake in it stops everything (2026-11-03), and nothing above loads it.
+from avi_bot.dashboard import server
+print('the body loads too')
 "@ 2>&1
