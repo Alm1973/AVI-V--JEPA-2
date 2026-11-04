@@ -303,13 +303,14 @@ class TestEngine(unittest.TestCase):
         speed changes.
         """
         e = engine.MotionEngine(self.c, self.sim)
-        e.push(gestures.perk_up())
+        # perk_up was the pose move here until it stopped going to TALL (2026-11-03).
+        e.push(gestures._pose("to_tall", "TALL", 1.1))
         step = 1.0 / self.c.tick_hz
         now = 0.0
         while e.busy() and now < 30.0:
             e.tick(now)
             now += step
-        self.assertFalse(e.busy(), "perk_up never finished")
+        self.assertFalse(e.busy(), "the pose move never finished")
         self.assertAlmostEqual(e.base["shoulder"],
                                poses.get_pose("TALL")["shoulder"], places=3)
 
@@ -512,6 +513,14 @@ class TestBackends(unittest.TestCase):
         self.assertFalse(b.healthy)
         self.assertIn("WriteFile failed", b.last_error)
         self.assertIsNone(b.ser, "a failed port should be dropped, not kept")
+
+
+class GesturesKeepTheAim(unittest.TestCase):
+    def test_perk_up_and_droop_end_where_they_started(self):
+        for name in ("perk_up", "droop"):
+            m = gestures.make(name)
+            self.assertEqual(m.keys[-1][1], {}, name)    # back to where it was
+            self.assertTrue(all(abs(v) <= 10 for _, off in m.keys for v in off.values()), name)
 
 
 if __name__ == "__main__":

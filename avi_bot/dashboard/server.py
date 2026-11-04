@@ -934,6 +934,26 @@ class Arm:
         except Exception as exc:
             self.note(f"facing him: {exc!r}")
 
+    def attend_loop(self, deadline):
+        """While he and V are talking, keep his face in view: every second or so, if
+        it has drifted from the middle and nothing else has the arm, a small turn back.
+        Faces only, from the senses already running, so it costs no extra detection.
+        V used to turn to him once and then not again ("it doesn't track me", 11-03)."""
+        while not self.stop.is_set() and time.time() < deadline:
+            time.sleep(ATTEND_EVERY_S)
+            try:
+                if time.time() - self.social_at > ATTEND_FOR_S or not self.arm_free():
+                    continue
+                obs = getattr(self.senses, "last_obs", None)
+                if (obs is None or not obs.faces or time.time() - obs.ts > FACE_FRESH_S
+                        or obs.view is None):
+                    continue
+                f = max(obs.faces, key=lambda f: (f.box[2] * f.box[3]) if f.box else 0)
+                if f.box and (abs(f.box[0] - 0.5) > ATTEND_DRIFT or abs(f.box[1] - 0.5) > ATTEND_DRIFT):
+                    self.face_him()
+            except Exception as exc:
+                self.note(f"keeping him in view: {exc!r}")
+
     def stays_put(self, now=None):
         """While he's around and talking with it, the arm stays where it last went:
         going back to the seat view after every move made it look less alive
@@ -1526,6 +1546,9 @@ class Arm:
         if kind == "wake":
             self.note("heard \"hey V\", waiting for the command")
             self.bus.publish("woke_me")
+            self.social_at = time.time()
+            threading.Thread(target=self._face_him_quietly, name="face-him",
+                             daemon=True).start()
             if host is not None and host.speaker is not None:
                 host.speaker.chirp_later("curious")
             return
@@ -3888,6 +3911,9 @@ FACE_FRESH_S = 1.5        # a face the senses saw this recently is where he is n
 FIND_MIN_CONF = 0.30      # a person cut off by the picture's edge scores low
 CAMERA_HFOV_DEG = 60.0    # assumed, only without a calibrated view
 SEARCH_STEPS = ((0, -14), (0, 14), (-25, -8), (25, -8))   # (yaw, wrist): lower first
+ATTEND_EVERY_S = 1.2      # how often it checks his face is still in view while they talk
+ATTEND_FOR_S = 90.0       # it keeps him in view this long after they last spoke
+ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the middle
 SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under way
 FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle
 FACE_AGAIN_S = 3.0        # turning to him when he starts talking, at most this often
@@ -4517,7 +4543,8 @@ def look_at_person(arm, latest):
         how = "found him looking around; " + how
     arm.note(f"look at me: {how}")
     if found:
-        arm._gesture_unless_busy("perk_up", " (look at me)")
+        # A small move from where it now is: a pose here would turn it away again.
+        arm.engine.push(gestures.beat(0.7))
     return {"looked": found, "how": how}
 
 
@@ -5725,6 +5752,8 @@ def main():
     threading.Thread(target=arm.learn_twin, name="twin-learn", daemon=True).start()
     threading.Thread(target=arm.seat_loop, args=(deadline,),
                      name="seat", daemon=True).start()
+    threading.Thread(target=arm.attend_loop, args=(deadline,),
+                     name="attend", daemon=True).start()
     threading.Thread(target=arm.selfcheck_loop, args=(latest, deadline),
                      name="selfcheck", daemon=True).start()
     threading.Thread(target=arm.feel_loop, args=(latest, deadline),

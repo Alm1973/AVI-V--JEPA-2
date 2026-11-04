@@ -158,32 +158,26 @@ def shake():
 
 
 def perk_up():
-    """Rise to TALL with a small overshoot.
+    """A lift and a little overshoot, from wherever it is, and back.
 
-    THE EASING CURVE IS THE WHOLE COST. Measured at 10.18 s on hardware
-    2026-10-05: HOME and TALL are 88.5 degrees apart at the wrist, ease_out
-    costs 3.00x in peak speed across all of it, and the arm manages 27 deg/s.
-    ease_in_out costs 1.571x and nearly halves it.
-
-    The overshoot is a separate fixed-size leg rather than a back curve over
-    the whole travel, so it stays sharp however far the arm had to come -- and
-    a back curve here would cost 4.70x, which is how yawn_wake reached 16 s.
+    It used to rise to the TALL pose, so a perk_up after "look at me" or with its
+    words straightened the arm and pointed the camera away from him: the "random
+    straightening out" he saw (2026-11-03). Small and relative, it keeps looking where
+    it was looking.
     """
-    return SequenceMove("perk_up", [
-        _pose("perk_rise", "TALL", 1.1, ease="ease_in_out"),
-        _kf("perk_overshoot", [
-            (0.0, {}), (0.4, {"shoulder": -3.0}), (1.0, {}),
-        ], duration=0.35, ease="linear"),
-    ])
+    return _kf("perk_up", [
+        (0.0, {}), (0.35, {"shoulder": -6.0, "wrist": 5.0}),
+        (0.55, {"shoulder": -7.5, "wrist": 6.0}), (1.0, {}),
+    ], duration=1.1, ease="ease_in_out")
 
 
 def droop():
-    """Slow ease down to LOW, wrist down last.  wrist leg 0.3 s -> 0.5 s."""
-    return SequenceMove("droop", [
-        _pose("droop_body", "LOW", 1.2, ease="ease_in_out"),
-        _kf("droop_wrist", [(0.0, {}), (1.0, {"wrist": 12.0})],
-                     duration=0.5, ease="ease_in_out"),
-    ])
+    """A small sink with the wrist down last, from wherever it is, and back. It used to
+    drop to the LOW pose, away from him, for the same reason as perk_up."""
+    return _kf("droop", [
+        (0.0, {}), (0.45, {"shoulder": 5.0, "wrist": -4.0}),
+        (0.7, {"shoulder": 6.0, "wrist": -9.0}), (1.0, {}),
+    ], duration=1.6, ease="ease_in_out")
 
 
 def curious_lean(hold=1.0):
