@@ -953,7 +953,8 @@ class Arm:
                         or obs.view is None):
                     continue
                 f = max(obs.faces, key=lambda f: (f.box[2] * f.box[3]) if f.box else 0)
-                if f.box and (abs(f.box[0] - 0.5) > ATTEND_DRIFT or abs(f.box[1] - 0.5) > ATTEND_DRIFT):
+                if f.box and (abs(f.box[0] - 0.5) > ATTEND_DRIFT
+                              or abs(f.box[1] - FACE_AT_Y) > ATTEND_DRIFT):
                     self.face_him()
             except Exception as exc:
                 self.note(f"keeping him in view: {exc!r}")
@@ -3917,6 +3918,7 @@ FACE_FRESH_S = 1.5        # a face the senses saw this recently is where he is n
 FIND_MIN_CONF = 0.30      # a person cut off by the picture's edge scores low
 CAMERA_HFOV_DEG = 60.0    # assumed, only without a calibrated view
 SEARCH_STEPS = ((0, -14), (0, 14), (-25, -8), (25, -8))   # (yaw, wrist): lower first
+FACE_AT_Y = 0.38          # where his face goes, as a share of the picture's height from the top
 ATTEND_EVERY_S = 1.2      # how often it checks his face is still in view while they talk
 ATTEND_FOR_S = 90.0       # it keeps him in view this long after they last spoke
 ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the middle
@@ -4486,8 +4488,12 @@ def centre_on_him(arm, latest, tries=3, near=None):
         if got is None:
             return attempt > 0, "lost him while centring" if attempt else "not in the picture"
         x, y, w, h = got
-        if abs(x - w / 2) < near * w and abs(y - h / 2) < near * h:
+        if abs(x - w / 2) < near * w and abs(y - FACE_AT_Y * h) < near * h:
             return True, "centred on him"
+        # His face goes a little above the middle, not in it: centred, his hair filled
+        # the top and he looked low (he asked, 2026-11-03). Aiming at a point below his
+        # face by the same amount puts the face there.
+        y = y + (0.5 - FACE_AT_Y) * h
         here = arm.snapshot()
         yaw, wrist = None, None
         view = getattr(arm.roommap, "view", None)

@@ -366,7 +366,7 @@ class CentringOnHim(unittest.TestCase):
         names = ("find_him", "centre_on_him", "_offset_deg")
         fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
         frame = type("F", (), {"shape": (480, 640, 3)})()
-        sp = {"time": time, "os": os, "FACE_FRESH_S": 1.5, "FIND_MIN_CONF": 0.3,
+        sp = {"time": time, "os": os, "FACE_FRESH_S": 1.5, "FIND_MIN_CONF": 0.3, "FACE_AT_Y": 0.38,
               "FACING_FRACTION": 0.12, "CAMERA_HFOV_DEG": 60.0,
               "_frame": lambda latest: (frame, None),
               "arrival_s": lambda arm, before, margin=0.5: 0.0,
@@ -409,7 +409,7 @@ class CentringOnHim(unittest.TestCase):
         state = {"base_yaw": 90.0, "shoulder": 80.0, "elbow": 88.0, "wrist": 175.0}
         moves = []
         sp = self.space(state, None, moves)
-        faces = [self.face(0.5, 0.95), self.face(0.5, 0.5)]
+        faces = [self.face(0.5, 0.95), self.face(0.5, 0.38)]
         found, how = sp["centre_on_him"](self.arm(state, faces), latest=object())
         self.assertTrue(found, how)
         self.assertEqual(moves[0][0], "twin")        # the wrist alone couldn't reach
@@ -418,11 +418,22 @@ class CentringOnHim(unittest.TestCase):
         state = {"base_yaw": 90.0, "shoulder": 80.0, "elbow": 88.0, "wrist": 120.0}
         moves = []
         sp = self.space(state, None, moves)
-        faces = [self.face(0.7, 0.6), self.face(0.5, 0.5)]
+        faces = [self.face(0.7, 0.6), self.face(0.5, 0.38)]
         found, how = sp["centre_on_him"](self.arm(state, faces), latest=object())
         self.assertTrue(found, how)
         self.assertEqual(moves[0][0], "yaw")
         self.assertGreater(state["wrist"], 120.0)
+
+    def test_his_face_ends_up_above_the_middle(self):
+        state = {"base_yaw": 90.0, "shoulder": 80.0, "elbow": 88.0, "wrist": 120.0}
+        sp = self.space(state, None, [])
+        self.assertEqual(sp["centre_on_him"](self.arm(state, [self.face(0.5, 0.38)]),
+                                             latest=object()), (True, "centred on him"))
+        moves = []
+        sp = self.space(state, None, moves)
+        sp["centre_on_him"](self.arm(state, [self.face(0.5, 0.5), self.face(0.5, 0.38)]),
+                            latest=object())
+        self.assertTrue(moves)        # dead centre is no longer where it stops
 
     def test_nobody_there_is_said_plainly(self):
         state = {"base_yaw": 90.0, "shoulder": 80.0, "elbow": 88.0, "wrist": 120.0}
