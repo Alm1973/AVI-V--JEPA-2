@@ -3232,6 +3232,8 @@ def make_handler(st):
                     magnitudes=body.get("magnitudes"),
                     start_el=(None if body.get("start_el") is None
                               else float(body["start_el"]))))
+            elif self.path == "/speed_probe":
+                self._json(exclusive(arm, speed_probe, latest))
             elif self.path == "/probe_pitch":
                 self._json(exclusive(arm, probe_pitch, latest, names=body.get("poses"),
                                      delta=float(body.get("delta", 8.0))))
@@ -5290,6 +5292,73 @@ def probe_depth(arm, latest, swing=40.0, steps=9, settle=1.6,
     log(f"probe_depth: {len(tracks)} tracks, spread "
         f"{out.get('rate_spread')}, {out.get('reading', '')[:60]}")
     return out
+
+
+def speed_probe(arm, latest, sizes=(15.0, 40.0), timeout=8.0):
+    """How fast the base really turns. The 27 deg/s in joints.toml came from timing one
+    sweep length with the camera, so the camera's own delay counted as movement. Two
+    lengths, each both ways: the difference between them is pure movement. Moves only the
+    base, which he watches, and comes back to where it started."""
+    import cv2
+    import numpy as np
+
+    def grey():
+        f, _ = _frame(latest)
+        if f is None:
+            return None
+        g = cv2.cvtColor(cv2.resize(f, (160, 90)), cv2.COLOR_BGR2GRAY)
+        return g.astype(np.float32)
+
+    def changed(a, b):
+        return a is not None and b is not None and float(np.abs(a - b).mean()) > 2.5
+
+    def time_move(target):
+        before = grey()
+        t0 = time.time()
+        arm.set("base_yaw", target)
+        start = None
+        prev, calm = before, 0
+        while time.time() - t0 < timeout:
+            time.sleep(0.03)
+            g = grey()
+            if start is None:
+                if changed(before, g):
+                    start = time.time()
+                prev = g
+                continue
+            calm = calm + 1 if not changed(prev, g) else 0
+            prev = g
+            if calm >= 4:
+                return {"total_s": round(time.time() - t0, 2),
+                        "moving_s": round(time.time() - start, 2)}
+        return {"total_s": None, "moving_s": None}
+
+    arm.hold(120.0)
+    here = arm.snapshot()
+    lo, hi = arm.config.soft_limits("base_yaw")
+    home = max(lo + max(sizes), min(hi - max(sizes), here["base_yaw"]))
+    arm.set("base_yaw", home)
+    time.sleep(2.5)
+    rows = []
+    for size in sizes:
+        for sign in (1.0, -1.0):
+            out = time_move(home + sign * size)
+            rows.append(dict(out, size=size))
+            time.sleep(0.8)
+            time_move(home)
+            time.sleep(0.8)
+    arm.set("base_yaw", here["base_yaw"])
+    by = {s: [r["total_s"] for r in rows if r["size"] == s and r["total_s"]] for s in sizes}
+    speed = None
+    if all(by[s] for s in sizes):
+        a, b = sizes
+        dt = sum(by[b]) / len(by[b]) - sum(by[a]) / len(by[a])
+        speed = round((b - a) / dt, 1) if dt > 0 else None
+    note = (f"speed probe: about {speed} deg/s of base_yaw" if speed
+            else "speed probe: couldn't tell")
+    arm.note(note + " " + json.dumps(rows))
+    return {"deg_per_s": speed, "rows": rows,
+            "firmware_cap": arm.config.speed_cap, "assumed": arm.config.achievable}
 
 
 def probe_pitch(arm, latest, names=None, delta=8.0, approach=24.0, settle=1.6, centre=90.0):
