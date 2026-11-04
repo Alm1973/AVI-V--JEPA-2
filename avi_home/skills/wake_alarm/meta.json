@@ -1,0 +1,10 @@
+{
+ "name": "wake_alarm",
+ "description": "Wake-up alarm, as a job: says the reminder, shakes and wiggles, and keeps at it until the camera sees him get up or he says he's up. alarms.json starts it on time.",
+ "params": {"text": "the reminder", "max_min": "give up after this many minutes (60)"},
+ "made": 1793767137.0,
+ "changed": 1793767137.0,
+ "uses": 0,
+ "worked": 0,
+ "failed": 0
+}

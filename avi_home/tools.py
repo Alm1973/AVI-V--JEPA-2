@@ -128,6 +128,11 @@ SCHEMAS = [
           "when it ends, and his stop ends it.",
           {"name": _s("skill"), "args": {"type": "object"}}, ["name"]),
     _tool("stop_job", "Stop a background job, or all of them with no id.", {"id": _s("job id")}),
+    _tool("set_alarm", "Start a skill as a job at a set time, kept across your restarts. "
+          "wake_alarm wakes him: says text, shakes and keeps at it until the camera sees "
+          "him get up or he says he's up. Without at, cancels alarm id (or all).",
+          {"at": _s("local 'YYYY-MM-DD HH:MM'"), "skill": _s("skill, default wake_alarm"),
+           "args": {"type": "object"}, "id": _s("alarm id, to cancel")}),
     _tool("drop_skill", "Delete a skill that isn't earning its place.", {"name": _s("skill")}, ["name"]),
     _tool("connect", "Connect to an MCP server, by command or url. Returns its tools.",
           {"name": _s("your name for it"), "command": _s("command to start it"),
@@ -441,6 +446,21 @@ class Tools:
     def t_stop_job(self, id=None):
         ended = self.mind.jobs.stop(id or None) if self.mind else []
         return f"stopped {len(ended)}" if ended else "no such job running"
+
+    def t_set_alarm(self, at=None, skill=None, args=None, id=None):
+        if self.mind is None:
+            return "no mind"
+        if not at:
+            return f"cancelled {self.mind.alarms.cancel(id or None)}"
+        skill = skill or "wake_alarm"
+        if skill not in self.skills.names():
+            return f"no skill called {skill}: make it first"
+        try:
+            alarm = self.mind.alarms.add(at, skill, args)
+        except (ValueError, TypeError):
+            return "at is local time as 'YYYY-MM-DD HH:MM'"
+        self._feed("alarm", f"{alarm['id']} {json.dumps(alarm['args'])[:120]}")
+        return f"set {alarm['id']}"
 
     def t_drop_skill(self, name):
         gone = self.skills.drop(name)

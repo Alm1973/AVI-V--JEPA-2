@@ -63,6 +63,7 @@ over time, or must watch and react faster than you think, is a skill whose code 
 body, run as a job: your voice, arm and camera are all reachable from code.
 <!--quiet-->
 There you can search, read, install, write a skill and test it, connect to a service.
+A job that must start at a set time, like waking him with `wake_alarm`, is a `set_alarm`.
 You can change anything in your home, including this file and your code; changes are saved
 and a broken you is restored.
 <!--/quiet-->

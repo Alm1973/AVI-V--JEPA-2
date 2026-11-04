@@ -18,6 +18,7 @@ from pathlib import Path
 HOME = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOME))
 
+import alarms as alarms_mod                           # noqa: E402
 import outcomes as outcomes_mod                       # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
 import state as state_mod                             # noqa: E402
@@ -100,6 +101,7 @@ class Mind:
         self.skills = Skills(os.path.join(self.home, "skills"))
         self.jobs = jobs_mod.Jobs(os.path.join(self.home, "jobs"), self.skills, self.home,
                                   clock=clock)
+        self.alarms = alarms_mod.Alarms(self.home, memory, clock=clock)
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
         self.tools = tools_mod.Tools(body, memory, self.skills, self.connectors,
                                      self.home, mind=self)
@@ -150,6 +152,21 @@ class Mind:
         self.seen_bus = True
         self.after = got["head"]
         self.memory.put("after", self.after)
+
+    def ring_alarms(self, now):
+        """An alarm's job starts on time without a thought: he may be asleep, and a
+        thought can wait on the models. It only thinks when one couldn't start or its
+        time went by while it was down."""
+        for alarm, late in self.alarms.take_due():
+            detail = {"id": alarm["id"], "skill": alarm["skill"], "args": alarm["args"]}
+            if late:
+                self.pending.append({"kind": "alarm_missed", "ts": now, "detail": detail})
+                continue
+            ok, out = self.jobs.start(alarm["skill"], alarm["args"])
+            self.log(f"alarm {alarm['id']}: {out}")
+            if not ok:
+                self.pending.append({"kind": "alarm_failed", "ts": now,
+                                     "detail": dict(detail, why=out)})
 
     def check_mail(self):
         """New mail wakes it, like anything else that happens."""
@@ -269,6 +286,7 @@ class Mind:
         self.read_events()
         for done in self.jobs.take_ended():
             self.pending.append({"kind": "job_ended", "ts": now, "detail": done})
+        self.ring_alarms(now)
         self.check_mail()
         try:
             self.state = self.body.state()
@@ -329,6 +347,9 @@ class Mind:
         jobs = self.jobs.words()
         if jobs:
             lines.append("Jobs you have running: " + "; ".join(jobs))
+        alarms = self.alarms.words()
+        if alarms:
+            lines.append("Alarms set (each starts its skill as a job then): " + "; ".join(alarms))
         quick = self._quick_rules(now)
         if quick:
             lines.append(quick)
