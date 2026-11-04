@@ -1611,6 +1611,75 @@ class Reflection(Base):
         self.assertFalse(reflect.due(self.memory, BASE + 3600))
         self.assertTrue(reflect.due(self.memory, BASE + DAY))
 
+    def _review(self, content):
+        return {"provider": "f", "result": {"choices": [{"message": {"content": content}}]}}
+
+    def test_the_review_reads_everything_it_learned_not_only_today(self):
+        self.now[0] = BASE - 30 * DAY
+        self.memory.lesson("after a short no, wait quietly")
+        self.now[0] = BASE
+        self.memory.believe("his job", "teaches swim lessons", 0.9)
+        self.memory.goal("learn his week")
+        m = self.mind([self._review('{"lessons": ["x"], "goals": []}')])
+        reflect.reflect(m.models, self.memory, self.body, now=BASE)
+        asked = self.body.seen[-1][0]["content"]
+        self.assertIn("after a short no, wait quietly", asked)
+        self.assertIn("teaches swim lessons", asked)
+        self.assertIn("learn his week", asked)
+
+    def test_reviewed_lessons_replace_the_pile_and_the_old_ones_are_kept_aside(self):
+        for text in ["wait after no", "wait after a no", "short replies at night"]:
+            self.memory.lesson(text)
+        m = self.mind([self._review(
+            '{"lessons": ["after a short no, wait quietly", "very short replies late at night"]}')])
+        reflect.reflect(m.models, self.memory, self.body, now=BASE)
+        self.assertEqual(self.memory.lessons(),
+                         ["after a short no, wait quietly", "very short replies late at night"])
+        old = self.memory._all("SELECT COUNT(*) FROM old_lessons")[0][0]
+        self.assertEqual(old, 3)
+
+    def test_a_failed_review_forgets_nothing(self):
+        self.memory.lesson("after a short no, wait quietly")
+        m = self.mind([self._review("sorry, no json")])
+        reflect.reflect(m.models, self.memory, self.body, now=BASE)
+        self.assertEqual(self.memory.lessons(), ["after a short no, wait quietly"])
+
+    def test_plans_become_new_goals_and_finished_ones_close(self):
+        old = self.memory.goal("learn his week")
+        keep = self.memory.goal("remind him before work")
+        m = self.mind([self._review(json.dumps({
+            "lessons": [], "goals": ["Remind him before work", "pack swim bag before lessons"],
+            "drop_goals": [old, "junk"]}))])
+        out = reflect.reflect(m.models, self.memory, self.body, now=BASE)
+        self.assertEqual([g["text"] for g in self.memory.goals()],
+                         ["remind him before work", "pack swim bag before lessons"])
+        self.assertEqual(out["goals"], ["pack swim bag before lessons"])
+        self.assertIn(keep, [g["id"] for g in self.memory.goals()])
+
+    def test_it_reviews_when_he_goes_to_bed(self):
+        night = time.mktime((2026, 11, 4, 23, 30, 0, 0, 0, -1))
+        noon = time.mktime((2026, 11, 4, 12, 0, 0, 0, 0, -1))
+        self.memory.put("last_reflection", night - 13 * 3600)
+        self.memory.event({"ts": night - 60, "kind": "arrived"})
+        self.assertFalse(reflect.bedtime(self.memory, night))
+        self.memory.event({"ts": noon - 3600, "kind": "lights_off"})
+        self.assertFalse(reflect.bedtime(self.memory, noon))        # not just now
+        self.memory.event({"ts": night - 60, "kind": "lights_off"})
+        self.assertTrue(reflect.bedtime(self.memory, night))
+        self.memory.put("last_reflection", night - 3600)
+        self.assertFalse(reflect.bedtime(self.memory, night))       # once a night
+
+    def test_lights_off_at_night_starts_the_review_in_the_mind(self):
+        night = time.mktime((2026, 11, 4, 23, 30, 0, 0, 0, -1))
+        self.now[0] = night
+        self.memory.put("last_reflection", night - 13 * 3600)
+        m = self.mind([self._review('{"lessons": ["sleep well"]}'),
+                       _calls(("wait", {"minutes": 600}))])
+        self.body.events_out = [{"seq": 1, "ts": night, "kind": "lights_off", "detail": {}}]
+        m.tick()
+        self.assertEqual(self.memory.get("last_reflection"), night)
+        self.assertEqual(self.memory.lessons(), ["sleep well"])
+
     def test_a_day_overdue_reflects_by_itself(self):
         m = self.mind([_calls(("wait", {"minutes": 600}))])
         m.tick()

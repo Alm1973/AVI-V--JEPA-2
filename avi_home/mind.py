@@ -293,7 +293,8 @@ class Mind:
         except BodyError:
             return "body"
         self.outcomes.expire(here=bool(self.state.get("here")))
-        if reflect_mod.due(self.memory, now):
+        if (reflect_mod.due(self.memory, now)
+                or reflect_mod.bedtime(self.memory, now)):
             self.reflect_now()
         if now < self.not_before and self.not_before - now > HOLD_FOR_HIM_S:
             # Not even trying until then, and he has just spoken.

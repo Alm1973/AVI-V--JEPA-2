@@ -9,15 +9,26 @@ import time
 from learn import copy_model, curiosity, gestures, helps, identity, routine
 
 DAY = 86400.0
-PROMPT = """You are V reviewing your day. Below is what happened and how he reacted.
-Write what you learned about helping him: specific and useful, grounded in what
-happened. Then set yourself goals that would make you more useful to him: something to
-learn about him, a skill to build or fix (one that failed, or something he asked for that
-you couldn't do), a connection to make. Each one concrete enough to work on in your own
-time and to tell when it's done.
-Reply as JSON only: {"lessons": ["..."], "goals": ["..."]}
+PROMPT = """You are V reviewing your day. Below is what happened and how he reacted, and
+everything you had learned before it: your lessons, what you believe about him, and
+your open goals.
+Rewrite your lessons as one set that replaces the old ones: keep what his reactions
+bore out, merge repeats, drop what turned out wrong, add what today taught you. Specific
+and useful, grounded in what happened, at most 12, the most important first.
+Then plan how to help him: goals that would make you more useful, built on what you know
+about his life (his work, his schedule, what's coming up): something to learn about him,
+a skill to build or fix (one that failed, or something he asked for that you couldn't
+do), a connection to make. Each one concrete enough to work on in your own time and to
+tell when it's done, and not one you already have. List the ids of open goals that are
+done or no longer worth doing.
+Reply as JSON only: {"lessons": ["..."], "goals": ["..."], "drop_goals": [1]}
 
 """
+# No clock hours here (tests/test_no_fixed_rules.py): lights off or eyes closed is the
+# sign, and the gap keeps it to one review a night.
+BEDTIME_KINDS = ("lights_off", "eyes_closed")
+BEDTIME_GAP_S = 12 * 3600.0
+BEDTIME_RECENT_S = 30 * 60.0
 
 
 class Models:
@@ -90,38 +101,87 @@ def day_summary(memory, now=None, hours=24):
     return "Things that happened: " + json.dumps(counts) + "\n" + "\n".join(lines[-60:])
 
 
-def parse_lessons(text):
+def what_it_knows(memory):
+    """Everything learned so far, for the review to go over, not only today."""
+    parts = []
+    lessons = memory.lessons(limit=200)
+    if lessons:
+        parts.append("Your lessons so far:\n" + "\n".join("- " + s for s in lessons))
+    beliefs = memory.beliefs(limit=60)
+    if beliefs:
+        parts.append("What you believe about him:\n" + "\n".join(
+            f"- {b['key']}: {b['value']} ({b['confidence']:.0%})" for b in beliefs))
+    goals = memory.goals()
+    if goals:
+        parts.append("Your open goals:\n" + "\n".join(f"- [{g['id']}] {g['text']}" for g in goals))
+    return "\n\n".join(parts)
+
+
+def parse_reflection(text):
     """The model's JSON, tolerating a code fence or words around it."""
     start, end = (text or "").find("{"), (text or "").rfind("}")
     if start < 0 or end <= start:
-        return [], []
+        return [], [], []
     try:
         got = json.loads(text[start:end + 1])
     except ValueError:
-        return [], []
-    return ([str(x) for x in got.get("lessons", [])][:5],
-            [str(x) for x in got.get("goals", [])][:3])
+        return [], [], []
+    if not isinstance(got, dict):
+        return [], [], []
+    drop = []
+    for x in got.get("drop_goals") or []:
+        try:
+            drop.append(int(x))
+        except (TypeError, ValueError):
+            pass
+    return ([str(x) for x in got.get("lessons") or [] if str(x).strip()][:12],
+            [str(x) for x in got.get("goals") or [] if str(x).strip()][:5],
+            drop)
+
+
+def parse_lessons(text):
+    lessons, goals, _ = parse_reflection(text)
+    return lessons, goals
 
 
 def reflect(models, memory, body, now=None):
     now = now if now is not None else time.time()
     report = retrain(models, memory, body=body, now=now)
-    lessons, goals = [], []
+    lessons, goals, drop = [], [], []
     try:
         reply = body.model([{"role": "user", "content": PROMPT + day_summary(memory, now)
+                             + "\n\n" + what_it_knows(memory)
                              + "\n\nWhat you've measured: " + json.dumps(report)}])
         if "result" in reply:
             msg = reply["result"]["choices"][0]["message"]
-            lessons, goals = parse_lessons(msg.get("content"))
+            lessons, goals, drop = parse_reflection(msg.get("content"))
     except Exception as exc:
         report["lesson_error"] = repr(exc)[:100]
-    for text in lessons:
-        memory.lesson(text)
+    # An empty or broken review keeps what it had: it never forgets by accident.
+    memory.replace_lessons(lessons)
+    open_goals = {g["id"]: g["text"] for g in memory.goals()}
+    for gid in drop:
+        if gid in open_goals:
+            memory.finish_goal(gid)
+            open_goals.pop(gid)
+    have = {t.strip().lower() for t in open_goals.values()}
+    goals = [t for t in goals if t.strip().lower() not in have]
     for text in goals:
         memory.goal(text)
     memory.put("last_reflection", now)
-    report.update(lessons=lessons, goals=goals)
+    report.update(lessons=lessons, goals=goals, dropped_goals=drop)
     return report
+
+
+def bedtime(memory, now=None):
+    """He has just gone to bed: the lights went off or his eyes closed, and it hasn't
+    reviewed in 12 hours. That's when he asked for the review. Read from
+    its log, not what woke it, since it may have chosen not to wake for lights_off."""
+    now = now if now is not None else time.time()
+    if memory.last_event(BEDTIME_KINDS, since=now - BEDTIME_RECENT_S) is None:
+        return False
+    last = memory.get("last_reflection")
+    return last is None or now - last >= BEDTIME_GAP_S
 
 
 def due(memory, now=None):

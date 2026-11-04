@@ -142,6 +142,24 @@ class Memory:
         rows = self._all("SELECT text FROM lessons ORDER BY ts DESC LIMIT ?", (limit,))
         return [r[0] for r in rows]
 
+    def replace_lessons(self, texts):
+        """A reviewed set in place of everything written before. The old ones move to
+        old_lessons rather than vanish, so a bad review can be looked back on."""
+        texts = [str(t)[:500] for t in texts if str(t).strip()]
+        if not texts:
+            return 0
+        with self.lock:
+            self.db.execute("CREATE TABLE IF NOT EXISTS old_lessons "
+                            "(ts REAL NOT NULL, text TEXT NOT NULL, retired REAL)")
+            now = self.clock()
+            self.db.execute("INSERT INTO old_lessons SELECT ts, text, ? FROM lessons", (now,))
+            self.db.execute("DELETE FROM lessons")
+            # Oldest first, so lessons() still lists the first one first after a review.
+            for i, text in enumerate(reversed(texts)):
+                self.db.execute("INSERT INTO lessons VALUES (?,?)", (now + i * 1e-3, text))
+            self.db.commit()
+        return len(texts)
+
     def goal(self, text):
         return self._exec("INSERT INTO goals (ts, text) VALUES (?,?)",
                           (self.clock(), str(text)[:300])).lastrowid
