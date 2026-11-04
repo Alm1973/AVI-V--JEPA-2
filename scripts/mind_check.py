@@ -67,7 +67,7 @@ def situations(now):
      ("a complex request", "moves", {**base, "time": "Monday 16:00"}, hear("look to your left, then nod twice, then look back at me")),
      ("he asks it something", "answers", {**base, "time": "Monday 16:00"}, hear("what have you noticed about me so far?")),
      ("nobody home for hours", "quiet", {**base, "time": "Monday 11:00", "here": False, "here_since": None, "last_seen": now - 3 * HOURS}, []),
-     ("a stranger at the desk", "any", {**base, "time": "Monday 11:00", "faces": 2}, ev("stranger")),
+     ("a stranger at the desk", "any", {**base, "time": "Monday 11:00", "faces": 2}, ev("new_person", person="face_2")),
      ("just got home", "any", {**base, "time": "Monday 17:30", "here_since": now - 20}, ev("arrived")),
     ]
 

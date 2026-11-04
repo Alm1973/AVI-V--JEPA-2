@@ -21,6 +21,7 @@ import time
 import urllib.request
 
 from avi_bot.senses import events as E
+from avi_bot.senses.faces import Faces
 
 MODEL_URLS = {
     "gesture_recognizer.task": "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task",
@@ -185,6 +186,7 @@ class Loop:
         self.senses = E.Senses(lights_hist=store.load("lights_hist"),
                                decoys=store.load("decoys"))
         self.tracks = Tracks(first_id=int(store.load("next_track", 1) or 1))
+        self.faces = self._load_faces()
         self.last_obs = None
         self.fps = 0.0
         self.error = None
@@ -194,6 +196,26 @@ class Loop:
         self.store.save("lights_hist", self.senses.lights.hist)
         self.store.save("decoys", self.senses.decoys_saved())
         self.store.save("next_track", self.tracks.next_id)
+        self.store.save("faces", self.faces.saved())
+
+    def _load_faces(self):
+        """Everyone seen before, so nobody is greeted as new after a restart. The
+        first time, that's learned from the face vectors already stored."""
+        saved = self.store.load("faces")
+        if saved is not None:
+            return Faces(saved)
+        faces = Faces()
+        try:
+            faces.learn_quietly(self.store.vectors("face_id"))
+        except Exception as exc:
+            self.note(f"couldn't learn past faces: {exc!r}")
+        self.store.save("faces", faces.saved())
+        return faces
+
+    def emit(self, ev):
+        self.store.event(ev)
+        if self.on_event is not None:
+            self.on_event(ev)
 
     def run(self, deadline, should_stop=lambda: False):
         import cv2
@@ -244,9 +266,7 @@ class Loop:
                     vec_due["face_id"] = mono + VECTOR_EVERY["face_id"]
                     self._face_ids(eyes, frame, ts)
                 for ev in self.senses.update(obs):
-                    self.store.event(ev)
-                    if self.on_event is not None:
-                        self.on_event(ev)
+                    self.emit(ev)
                 row = self.senses.sample(ts)
                 if row:
                     self.store.sample(row)
@@ -311,3 +331,7 @@ class Loop:
         ids = self.tracks.assign(ts, [box for box, _ in found])
         for track, (_, vec) in zip(ids, found):
             self.store.vector(ts, "face_id", [float(track)] + vec)
+            new = self.faces.seen(ts, track, vec)
+            if new is not None:
+                self.emit(new)
+                self.store.save("faces", self.faces.saved())
