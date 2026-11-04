@@ -459,11 +459,20 @@ class Host:
             return None
         if not self.present():
             # A timer to an empty room goes stale and is dropped (not news
-            # later); a reminder is held and told when he is back.
+            # later). A reminder is said out loud on time anyway -- the seat
+            # camera not seeing him does not mean he is out of earshot, and
+            # he asked for reminders to be spoken when the time comes
+            # (2026-11-03) -- and is also held and told again when he is back,
+            # in case nobody heard it. No arm cue to an empty seat.
             if getattr(ann, "kind", None) == "reminder" and hasattr(
                     brain.scheduler, "hold"):
+                self.note(f"V says (not seen at the desk): {ann.text}")
+                self._speak(ann.text)
                 brain.scheduler.hold(ann)
                 self.note(f"reminder held until he is back: {ann.text!r}")
+                self.said.append({"at": round(self.clock(), 1),
+                                  "kind": ann.kind, "text": ann.text})
+                del self.said[:-20]
             return None
         self.note(f"V would say: {ann.text}")
         self._speak(ann.text)

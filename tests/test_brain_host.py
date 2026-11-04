@@ -366,7 +366,53 @@ class WhileYouWereAway(unittest.TestCase):
         self.host.ask("remind me in a minute to stretch")
         self.store.add_reminder(self.now["t"] + 60, "stretch")
         self.now["t"] += 61
-        self.assertEqual(self.host.tick(), "stretch")
+        self.assertEqual(self.host.tick(), "Reminder: stretch.")
+
+    def _speaker(self, on=True):
+        spoken = []
+
+        class Speaker:
+            def enabled(self):
+                return on
+
+            def say_later(self, text):
+                spoken.append(text)
+        self.host.speaker = Speaker()
+        return spoken
+
+    def test_a_reminder_is_spoken_on_time_even_unseen(self):
+        """He asked for reminders to be said out loud when the time comes.
+        The seat camera not seeing him is not proof he can't hear it: say it
+        then, and still tell him again when he is back."""
+        spoken = self._speaker()
+        cued = []
+        self.host.cue = lambda: cued.append(1)
+        self.store.add_reminder(self.now["t"] + 5, "call mom")
+        self.now["t"] += 6
+        self.host.tick()
+        self.assertEqual(spoken, ["Reminder: call mom."])
+        self.assertEqual(cued, [], "no arm cue to an empty seat")
+        self.here["v"] = True
+        said = self.host.tick()
+        self.assertTrue(said.startswith("While you were away"))
+        self.assertEqual(len(spoken), 2)
+        self.assertIsNone(self.host.tick())
+
+    def test_a_reminder_is_spoken_when_he_is_there(self):
+        spoken = self._speaker()
+        self.here["v"] = True
+        self.store.add_reminder(self.now["t"] + 5, "drink water")
+        self.now["t"] += 6
+        self.assertEqual(self.host.tick(), "Reminder: drink water.")
+        self.assertEqual(spoken, ["Reminder: drink water."])
+        self.assertEqual(self.host.brain.scheduler.missed_reminders(), [])
+
+    def test_speech_switched_off_stays_off(self):
+        spoken = self._speaker(on=False)
+        self.store.add_reminder(self.now["t"] + 5, "call mom")
+        self.now["t"] += 6
+        self.host.tick()
+        self.assertEqual(spoken, [])
 
     def test_engagement_wears_off(self):
         self.host.ask("hi")

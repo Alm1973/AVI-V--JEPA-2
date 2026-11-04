@@ -17,6 +17,7 @@ able to be annoying, so it has three rules:
   delivered while the stale ones are dropped -- a timer from forty minutes ago
   is not news.
 """
+import re
 import time
 
 TIMER = "timer"
@@ -64,6 +65,18 @@ def timer_words(text):
     return f"Timer done: {text}."
 
 
+def reminder_words(text):
+    """"Reminder: call mom." -- said out loud, the bare words "call mom"
+    out of nowhere did not sound like a reminder (Shaurya asked, 2026-11-03,
+    how one is delivered)."""
+    text = (text or "").strip().rstrip(".")
+    text = re.sub(r"^(?:remind\s+me\s+)?(?:to|that|about)\s+", "", text,
+                  flags=re.I)
+    if not text:
+        return "Reminder."
+    return f"Reminder: {text}."
+
+
 class Scheduler:
     def __init__(self, timers=None, store=None, calendar=None, modes=None,
                  clock=time.time, stale_after_s=STALE_AFTER_S):
@@ -108,7 +121,7 @@ class Scheduler:
                 if row.get("kind") == "timer":
                     continue              # already handled above
                 out.append(Announcement(
-                    REMINDER, row["text"], beep="alert",
+                    REMINDER, reminder_words(row["text"]), beep="alert",
                     due_at=row["due_ts"], ref=row["id"]))
         if self.calendar is not None:
             try:

@@ -86,7 +86,15 @@ class Delivery(unittest.TestCase):
         self.store.add_reminder(self.clock() + 1, "first")
         self.store.add_reminder(self.clock() + 2, "second")
         self.clock.tick(5)
-        self.assertEqual(self.s.next_announcement().text, "first")
+        self.assertEqual(self.s.next_announcement().text, "Reminder: first.")
+
+    def test_a_reminder_says_it_is_a_reminder(self):
+        for raw, said in (("call mom", "Reminder: call mom."),
+                          ("to call mom.", "Reminder: call mom."),
+                          ("remind me to stretch", "Reminder: stretch."),
+                          ("", "Reminder.")):
+            with self.subTest(raw):
+                self.assertEqual(sched_mod.reminder_words(raw), said)
 
     def test_it_repeats_until_delivery_is_confirmed(self):
         """A crash between speaking and marking should lose it loudly, not
