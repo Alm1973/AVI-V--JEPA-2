@@ -69,7 +69,7 @@ VERIFY_PROMPT = "Answer yes or no only. Is the main object in this image a {labe
 
 # VLM. Same model and settings as make_fast_verifier() in avi/run_study.py.
 VLM_MODEL = "Qwen/Qwen2.5-VL-3B-Instruct"
-VLM_MAX_PIXELS = 100352
+VLM_MAX_PIXELS = 100352   # 200704 crashed the body on the 6 GB GPU (2026-11-03)
 
 # Storage. Only text and numbers go in the database. Frames are never saved,
 # except audit thumbnails when you turn on --audit-rate.
