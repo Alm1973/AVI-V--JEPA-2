@@ -68,8 +68,10 @@ VERIFY_PAD = 0.25            # crop padding on each side, as in the paper
 VERIFY_PROMPT = "Answer yes or no only. Is the main object in this image a {label}?"
 
 # VLM. Same model and settings as make_fast_verifier() in avi/run_study.py.
-VLM_MODEL = "Qwen/Qwen2.5-VL-3B-Instruct"
-VLM_MAX_PIXELS = 100352   # 200704 crashed the body on the 6 GB GPU (2026-11-03)
+# Qwen3-VL-2B (2026-11-03): newer than Qwen2.5-VL-3B and smaller, so the room it frees
+# on the 6 GB card buys a sharper picture. 2.5-VL-3B at 200704 pixels crashed the body.
+VLM_MODEL = "Qwen/Qwen3-VL-2B-Instruct"
+VLM_MAX_PIXELS = 200704
 
 # Storage. Only text and numbers go in the database. Frames are never saved,
 # except audit thumbnails when you turn on --audit-rate.
