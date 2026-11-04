@@ -82,6 +82,7 @@ TEXT_IS_PRIVATE = ("That text reached only you: he hears nothing unless you call
 # He asked that it never forget to introduce itself to someone new (2026-11-03). The
 # model is told to; if a thought about a new face ends without it, these are said.
 INTRO = "Hi, I'm V, a robot Shaurya built. What's your name?"
+NEAR_KNOWN = 0.30           # a "new" face this close to a known one may not be new
 INTRO_TOO = "I'm V, by the way, a robot Shaurya built."
 INTRODUCED = re.compile(r"\b(I'?m|I am|my name is|name's|call me|called)\s+V\b", re.I)
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
@@ -306,7 +307,7 @@ class Mind:
         people = self.people_in_view()
         if people:
             lines.append(people)
-        words =[e for e in self.pending if e["kind"] == "reply"]
+        words = [e for e in self.pending if e["kind"] == "reply"]
         others = [e for e in self.pending if e["kind"] != "reply"]
         if others:
             now = self.clock()
@@ -635,7 +636,10 @@ class Mind:
         nothing, else just who it is. Each new face is introduced to once; the event is
         marked so the next thought knows. True when it spoke."""
         new = [e for e in events if e["kind"] == "new_person"
-               and not {"introduced", "intro_failed"} & set(e.get("detail") or {})]
+               and not {"introduced", "intro_failed"} & set(e.get("detail") or {})
+               # Nearly someone it knows: likely him in odd light, whom a forced
+               # "what's your name?" would only annoy. Its own thought decides those.
+               and ((e.get("detail") or {}).get("closest_known") or 0.0) < NEAR_KNOWN]
         if not new or any(e["kind"] == "stopped" for e in events):
             return False                        # his off switch outranks a greeting
         if any(INTRODUCED.search(s or "") for s in said):

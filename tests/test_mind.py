@@ -556,6 +556,22 @@ class NotesArentSaid(Base):
         self.assertEqual(self.body.said, ["Mostly English, as far as I know."])
 
 
+class NearlyKnown(Base):
+    def test_a_face_almost_like_a_known_one_isnt_forced_a_greeting(self):
+        m = self.mind([_calls(("wait", {"minutes": 10}))])
+        ev = {"seq": 1, "ts": BASE, "kind": "new_person",
+              "detail": {"person": "face_9", "closest_known": 0.34}}
+        self.assertFalse(m.introduce([ev], []))
+        self.assertEqual(self.body.said, [])
+
+    def test_a_stranger_still_is(self):
+        m = self.mind()
+        ev = {"seq": 1, "ts": BASE, "kind": "new_person",
+              "detail": {"person": "face_9", "closest_known": 0.05}}
+        self.assertTrue(m.introduce([ev], []))
+        self.assertIn("I'm V", self.body.said[-1])
+
+
 class JobsInTheMind(Base):
     def test_his_stop_ends_jobs_and_an_ended_job_wakes_it(self):
         m = self.mind([_calls(("wait", {"minutes": 30}))] * 3)
