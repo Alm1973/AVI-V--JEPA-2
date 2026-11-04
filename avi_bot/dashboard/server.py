@@ -55,6 +55,7 @@ from avi_bot.personality import (attention as att_mod,            # noqa: E402
                                  mood as mood_mod)
 from avi_bot import env as env_mod                                # noqa: E402
 from avi_bot.brain import tools as brain_tools_mod                # noqa: E402
+from avi_bot import code_requests as code_requests_mod            # noqa: E402
 from avi_bot.perception import parallax                           # noqa: E402
 from avi_bot.perception import depth as depth_mod                 # noqa: E402
 from avi_bot.perception import desk_changes as desk_mod           # noqa: E402
@@ -212,6 +213,7 @@ class Arm:
         self._facing = threading.Lock()
         self._faced_at = 0.0
         self.social_at = 0.0           # he last talked to it, or it to him
+        self.his_words = collections.deque(maxlen=8)   # (when, what) the ear heard from him
         self.latents = threading.Event()
         if settings_mod.load(settings_mod.path()).get("latents"):
             self.latents.set()          # it was on before the restart
@@ -1159,6 +1161,9 @@ class Arm:
             "look": self.body_look, "vectors": self.body_vectors,
             "self_check": self.body_self_check, "save_curves": self.save_curves,
             "chain": brain.chain, "thinking": thinking,
+            "code": code_requests_mod.CodeRequests(os.path.join(
+                os.environ.get("USERPROFILE", "."), "avi-remote", "code-requests.json")),
+            "his_words": lambda: list(self.his_words),
         }, bus=self.bus, mind=self.mind, feed=self.feed)
         self.body_api = api
         api.serve()
@@ -1543,6 +1548,7 @@ class Arm:
             return
         self.hearing_commands += 1
         self.last_heard_at = self.social_at = t0
+        self.his_words.append((t0, text))
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
         quick = host is not None and host.reads_as_command(text)
         if self.mind_can_think() and not quick:

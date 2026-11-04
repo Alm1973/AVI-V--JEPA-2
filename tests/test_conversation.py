@@ -97,6 +97,7 @@ def arm(host, thinking_left=100, mind_alive=True):
     a.note = a.notes.append
     a.halt = lambda why: None
     a.faced = threading.Event()
+    a.his_words = __import__("collections").deque(maxlen=8)
     a._face_him_quietly = a._acknowledge = a.faced.set
     a.be_born = lambda: None
     a.body_say = lambda text: (a.said.append(text) or {"said": True})

@@ -336,6 +336,8 @@ class API:
             return {"tools": self.body["tools"]()}
         if path == "/budget":
             return self.body["thinking"].left()
+        if path == "/code_requests" and "code" in self.body:
+            return {"waiting": self.body["code"].waiting()}
         if path == "/vectors":
             return {"vectors": self.body["vectors"](
                 query.get("kind", ["face_id"])[0],
@@ -379,6 +381,22 @@ class API:
             return think(self.body["chain"], self.body["thinking"],
                          body.get("messages") or [], body.get("tools"),
                          body.get("prefer"))
+        if path == "/code_request" and "code" in self.body:
+            out = self.body["code"].add(body.get("request"), self.body["his_words"]())
+            if out.get("queued"):
+                self.feed.add("claude", f"asked Claude: {str(body.get('request'))[:160]}")
+            return out
+        if path == "/code_claim" and "code" in self.body:
+            return {"claimed": self.body["code"].claim(str(body.get("id") or ""))}
+        if path == "/code_result" and "code" in self.body:
+            rec = self.body["code"].finish(str(body.get("id") or ""), bool(body.get("ok")),
+                                           body.get("summary"))
+            if rec is not None:
+                # The mind hears how its change went, and tells him.
+                self.bus.publish("code_done", {"request": rec["request"][:300],
+                                               "ok": rec["status"] == "done",
+                                               "summary": rec.get("summary", "")[:600]})
+            return {"recorded": rec is not None}
         if path == "/feed":
             self.feed.add(body.get("kind") or "note", body.get("text") or "")
             return {"ok": True}

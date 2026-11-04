@@ -40,7 +40,7 @@ QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
                 "room_brighter", "room_darker",
                 "woke_me", "learned_decoy", "mind_note")
 # His own words and his off switch. No `wait` can drop these: it's how he reaches it.
-ALWAYS_WAKE = ("reply", "stopped")
+ALWAYS_WAKE = ("reply", "stopped", "code_done")   # code_done: Claude finished his change
 RUN_ONCE_S = 900.0
 STUCK_S = 1800.0            # past any job it would run on purpose
 THINK_RETRIES = 2

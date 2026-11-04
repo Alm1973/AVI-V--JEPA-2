@@ -55,6 +55,9 @@ class Body:
     def heartbeat(self, pid, note=None):
         return self._call("/heartbeat", {"pid": pid, "note": note}, timeout=10.0)
 
+    def ask_claude(self, request):
+        return self._call("/code_request", {"request": request}, timeout=10.0)
+
     def say(self, text, move=None):
         return self._call("/say", {"text": text, "move": move} if move else {"text": text},
                           timeout=180.0)

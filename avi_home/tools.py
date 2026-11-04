@@ -45,6 +45,11 @@ SCHEMAS = [
     _tool("say", "Say something out loud to the room. That ends this thought, so you can see "
           "how he reacts. Set keep_going if you're about to do something more right away.",
           {"text": _s("the words"), "keep_going": {"type": "boolean"}, "move": MOVE}, ["text"]),
+    _tool("ask_claude", "When he asks for a change to your own code or behaviour (\"reduce "
+          "your latency\", \"find the bug in your dances\"), pass it on: Claude, on his Mac, "
+          "makes the change, tests it and puts it into you. Say you're working on it; you'll "
+          "hear when it's done. Only what he asked, in his words.",
+          {"request": _s("his request, as he put it")}, ["request"]),
     _tool("ask", "Ask him something out loud. His answer comes back as a reply event, and "
           "needs no wake word.", {"question": _s("the question"),
                                   "about": _s("belief key this would settle, if any"),
@@ -135,16 +140,18 @@ SCHEMAS = [
 
 # Sent with every thought. The rest are one call away: their descriptions alone cost
 # 1,700 tokens a thought, and a free day is only about 50 thoughts per 200,000 tokens.
-CORE_NAMES = ("say", "ask", "wait", "robot", "look", "remember", "lesson", "workshop")
+CORE_NAMES = ("say", "ask", "wait", "robot", "look", "remember", "lesson", "workshop",
+              "ask_claude")
 CORE = [s for s in SCHEMAS if s["function"]["name"] in CORE_NAMES]
 # While he's talking to it, a thought is sent fewer tools, said shorter: the same tools,
 # without the ones for its own time, and `wait` without its list of events. Every
 # thought is a slice of a small free allowance, and he's waiting.
-TALK_NAMES = ("say", "wait", "robot", "look", "remember", "workshop")
+TALK_NAMES = ("say", "wait", "robot", "look", "remember", "workshop", "ask_claude")
 TALK_WORDS = {
     "say": "Say it out loud, or ask him something. That ends this thought; set keep_going "
            "if you do more right away.",
     "wait": "Do nothing for now. Say when to think again.",
+    "ask_claude": "A change he asks for to your own code: Claude makes, tests and installs it.",
     "workshop": "Open your other tools (shell, python, files, web, email, skills, goals) for "
                 "the rest of this thought.",
 }
@@ -291,6 +298,12 @@ class Tools:
         if about:
             self.memory.asked(about)
         return json.dumps(out) + " (his answer will arrive as a reply event)"
+
+    def t_ask_claude(self, request):
+        out = self.body.ask_claude(request)
+        if out.get("queued"):
+            return "queued for Claude; tell him you're working on it. You'll hear when it's done."
+        return f"not sent: {out.get('error')}"
 
     def t_wait(self, minutes=None, ignore=None, notice=None, why=None):
         if self.mind is not None:
