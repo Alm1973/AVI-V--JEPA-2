@@ -22,7 +22,7 @@ if (-not (Test-Path "$home_\google_tool.py")) { throw "AVI's home is missing goo
 Write-Output "Installing Google's libraries for AVI (a minute)..."
 & "$home_\python\python.exe" -m pip install --quiet --disable-pip-version-check google-api-python-client google-auth-oauthlib
 if ($LASTEXITCODE -ne 0) { throw "The install failed. Paste this window to Claude." }
-Write-Output "A browser will open. Sign in with your Google account and allow read-only access."
+Write-Output "A browser will open. Sign in with your Google account and allow what it asks."
 & "$home_\python\python.exe" "$home_\google_tool.py" --connect $Client --home $home_
 if ($LASTEXITCODE -ne 0) { throw "Signing in didn't finish. Paste this window to Claude." }
-Write-Output "Done. AVI can read your Gmail, Drive and Calendar, and nothing else in your account."
+Write-Output "Done. V can read your Gmail, Drive and Calendar, and write Google Docs of its own."

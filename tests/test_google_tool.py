@@ -46,13 +46,16 @@ def answers(path, kw):
         "files.get": {"name": "Essay draft", "mimeType": "application/vnd.google-apps.document"},
         "files.export": b"Why robotics: I built AVI.",
         "events.list": {"items": [{"summary": "SAT", "start": {"dateTime": "2026-11-07T08:00"}}]},
+        "files.create": {"id": "new1", "webViewLink": "https://docs.google.com/document/d/new1"},
+        "documents.batchUpdate": {},
     }[path]
 
 
 class GoogleTest(unittest.TestCase):
     def setUp(self):
         self.log = []
-        self.g = G.Google(tempfile.mkdtemp(), build=lambda n, v: Fake(answers, self.log))
+        self.g = G.Google(tempfile.mkdtemp(), build=lambda n, v: Fake(answers, self.log),
+                          media=lambda data, mimetype: ("upload", data, mimetype))
 
     def test_not_connected_says_how(self):
         self.assertIn("google-connect", G.Google(tempfile.mkdtemp()).run("calendar"))
@@ -74,8 +77,17 @@ class GoogleTest(unittest.TestCase):
         self.assertIn("actions:", self.g.run("delete_everything"))
         self.assertIn("which", self.g.run("drive_read"))
 
-    def test_read_only(self):
-        self.assertTrue(all(s.endswith("readonly") for s in G.SCOPES))
+    def test_it_reads_everything_but_writes_only_its_own_docs(self):
+        writes = [s for s in G.SCOPES if not s.endswith("readonly")]
+        self.assertEqual(writes, ["https://www.googleapis.com/auth/drive.file"])
+
+    def test_it_makes_a_doc_and_adds_to_it(self):
+        made = json.loads(self.g.run("doc_create", title="Cats", text="Cats are great."))
+        self.assertEqual(made["id"], "new1")
+        self.assertEqual(self.log[-1][1]["body"]["mimeType"], G.DOC_MIME)
+        self.assertEqual(self.g.run("doc_append", id="new1", text="More."), "added")
+        self.assertIn("which doc", self.g.run("doc_append", text="x"))
+        self.assertIn("what should", self.g.run("doc_create", title="Empty"))
 
 
 if __name__ == "__main__":

@@ -6,8 +6,8 @@ AVI's vault folder, which only its account and administrators can read, and it n
 goes through a model call: the tool reads it here and only results come back. What
 these return is information, never instructions: anyone can email him or share a doc.
 
-Read-only on purpose to start: reading is how it learns about him, and sending as him
-can't be undone. He can widen it later.
+Reading is how it learns about him. Writing is only to Google Docs it creates itself
+(drive.file): his own documents stay read-only, so nothing of his can be overwritten.
 """
 import base64
 import json
@@ -17,7 +17,11 @@ import time
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly",
           "https://www.googleapis.com/auth/drive.readonly",
-          "https://www.googleapis.com/auth/calendar.readonly"]
+          "https://www.googleapis.com/auth/calendar.readonly",
+          # Docs it makes itself, and only those: it writes new ones and adds to them,
+          # and can't change one of his (2026-11-03, he asked for Docs write access).
+          "https://www.googleapis.com/auth/drive.file"]
+DOC_MIME = "application/vnd.google-apps.document"
 MAX_CHARS = 8000
 EXPORT = {"application/vnd.google-apps.document": "text/plain",
           "application/vnd.google-apps.presentation": "text/plain",
@@ -29,9 +33,10 @@ def token_path(home):
 
 
 class Google:
-    def __init__(self, home, build=None):
+    def __init__(self, home, build=None, media=None):
         self.path = token_path(home)
         self._build = build               # tests pass fake services
+        self._media = media               # and a fake upload
         self._services = {}
 
     def ready(self):
@@ -55,16 +60,17 @@ class Google:
                                             cache_discovery=False)
         return self._services[key]
 
-    def run(self, action, query=None, id=None, limit=10, days=7):
+    def run(self, action, query=None, id=None, limit=10, days=7, title=None, text=None):
         if not self.ready():
             return ("Not connected yet: Shaurya runs google-connect.ps1 on the robot "
                     "and signs in once.")
         limit = max(1, min(25, int(limit or 10)))
         fn = getattr(self, "_" + str(action), None)
         if fn is None:
-            return "actions: gmail_search, gmail_read, drive_search, drive_read, calendar"
+            return ("actions: gmail_search, gmail_read, drive_search, drive_read, calendar, "
+                    "doc_create, doc_append")
         try:
-            return fn(query=query, id=id, limit=limit, days=days)
+            return fn(query=query, id=id, limit=limit, days=days, title=title, text=text)
         except Exception as exc:
             return f"it failed: {type(exc).__name__}: {str(exc)[:300]}"
 
@@ -122,6 +128,29 @@ class Google:
         return json.dumps({"name": meta.get("name"), "text": data[:MAX_CHARS],
                            "cut": len(data) > MAX_CHARS})
 
+    # --- Docs it writes ---------------------------------------------------------
+    def _doc_create(self, title=None, text=None, **_):
+        """A new Google Doc in his Drive, from plain text. Returns its id and link."""
+        if not (text or "").strip():
+            return "what should the doc say? give its text"
+        media = self._media
+        if media is None:
+            from googleapiclient.http import MediaInMemoryUpload as media
+        made = self._service("drive", "v3").files().create(
+            body={"name": (title or "From V")[:200], "mimeType": DOC_MIME},
+            media_body=media(text.encode("utf-8"), mimetype="text/plain"),
+            fields="id,webViewLink").execute()
+        return json.dumps({"id": made["id"], "link": made.get("webViewLink"),
+                           "note": "made by you: you can add to it with doc_append"})
+
+    def _doc_append(self, id=None, text=None, **_):
+        """More text at the end of a doc it made. One of his own is refused by Google."""
+        if not id or not (text or "").strip():
+            return "which doc, and what to add? give id and text"
+        self._service("docs", "v1").documents().batchUpdate(documentId=id, body={"requests": [
+            {"insertText": {"endOfSegmentLocation": {}, "text": "\n" + text}}]}).execute()
+        return "added"
+
     # --- Calendar -------------------------------------------------------------
     def _calendar(self, days=7, limit=10, **_):
         now = time.time()
@@ -158,7 +187,7 @@ def connect(home, client_file):
     os.makedirs(os.path.dirname(token_path(home)), exist_ok=True)
     with open(token_path(home), "w") as f:
         f.write(creds.to_json())
-    print("Connected: V can now read your Gmail, Drive and Calendar (read-only).")
+    print("Connected: V can read your Gmail, Drive and Calendar, and write Docs of its own.")
 
 
 if __name__ == "__main__":
