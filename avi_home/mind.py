@@ -79,6 +79,11 @@ BAD_CALL = ("That tool call wasn't valid. Your body's tools go through `robot`, 
 ABOUT_HIM = re.compile(r"\b(he|him|his|he's|Shaurya)\b", re.I)
 TEXT_IS_PRIVATE = ("That text reached only you: he hears nothing unless you call `say`. If "
                    "you meant to answer him, say it to him now; if not, `wait`.")
+# He asked that it never forget to introduce itself to someone new (2026-11-03). The
+# model is told to; if a thought about a new face ends without it, these are said.
+INTRO = "Hi, I'm V, a robot Shaurya built. What's your name?"
+INTRO_TOO = "I'm V, by the way, a robot Shaurya built."
+INTRODUCED = re.compile(r"\b(I'?m|I am|my name is|name's|call me|called)\s+V\b", re.I)
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 MAIL_CHECK_S = 300.0        # how often to look for new mail, once it has an account
 
@@ -274,6 +279,8 @@ class Mind:
         if now < self.not_before and self.not_before - now > HOLD_FOR_HIM_S:
             # Not even trying until then, and he has just spoken.
             self.tell_outage(self.pending)
+            # Nor can it meet someone new, who may be gone by then.
+            self.introduce(self.pending, [])
         trigger = self.wants_to_think()
         if trigger is None:
             return None
@@ -489,6 +496,7 @@ class Mind:
         schemas = tools_mod.TALK if hurry else tools_mod.CORE
         waiting = hurry
         interrupts, asked_to_say = 0, False
+        spoken = []                                              # what it said out loud
         while True:
             reply, new = self.ask_model(
                 self.trim(messages), schemas,
@@ -566,6 +574,7 @@ class Mind:
                     self.memory.action("say", json.dumps({"text": words})[:400],
                                        situation=features, trigger=trigger)
                     acted = True
+                    spoken.append(words)
                     self.log(f"  -> said it: {self.tools.run('say', {'text': words})[:80]}")
                 break
             messages.append({"role": "assistant", "content": message.get("content") or "",
@@ -595,6 +604,8 @@ class Mind:
                     out = self.tools.run(name, args)
                     self.log(f"  -> {str(out)[:120]}")
                     said_any = said_any or name in tools_mod.SPOKEN
+                    if name in tools_mod.SPOKEN:
+                        spoken.append(str(args.get("text") or args.get("question") or ""))
                     tried = tried or name != "wait"
                     if name in tools_mod.SPOKEN and not args.get("keep_going"):
                         spoke = True
@@ -607,8 +618,46 @@ class Mind:
                 break
         if not self.waited and not ended.startswith(("budget", "provider", "interrupted")):
             self.next_think = self.clock() + CHECK_IN_MIN * 60.0
+        # Someone new and it didn't say who it is. Not when it's about to think about
+        # them again in a moment: then it says it itself.
+        again = (ended == "interrupted" or (
+            any(e is p for e in woke_for for p in self.pending)
+            and self.not_before - self.clock() <= HOLD_FOR_HIM_S))
+        if not again and self.introduce(woke_for, spoken):
+            acted = True
         self.memory.decision(trigger, features, acted)
         self.memory.thought(trigger, steps, ended)
+
+    def introduce(self, events, said):
+        """Make sure anyone new hears who it is (he asked, 2026-11-03: "make sure you
+        introduce yourself, don't forget that"). `said` is what it just said aloud. If
+        none of that was an introduction, it says one: the whole greeting if it said
+        nothing, else just who it is. Each new face is introduced to once; the event is
+        marked so the next thought knows. True when it spoke."""
+        new = [e for e in events if e["kind"] == "new_person"
+               and not {"introduced", "intro_failed"} & set(e.get("detail") or {})]
+        if not new or any(e["kind"] == "stopped" for e in events):
+            return False                        # his off switch outranks a greeting
+        if any(INTRODUCED.search(s or "") for s in said):
+            for e in new:
+                e["detail"] = dict(e.get("detail") or {}, introduced=True)
+            return False
+        line = INTRO_TOO if any(s for s in said) else INTRO
+        try:
+            out = self.body.say(line)
+        except BodyError as exc:
+            out = repr(exc)
+        if not (isinstance(out, dict) and out.get("said")):
+            # Tried once, not every tick: the next thought can still greet them itself.
+            for e in new:
+                e["detail"] = dict(e.get("detail") or {}, intro_failed=True)
+            self.log(f"couldn't introduce myself: {out}")
+            return False
+        for e in new:
+            e["detail"] = dict(e.get("detail") or {}, introduced=True)
+        self.memory.action("say", json.dumps({"text": line}), trigger="new_person")
+        self.log(f"introduced myself: {line}")
+        return True
 
     @staticmethod
     def retry_pause(reply, hurry):

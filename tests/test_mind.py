@@ -1489,6 +1489,71 @@ class NewPeople(Base):
         m.tick()
         self.assertIn("face_3: you know nothing", self.body.seen[0][-1]["content"])
 
+    def _new_face(self, seq=1, person="face_2"):
+        self.body.events_out.append({"seq": seq, "ts": BASE, "kind": "new_person",
+                                     "detail": {"person": person}})
+
+    def _woken(self, replies):
+        m = self.mind([_calls(("wait", {"minutes": 60}))] + replies)
+        m.tick()
+        self.body.said.clear()
+        return m
+
+    def test_when_it_introduces_itself_nothing_is_added(self):
+        m = self._woken([_calls(("say", {"text": "Hi! I'm V. Who are you?"}))])
+        self._new_face()
+        m.tick()
+        self.assertEqual(self.body.said, ["Hi! I'm V. Who are you?"])
+
+    def test_if_it_forgets_to_say_who_it_is_its_body_does(self):
+        m = self._woken([_calls(("ask", {"question": "Hey there, what's your name?"}))])
+        self._new_face()
+        m.tick()
+        self.assertEqual(self.body.said[-1], mind_mod.INTRO_TOO)
+        self.assertEqual(len(self.body.said), 2)
+
+    def test_if_it_says_nothing_to_them_it_still_greets_them(self):
+        m = self._woken([_calls(("wait", {"minutes": 60}))])
+        self._new_face()
+        m.tick()
+        self.assertEqual(self.body.said, [mind_mod.INTRO])
+        self.assertIn("I'm V", mind_mod.INTRO)
+        self.assertIn("name", mind_mod.INTRO)
+
+    def test_out_of_thinking_it_still_introduces_itself_once(self):
+        m = self._woken([{"error": "budget", "left": 0}])
+        self._new_face()
+        m.tick()
+        self.assertEqual(self.body.said, [mind_mod.INTRO])
+        self.now[0] += 5
+        m.tick()
+        self.now[0] += 5
+        m.tick()
+        self.assertEqual(self.body.said, [mind_mod.INTRO])
+        # And the next thought is told they've heard it.
+        self.now[0] += mind_mod.BACKOFF_S + 1
+        m.tick()
+        self.assertIn('"introduced": true', self.body.seen[-1][-1]["content"])
+
+    def test_two_new_faces_hear_it_once(self):
+        m = self._woken([_calls(("wait", {"minutes": 60}))])
+        self._new_face(1, "face_2")
+        self._new_face(2, "face_3")
+        m.tick()
+        self.assertEqual(self.body.said, [mind_mod.INTRO])
+
+    def test_not_after_his_off_switch(self):
+        m = self._woken([_calls(("wait", {"minutes": 60}))])
+        self._new_face()
+        self.body.events_out.append({"seq": 2, "ts": BASE, "kind": "stopped", "detail": {}})
+        m.tick()
+        self.assertEqual(self.body.said, [])
+
+    def test_only_its_own_name_counts_as_an_introduction(self):
+        for words, ok in (("I'm V", True), ("i am v, a robot", True), ("My name is V.", True),
+                          ("I'm very glad", False), ("Who are you?", False)):
+            self.assertEqual(bool(mind_mod.INTRODUCED.search(words)), ok, words)
+
     def test_the_prompt_says_to_introduce_itself_and_get_to_know_them(self):
         text = (HOME / "prompt.md").read_text(encoding="utf-8")
         start = text.index("`new_person`")
