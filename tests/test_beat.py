@@ -16,7 +16,27 @@ class BeatTest(unittest.TestCase):
         peaks = {tuple(sorted(m.keys[1][1].items())) for m in moves}
         self.assertEqual(len(peaks), 5)
         for m in moves:
-            self.assertTrue(all(abs(v) <= 5.0 for _, off in m.keys for v in off.values()))
+            self.assertTrue(all(abs(v) <= 8.0 for _, off in m.keys for v in off.values()))
+
+    def test_bigger_than_the_first_take_but_still_small(self):
+        # He asked for "a little bigger" on 2026-11-03: the old beat peaked at
+        # 3.5 deg of base turn and 4.5 of wrist dip.
+        rng = random.Random(2)
+        for _ in range(50):
+            m = gestures.beat(0.9, rng)
+            peak = m.keys[1][1]
+            self.assertGreaterEqual(abs(peak["base_yaw"]), 2.25)
+            self.assertGreaterEqual(abs(peak["wrist"]), 3.0)
+            self.assertLessEqual(abs(peak["base_yaw"]), 5.25)
+            self.assertLessEqual(abs(peak["wrist"]), 6.75)
+        self.assertGreater(gestures.BEAT_SIDE[1], 3.5)
+        self.assertGreater(gestures.BEAT_DIP[1], 4.5)
+
+    def test_never_faster_than_the_arm(self):
+        rng = random.Random(3)
+        for _ in range(50):
+            m = gestures.beat(0.5, rng)
+            self.assertLessEqual(m.peak_rate(), gestures._rate() * 1.0001)
 
     def test_safe_from_where_it_talks(self):
         twin = twin_mod.load()

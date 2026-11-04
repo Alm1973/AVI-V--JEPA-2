@@ -326,13 +326,21 @@ NO_OP_UNTIL_M1 = ()
 START_POSE = {"yawn_wake": "REST"}
 
 
+BEAT_SIDE = (2.25, 5.25)        # degrees of base turn on a talking beat
+BEAT_DIP = (3.0, 6.75)          # degrees of wrist dip on a talking beat
+
+
 def beat(seconds=0.8, rng=None):
     """A small movement on the start of a sentence, the way people move a little as they
-    talk. Never the same twice, and small enough to go with anything said."""
+    talk. Never the same twice, and small enough to go with anything said.
+
+    About 1.5x the first take (side 1.5-3.5, dip 2-4.5), which Shaurya asked to be
+    "a little bigger" on 2026-11-03. The speed cap still holds: a beat the arm can't
+    keep up with takes a little longer rather than moving faster."""
     import random
     rng = rng or random
-    side = rng.choice((-1.0, 1.0)) * rng.uniform(1.5, 3.5)
-    dip = -rng.uniform(2.0, 4.5)
+    side = rng.choice((-1.0, 1.0)) * rng.uniform(BEAT_SIDE[0], BEAT_SIDE[1])
+    dip = -rng.uniform(BEAT_DIP[0], BEAT_DIP[1])
     keys = [(0.0, {"base_yaw": 0.0, "wrist": 0.0}),
             (rng.uniform(0.35, 0.5), {"base_yaw": side, "wrist": dip}),
             (1.0, {"base_yaw": 0.0, "wrist": 0.0})]
