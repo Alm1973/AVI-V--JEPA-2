@@ -89,7 +89,7 @@ TOOLS = [
     _tool("what_do_you_know", "List stored facts, optionally matching a query.",
           {"query": {"type": "string", "maxLength": 80}}),
     _tool("look_at", "Turn the camera to him ('me') or to a named object "
-                     "AVI has seen (it searches the desk if unknown).",
+                     "V has seen (it searches the desk if unknown).",
           {"target": {"type": "string", "maxLength": 40}}, ["target"]),
     _tool("aim_camera", "Point the camera in a direction, degrees: azimuth right of centre "
                         "and elevation above level. Your digital twin works out a safe pose, but "

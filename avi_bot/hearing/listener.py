@@ -26,14 +26,15 @@ import wave
 
 ECHO_TAIL_S = 0.3              # BUILD_SPEC 7.3: after the last audible sound
 MIN_TAIL_S = 0.1               # room and mic latency, whatever silence was played
-WAKE_WORD = "hey avi"          # spotted by speech recognition (ear.py)
+WAKE_WORD = "hey v"            # spotted by speech recognition (ear.py)
 SAMPLE_RATE = 16000            # what both faster-whisper and oWW want
 # What Whisper writes for "hey AVI", said "AH-vee" or as letters. A greeting
 # is required: an utterance that merely starts with the name ("AVI is so
 # slow today") is talk ABOUT him, not to him.
 HEY_AVI = re.compile(
     r"^\W*(?:hey|hi|hay|hei|okay|ok|yo)\W+"
-    r"(?:a\W{0,2}v\W{0,2}i|avi|avie|avy|avvy|aavi|ahvi|ahvee|avee)\b\W*",
+    # Its name is V (2026-11-03); "AVI", its old one, still works.
+    r"(?:v|vee|vi|vie|vy|bee|b|a\W{0,2}v\W{0,2}i|avi|avie|avy|avvy|aavi|ahvi|ahvee|avee)\b\W*",
     re.I)
 
 

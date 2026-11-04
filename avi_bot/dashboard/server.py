@@ -811,7 +811,7 @@ class Arm:
         self.mind.enabled = bool(on)
         if not on:
             self.kill_mind()
-        self.note("AVI's mind: " + ("on" if on else "off, by him"))
+        self.note("V's mind: " + ("on" if on else "off, by him"))
 
     # --- the door to the mind (avi_bot/body_api.py) ------------------------
     def body_state(self):
@@ -882,8 +882,8 @@ class Arm:
             # Quiet, asleep or guest mode. The mind may have chosen it itself.
             return {"said": False, "why": "quiet mode is on: robot wake ends it, if he didn't ask for it"}
         since = time.time() - self.last_heard_at
-        self.note(f"AVI says ({since:.1f} s after he spoke): {text}" if since < 120.0
-                  else f"AVI says: {text}")
+        self.note(f"V says ({since:.1f} s after he spoke): {text}" if since < 120.0
+                  else f"V says: {text}")
         self.last_heard_at = 0.0
         self.body_language(move)
         # Back to the mind once it's under way, not when it's over: a long answer held
@@ -1409,8 +1409,8 @@ class Arm:
             if mic is None:
                 self.hearing = {"state": "off", "why": "no microphone"}
                 return
-            spot = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey AVI")
-            careful = ear_mod.load_asr(ear_mod.ASR_MODEL, hint="Hey AVI")
+            spot = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey V")
+            careful = ear_mod.load_asr(ear_mod.ASR_MODEL, hint="Hey V")
         except Exception as exc:
             self.hearing = {"state": "broken", "why": repr(exc)[:160]}
             self.note(f"hearing: {exc!r}")
@@ -1447,7 +1447,7 @@ class Arm:
                                 channels=ch, dtype="int16",
                                 blocksize=ear_mod.FRAME, callback=got):
                 self.note(f"hearing: {sd.query_devices(mic)['name']} "
-                          f"(device {mic}), say \"hey AVI\"")
+                          f"(device {mic}), say \"hey V\"")
                 peak, seen = 0, 0
                 while time.time() < deadline:
                     try:
@@ -1521,7 +1521,7 @@ class Arm:
         if kind != "wake":
             self.engine.release()    # he's talking to it again
         if kind == "wake":
-            self.note("heard \"hey AVI\", waiting for the command")
+            self.note("heard \"hey V\", waiting for the command")
             self.bus.publish("woke_me")
             if host is not None and host.speaker is not None:
                 host.speaker.chirp_later("curious")
@@ -1679,7 +1679,7 @@ class Arm:
         """"Hey AVI, wake up." The script outlives this process, which it restarts."""
         import subprocess
         birth_mod.mark_born()
-        self.note("hey AVI, wake up: AVI is being born")
+        self.note("hey V, wake up: V is being born")
         script = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "birth.ps1")
         subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
                          creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
@@ -2017,7 +2017,7 @@ class Arm:
 POV = b"""<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AVI POV</title>
+<title>V POV</title>
 <style>
   :root { --bg:#0e1116; --fg:#e6e8eb; --dim:#8b949e; --ok:#3fb950;
           --warn:#d29922; --bad:#f85149; }
@@ -2111,7 +2111,7 @@ setInterval(tick, 2000);
 
 PAGE = b"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport"
-  content="width=device-width,initial-scale=1"><title>AVI dashboard</title>
+  content="width=device-width,initial-scale=1"><title>V dashboard</title>
 <style>
  :root{color-scheme:dark}
  *{box-sizing:border-box}
@@ -2181,13 +2181,13 @@ PAGE = b"""<!doctype html>
 <body>
  <h1>AVI <span id="sub"></span></h1>
  <div id="avi" style="border:1px solid #2a2a30;border-radius:10px;padding:10px 12px;margin:0 0 12px">
-  <div id="avi-line" style="margin-bottom:8px">Checking on AVI...</div>
+  <div id="avi-line" style="margin-bottom:8px">Checking on V...</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
    <button id="avi-stop" style="background:#b91c1c;color:#fff;border:0;border-radius:8px;padding:10px 26px;font-size:16px;font-weight:700">STOP</button>
    <button id="avi-mind" style="border-radius:8px;padding:10px 14px"></button>
    <button id="avi-resume" hidden style="border-radius:8px;padding:10px 14px">Let it move again</button>
   </div>
-  <details style="margin-top:8px"><summary>What AVI did today</summary><div id="avi-did" style="font-size:13px;max-height:320px;overflow:auto;overflow-wrap:anywhere"></div></details>
+  <details style="margin-top:8px"><summary>What V did today</summary><div id="avi-did" style="font-size:13px;max-height:320px;overflow:auto;overflow-wrap:anywhere"></div></details>
   <details style="margin-top:4px"><summary>What it's learning</summary><div id="avi-curves" style="font-size:13px;overflow-x:auto"></div></details>
  </div>
  <div id="link"></div>
@@ -2470,7 +2470,7 @@ async function ask(){
     if (r.error && !r.say) entry.err = r.error;
     if (r.fallback) entry.note = "answered by the quick rules: the AI " +
       "model was unavailable, out of free requests, or did nothing";
-    if (r.route === "learned") entry.note = "instant: AVI learned what " +
+    if (r.route === "learned") entry.note = "instant: V learned what " +
       "these words mean from earlier turns";
     if (!entry.avi && !entry.did.length && !entry.err)
       entry.avi = r.gesture ? "(" + r.gesture + ")" : "(nothing to do)";
@@ -2723,12 +2723,12 @@ micSetup();
   async function line() {
     let a;
     try { a = await (await fetch("/avi")).json(); }
-    catch (e) { el("avi-line").textContent = "Can't reach AVI's body."; return; }
+    catch (e) { el("avi-line").textContent = "Can't reach V's body."; return; }
     on = a.enabled;
     const bits = [];
-    if (!a.enabled) bits.push("AVI's mind is off.");
-    else if (!a.mind.alive) bits.push("AVI's mind isn't running. The watchdog should restart it soon.");
-    else bits.push("AVI's mind is running, last checked in " + a.mind.beat_s + " s ago.");
+    if (!a.enabled) bits.push("V's mind is off.");
+    else if (!a.mind.alive) bits.push("V's mind isn't running. The watchdog should restart it soon.");
+    else bits.push("V's mind is running, last checked in " + a.mind.beat_s + " s ago.");
     if (a.thoughts_left !== null) {
       bits.push(a.thoughts_left <= a.reserved
         ? "Out of thoughts for today, so only simple commands work."
@@ -2739,11 +2739,11 @@ micSetup();
     const f = a.feel;
     if (f && f.judged) bits.push("Move check: " + f.agreed + " of " + f.judged + " agree.");
     else if (f && f.cant_tell) bits.push("Move check: can't tell yet (dark, or nothing to see).");
-    if (f && f.not_moving) bits.unshift("Warning: AVI's arm doesn't seem to be moving. The last " + f.dead_run + " moves didn't change the camera picture.");
-    if (a.held_s > 0) bits.unshift("Stopped: AVI stays still and quiet for " + Math.ceil(a.held_s / 60) + " more min, or until you talk to it.");
+    if (f && f.not_moving) bits.unshift("Warning: V's arm doesn't seem to be moving. The last " + f.dead_run + " moves didn't change the camera picture.");
+    if (a.held_s > 0) bits.unshift("Stopped: V stays still and quiet for " + Math.ceil(a.held_s / 60) + " more min, or until you talk to it.");
     el("avi-line").textContent = bits.join(" ");
     el("avi-resume").hidden = !(a.held_s > 0);
-    el("avi-mind").textContent = a.enabled ? "Turn AVI's mind off" : "Turn AVI's mind on";
+    el("avi-mind").textContent = a.enabled ? "Turn V's mind off" : "Turn V's mind on";
   }
   async function did() {
     const r = await (await fetch("/did")).json();
@@ -3154,7 +3154,7 @@ def make_handler(st):
                                       if lens_m else
                                       "lens heights above the desk "
                                       "(unmeasured: relative only)"),
-                            "viewpoint": "AVI's, from its base",
+                            "viewpoint": "V's, from its base",
                             "objects": spatial_mod.layout(placed, lens_m),
                             "unplaced": [o["label"] for o in (objects or [])
                                          if "x" not in o]})

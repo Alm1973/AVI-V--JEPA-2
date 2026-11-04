@@ -196,9 +196,9 @@ class WakeWord(unittest.TestCase):
         lis.wake_threshold = 0.8
         self.assertIsNone(lis.offer([0] * 16000))
 
-    def test_the_default_wake_word_is_hey_avi(self):
-        """He asked for "hey AVI" (2026-10-10); ear.py spots it."""
-        self.assertEqual(hear.WAKE_WORD, "hey avi")
+    def test_the_default_wake_word_is_hey_v(self):
+        """He asked for "hey AVI" (2026-10-10), then renamed it V (2026-11-03)."""
+        self.assertEqual(hear.WAKE_WORD, "hey v")
 
 
 class StrippingTheWakeWord(unittest.TestCase):

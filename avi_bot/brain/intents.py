@@ -399,7 +399,7 @@ def match(utterance):
     if not utterance:
         return None
     text = " ".join(utterance.split()).strip()
-    text = re.sub(r"^(?:hey\s+)?(?:avi|jarvis)[,\s]+", "", text, flags=re.I)
+    text = re.sub(r"^(?:hey\s+)?(?:v|vee|avi|jarvis)[,\s]+", "", text, flags=re.I)
     text = re.sub(r"^(?:go\s+ahead\s+and|please|could\s+you|would\s+you)\s+", "", text.strip(),
                   flags=re.I)
     text = text.strip().rstrip(".!")

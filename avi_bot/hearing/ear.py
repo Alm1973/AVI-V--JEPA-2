@@ -82,8 +82,11 @@ def is_stop(text):
 
 GREETING = re.compile(r"^(?:h[ae]+y+a?|hi+|high|hay|hei|okay|ok|yo)$")
 # Words that sound like the name on a far mic but are everyday talk.
-NOT_THE_NAME = {"away", "above", "aware", "about", "abide", "avoid"}
-NAMES = ("avi", "avri")          # avri: "Avery", "Aubrey"
+NOT_THE_NAME = {"away", "above", "aware", "about", "abide", "avoid",
+                # sound like "V" here, but are everyday talk after a "hey"
+                "we", "be", "wee", "why", "way", "bye", "by", "buy", "view", "fee", "few",
+                "vow", "bow", "boy", "bay", "fey", "very", "for", "free"}
+NAMES = ("v", "vi", "avi", "avri")   # V, its name; avi, its old one ("Avery", "Aubrey")
 
 
 def _key(word):

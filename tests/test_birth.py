@@ -48,7 +48,8 @@ class Birth(unittest.TestCase):
             self.assertIn("live", getattr(mod, name), module)
 
     def test_only_those_words(self):
-        for words in ("wake up", "hey AVI, wake up", "Hey AVI, wake up!", "please wake up"):
+        for words in ("wake up", "hey AVI, wake up", "Hey AVI, wake up!", "please wake up",
+                      "hey V, wake up", "Hey V wake up."):
             self.assertTrue(birth.hears_wake_up(words), words)
         for words in ("did you wake up early", "wake up at seven", "", None):
             self.assertFalse(birth.hears_wake_up(words), words)

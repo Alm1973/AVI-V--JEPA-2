@@ -158,7 +158,7 @@ def connect(home, client_file):
     os.makedirs(os.path.dirname(token_path(home)), exist_ok=True)
     with open(token_path(home), "w") as f:
         f.write(creds.to_json())
-    print("Connected: AVI can now read your Gmail, Drive and Calendar (read-only).")
+    print("Connected: V can now read your Gmail, Drive and Calendar (read-only).")
 
 
 if __name__ == "__main__":

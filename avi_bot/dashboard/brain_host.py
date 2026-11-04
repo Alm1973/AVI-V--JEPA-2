@@ -442,7 +442,7 @@ class Host:
         # too, not only the scheduler's announcements.
         if self.pending and self.present() and not muted:
             item = self.pending.pop(0)
-            self.note(f"AVI would say: {item['text']}")
+            self.note(f"V would say: {item['text']}")
             if item.get("kind") == self.MISSED:
                 sched.told_missed(item["ref"])
             self._speak(item["text"])
@@ -465,7 +465,7 @@ class Host:
                 brain.scheduler.hold(ann)
                 self.note(f"reminder held until he is back: {ann.text!r}")
             return None
-        self.note(f"AVI would say: {ann.text}")
+        self.note(f"V would say: {ann.text}")
         self._speak(ann.text)
         if self.cue is not None:
             try:

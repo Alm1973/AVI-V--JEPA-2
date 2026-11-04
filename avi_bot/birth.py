@@ -1,6 +1,6 @@
 """The day AVI is born. Until then everything lands in the *-dev stores.
 
-When every check has passed it's marked ready, and from then on "hey AVI, wake up" is
+When every check has passed it's marked ready, and from then on "hey V, wake up" is
 the moment: live stores, empty memory about him, and the four-week clock starts.
 What it gathered in development is set aside, never deleted, and never part of what
 it knows. Measurements of its own hardware carry over.
@@ -10,7 +10,7 @@ import os
 import re
 import time
 
-WAKE_UP = re.compile(r"^\W*(hey\W+avi\W+)?(please\W+)?wake\W+up\W*$", re.I)
+WAKE_UP = re.compile(r"^\W*(hey\W+(?:v|vee|vi|avi)\W+)?(please\W+)?wake\W+up\W*$", re.I)
 
 
 def path():

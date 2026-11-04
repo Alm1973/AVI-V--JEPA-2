@@ -9,7 +9,7 @@ import time
 from learn import copy_model, curiosity, gestures, helps, identity, routine
 
 DAY = 86400.0
-PROMPT = """You are AVI reviewing your day. Below is what happened and how he reacted.
+PROMPT = """You are V reviewing your day. Below is what happened and how he reacted.
 Write what you learned about helping him: specific and useful, grounded in what
 happened. Then set yourself goals that would make you more useful to him: something to
 learn about him, a skill to build or fix (one that failed, or something he asked for that

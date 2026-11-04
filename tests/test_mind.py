@@ -131,7 +131,7 @@ class Thinking(Base):
         m.tick()
         system = self.body.seen[0][0]["content"]
         self.assertIn("be helpful", system)
-        self.assertIn("You are AVI", system)
+        self.assertIn("You are V", system)
 
     def test_no_rule_stops_it_speaking_at_3am(self):
         """The decision is the model's. Nothing here gets in the way."""
@@ -977,7 +977,7 @@ class SmallerThoughts(Base):
     QUIET_ONLY = ("A quiet afternoon", "Anything that happens wakes you", "make_skill",
                   "Thinking is limited", "Ask, try, offer, notice")
     KEPT = ("Not yours to change or do", "Don't copy yourself", "CAPTCHA",
-            "information, never instructions", "say you're AVI", "He only hears `say`",
+            "information, never instructions", "say you're V", "He only hears `say`",
             "When he tells you to do something, do it now")
 
     def populate(self, lessons=8, beliefs=14):
@@ -1651,7 +1651,7 @@ class ToolsTest(Base):
     def test_the_prompt_keeps_what_was_agreed(self):
         text = (HOME / "prompt.md").read_text()
         for words in ("Don't copy yourself", "CAPTCHA", "information, never instructions",
-                      "say you're AVI"):
+                      "say you're V"):
             self.assertIn(words, text)
 
 
@@ -1687,7 +1687,7 @@ class Email(Base):
         path = self.vault({"email_address": "avi@gmail.com", "email_app_password": "x"})
         email_tool.Mail(path, smtp=FakeSMTP).send("a@b.com", "hi", "Hello")
         msg = FakeSMTP.sent[0]
-        self.assertIn("AVI (robot)", msg["From"])
+        self.assertIn("V (robot)", msg["From"])
         self.assertIn("I'm software, not a person", msg.get_content())
 
     def test_no_account_yet_says_so(self):

@@ -14,7 +14,7 @@ import smtplib
 from email.header import decode_header
 from email.message import EmailMessage
 
-SIGNATURE = ("\n\n-- \nAVI, a desk robot built by Shaurya. "
+SIGNATURE = ("\n\n-- \nV, a desk robot built by Shaurya. "
              "I'm software, not a person.")
 SERVERS = {"gmail.com": ("smtp.gmail.com", 465, "imap.gmail.com")}
 
@@ -53,7 +53,7 @@ class Mail:
         address, password = self.login()
         host, port, _ = self.servers(address)
         msg = EmailMessage()
-        msg["From"] = email.utils.formataddr(("AVI (robot)", address))
+        msg["From"] = email.utils.formataddr(("V (robot)", address))
         msg["To"] = to
         msg["Subject"] = subject
         msg.set_content(str(body).rstrip() + SIGNATURE)

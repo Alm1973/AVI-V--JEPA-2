@@ -129,7 +129,7 @@ global.setInterval = f => { tick = f; return 0; };
     def test_it_warns_plainly_when_the_arm_is_not_moving(self):
         (line,) = self.lines({"judged": 6, "agreed": 2, "cant_tell": 0,
                               "not_moving": True, "dead_run": 4})
-        self.assertTrue(line.startswith("Warning: AVI's arm doesn't seem to be moving."))
+        self.assertTrue(line.startswith("Warning: V's arm doesn't seem to be moving."))
         self.assertIn("The last 4 moves didn't change the camera picture.", line)
 
     def test_it_says_nothing_when_there_is_nothing_to_say(self):
