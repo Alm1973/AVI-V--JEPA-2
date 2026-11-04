@@ -24,7 +24,7 @@ class CodeRequests:
 
     def _load(self):
         try:
-            with open(self.path, encoding="utf-8") as f:
+            with open(self.path, encoding="utf-8-sig") as f:
                 return json.load(f)
         except (OSError, ValueError):
             return []
