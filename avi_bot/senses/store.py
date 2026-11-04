@@ -77,6 +77,12 @@ class Store:
         self.db.execute("INSERT INTO vectors (ts, kind, data) VALUES (?,?,?)",
                         (ts, kind, pack(values)))
 
+    def vectors(self, kind, limit=20000):
+        """The latest `limit` vectors of one kind, oldest first: [[ts, *values]]."""
+        rows = self.db.execute("SELECT ts, data FROM vectors WHERE kind = ? "
+                               "ORDER BY ts DESC LIMIT ?", (kind, int(limit))).fetchall()
+        return [[ts] + unpack(blob) for ts, blob in reversed(rows)]
+
     def commit(self):
         self.db.commit()
 

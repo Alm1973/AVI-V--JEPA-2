@@ -40,7 +40,11 @@ QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
                 "room_brighter", "room_darker",
                 "woke_me", "learned_decoy", "mind_note")
 # His own words and his off switch. No `wait` can drop these: it's how he reaches it.
-ALWAYS_WAKE = ("reply", "stopped", "code_done")   # code_done: Claude finished his change
+# new_person: he asked that it always meet anyone new in his room (2026-11-03).
+ALWAYS_WAKE = ("reply", "stopped", "code_done", "new_person")   # code_done: Claude finished his change
+# These are never skipped by the decision copy either.
+STRONG = ("reply", "stopped", "new_person")
+PEOPLE_FACTS = 6            # what it's shown about each person in view
 RUN_ONCE_S = 900.0
 STUCK_S = 1800.0            # past any job it would run on purpose
 THINK_RETRIES = 2
@@ -274,7 +278,7 @@ class Mind:
         if trigger is None:
             return None
         features = state_mod.features(self.state, self.memory_view())
-        strong = any(e["kind"] in ("reply", "stopped") for e in self.pending)
+        strong = any(e["kind"] in STRONG for e in self.pending)
         # Its own check-ins are where it works on its goals and builds skills, so the
         # copy, which learns that most moments need nothing, never skips those.
         if (not strong and trigger != "your check-in"
@@ -292,7 +296,10 @@ class Mind:
         talking = self.talking()
         cut = (lambda text: text[:TALK_LINE]) if talking else (lambda text: text)
         lines = ["Right now: " + state_mod.describe(self.state, self.predictions()) + "."]
-        words = [e for e in self.pending if e["kind"] == "reply"]
+        people = self.people_in_view()
+        if people:
+            lines.append(people)
+        words =[e for e in self.pending if e["kind"] == "reply"]
         others = [e for e in self.pending if e["kind"] != "reply"]
         if others:
             now = self.clock()
@@ -355,6 +362,22 @@ class Mind:
         lines.append("Decide what to do, with your tools. All of this is for you: he can't "
                      "see it, and none of it is a question.")
         return "\n\n".join(lines)
+
+    def people_in_view(self):
+        """Whose faces it sees now, and what it has remembered about each, keyed by
+        the face's name (face_3). None when it sees no face it has met."""
+        names = self.state.get("people") or []
+        if not names:
+            return None
+        rows = []
+        for name in names:
+            facts = [b for b in self.memory.beliefs(query=name, limit=200)
+                     if re.search(rf"\b{re.escape(name)}\b", b["key"])][:PEOPLE_FACTS]
+            rows.append(f"- {name}: " + ("; ".join(f"{b['key']}: {b['value']}" for b in facts)
+                                         if facts else "you know nothing about them yet"))
+        # Said here, not only in prompt.md's quiet part, so it's there mid-conversation.
+        return ("Faces in view, and what you know about each (get to know anyone new, and "
+                "`remember` what they tell you as \"face_N ...\"):\n" + "\n".join(rows))
 
     def _his_words(self, words, did, now):
         """What he said to it. Words more than STALE_S old are given as old: he isn't

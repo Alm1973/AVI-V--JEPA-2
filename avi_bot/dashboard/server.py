@@ -834,6 +834,10 @@ class Arm:
                 "brightness": None if obs is None else round(obs.brightness),
                 "eyes_closed": se.eyes_closed,
                 "faces": len(obs.faces or []) if obs is not None else 0,
+                # Known faces in view by their gallery names (senses/faces.py),
+                # so the mind can tell who it's with.
+                "people": (loop.faces.in_view(now)
+                           if getattr(loop, "faces", None) else []),
                 "lying": bool(obs and obs.bodies
                               and any(b.lying for b in obs.bodies)),
                 "looking_at_avi": bool(obs and obs.faces and any(

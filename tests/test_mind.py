@@ -1455,6 +1455,47 @@ class DecisionCopy(Base):
         self.assertEqual(m.tick(), "skipped")
 
 
+class NewPeople(Base):
+    """He asked (2026-11-03) that V always meet anyone new in his room."""
+
+    def test_a_new_face_always_wakes_it_and_the_copy_cannot_skip_it(self):
+        m = self.mind([_calls(("wait", {"minutes": 60, "ignore": ["new_person"]})),
+                       _calls(("say", {"text": "Hi, I'm V. What's your name?"}))])
+        m.tick()
+        m.models.copy.should_skip = lambda f: True
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "new_person",
+                                     "detail": {"person": "face_2"}})
+        self.assertEqual(m.tick(), "thought")
+        self.assertIn("face_2", self.body.seen[-1][-1]["content"])
+
+    def test_it_is_shown_who_is_in_view_and_what_it_knows_of_them(self):
+        self.memory.believe("face_2 name", "Riya", 0.9)
+        self.memory.believe("face_20 name", "someone else", 0.9)
+        m = self.mind()
+        self.body.state_now["people"] = ["face_2", "face_3"]
+        m.tick()
+        text = self.body.seen[0][-1]["content"]
+        block = text[text.index("Faces in view"):].split("\n\n")[0]
+        self.assertIn("face_2: face_2 name: Riya", block)
+        self.assertNotIn("someone else", block)
+        self.assertIn("face_3: you know nothing about them yet", block)
+        self.assertIn("`remember`", block)
+
+    def test_while_talking_it_still_sees_who_is_there(self):
+        m = self.mind()
+        self.body.state_now["people"] = ["face_3"]
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "I'm Riya"}})
+        m.tick()
+        self.assertIn("face_3: you know nothing", self.body.seen[0][-1]["content"])
+
+    def test_the_prompt_says_to_introduce_itself_and_get_to_know_them(self):
+        text = (HOME / "prompt.md").read_text(encoding="utf-8")
+        start = text.index("`new_person`")
+        self.assertIn("you're V", text[start:start + 400])
+        self.assertIn("`remember`", text[start:start + 600])
+
+
 class Curiosity(Base):
     def test_learning_progress_not_surprise(self):
         self.assertGreater(curiosity.progress([9, 9, 9, 9, 9, 5, 4, 3, 2, 1]), 0)
