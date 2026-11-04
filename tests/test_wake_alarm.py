@@ -89,6 +89,22 @@ class Watching(unittest.TestCase):
             self.assertIsNone(w.look(EMPTY, 1))
         self.assertEqual(w.look(EMPTY, 1), "the camera saw him leave")
 
+    def test_a_face_lost_in_bed_takes_longer_to_count_as_gone(self):
+        """Seen lying, then no face: in the dark or in a pillow that is far more often a
+        missed face than him getting up, and ending early is the worst mistake."""
+        w = wake.Watch(gone_s=20, gone_lying_s=60)
+        self.assertIsNone(w.look(LYING, 1))
+        for _ in range(59):
+            self.assertIsNone(w.look(EMPTY, 1))
+        self.assertEqual(w.look(EMPTY, 1), "the camera saw him leave")
+
+    def test_lying_by_default_waits_a_minute(self):
+        w = wake.Watch()
+        w.look(LYING, 1)
+        for _ in range(int(wake.GONE_LYING_S) - 1):
+            self.assertIsNone(w.look(EMPTY, 1))
+        self.assertGreater(wake.GONE_LYING_S, wake.GONE_S)
+
     def test_nobody_ever_seen_is_never_up(self):
         """In the dark, or the camera pointed away, nothing it sees means he got up."""
         w = wake.Watch(gone_s=20)

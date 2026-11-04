@@ -4,12 +4,13 @@ Each round: say something, shake or wiggle, then hold still and watch, because t
 shoulder carries the camera and a moving camera can't tell whether he's there.
 
 He's up when, after the camera has seen him in this alarm, it then sees nobody for
-GONE_S of still watching (he left the bed or the desk), or he was lying down and is
+GONE_S of still watching (he left the bed or the desk; GONE_LYING_S if he was last
+seen lying, since a face lost in the pillow is not getting up), or he was lying down and is
 now seen upright. He ends it himself with his stop word or open palm (the body ends
 every job), or by saying "I'm up" or showing an open palm or a thumbs up.
 
 args: text (the reminder), max_min (give up after this long, default 60),
-      watch_s, gone_s (seconds; for tests).
+      watch_s, gone_s, gone_lying_s (seconds; for tests).
 """
 import re
 import time
@@ -17,6 +18,7 @@ import time
 WATCH_S = 10.0          # still and watching after each round's move
 SETTLE_S = 1.5          # the camera's own wobble after a move
 GONE_S = 20.0           # unseen this long while still = he left
+GONE_LYING_S = 60.0     # the same, last seen lying: a face lost in a pillow isn't up
 UPRIGHT_S = 3.0         # upright this long after lying = he got up
 SEEN_S = 2.0            # last_seen this recent counts as seen now
 MAX_MIN = 60.0
@@ -36,11 +38,13 @@ def _words(text):
 class Watch:
     """What the camera says about him, from the body's state, one look at a time."""
 
-    def __init__(self, gone_s=GONE_S, upright_s=UPRIGHT_S):
+    def __init__(self, gone_s=GONE_S, upright_s=UPRIGHT_S, gone_lying_s=None):
         self.gone_s = gone_s
+        self.gone_lying_s = max(gone_s, GONE_LYING_S if gone_lying_s is None else gone_lying_s)
         self.upright_s = upright_s
         self.seen_ever = False
         self.was_lying = False
+        self.last_lying = False
         self.unseen_s = 0.0
         self.upright_for = 0.0
 
@@ -56,11 +60,12 @@ class Watch:
             self.upright_for = 0.0
             if self.seen_ever:
                 self.unseen_s += dt
-                if self.unseen_s >= self.gone_s:
+                if self.unseen_s >= (self.gone_lying_s if self.last_lying else self.gone_s):
                     return "the camera saw him leave"
             return None
         self.seen_ever = True
         self.unseen_s = 0.0
+        self.last_lying = bool(st.get("lying"))
         if st.get("lying"):
             self.was_lying = True
             self.upright_for = 0.0
@@ -100,7 +105,8 @@ def alarm(body, args, clock=time.time, sleep=time.sleep):
     step = min(1.0, watch_s)
     end_at = clock() + float(args.get("max_min", MAX_MIN)) * 60.0
     watch = Watch(gone_s=float(args.get("gone_s", GONE_S)),
-                  upright_s=float(args.get("upright_s", UPRIGHT_S)))
+                  upright_s=float(args.get("upright_s", UPRIGHT_S)),
+                  gone_lying_s=float(args.get("gone_lying_s", GONE_LYING_S)))
     feed = Feed(body)
     try:
         body.tool("wake")              # asleep mode would keep it silent

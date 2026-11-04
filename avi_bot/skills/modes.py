@@ -36,6 +36,11 @@ class Modes:
         return None, {"asleep": True}
 
     def wake(self):
+        # Awake means it may talk again: a wake-up alarm the mind rings in the
+        # morning was silent all through it when he'd said "be quiet" the night
+        # before. Guest mode is not undone: that is about who else is here.
+        if self.is_quiet:
+            self.unquiet()
         if not self.asleep:
             return None, {"asleep": False}
         self.asleep = False

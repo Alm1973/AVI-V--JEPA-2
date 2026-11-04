@@ -156,6 +156,23 @@ class ModeTests(unittest.TestCase):
         self.m.wake()
         self.assertFalse(self.m.may_log, "logging resumed with a guest here")
 
+    def test_wake_ends_quiet_so_an_alarm_can_speak(self):
+        """The 6:30 wake-up alarm calls wake first; a "be quiet" from the night
+        before kept it silent."""
+        self.m.quiet()
+        self.m.wake()
+        self.assertFalse(self.m.is_quiet)
+        self.assertFalse(self.policy.quiet)
+        self.m.quiet()
+        self.m.sleep()
+        self.m.wake()
+        self.assertFalse(self.m.is_quiet)
+
+    def test_waking_does_not_end_guest_mode(self):
+        self.m.guest_mode(True)
+        self.m.wake()
+        self.assertTrue(self.m.guest)
+
     def test_guest_mode_fails_closed(self):
         """The camera points at someone who did not agree to be recorded.
         Missing an hour of observations costs nothing."""
