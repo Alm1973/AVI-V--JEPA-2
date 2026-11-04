@@ -179,7 +179,18 @@ def main(argv):
         once()
         return 0
     print("watching for changes Shaurya asks V for", flush=True)
+    quiet = False
     while True:
+        try:
+            # Can V be reached at all? Said once per outage, not every 20 s.
+            body("GET", "/code_requests")
+            if quiet:
+                print("V is reachable again", flush=True)
+            quiet = False
+        except Exception as exc:
+            if not quiet:
+                print(f"can't reach V: {exc!r}", flush=True)
+            quiet = True
         once()
         time.sleep(POLL_S)
 
