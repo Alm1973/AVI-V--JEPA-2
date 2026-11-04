@@ -5294,7 +5294,7 @@ def probe_depth(arm, latest, swing=40.0, steps=9, settle=1.6,
     return out
 
 
-def speed_probe(arm, latest, sizes=(15.0, 40.0), timeout=8.0):
+def speed_probe(arm, latest, sizes=(10.0, 60.0), timeout=8.0):
     """How fast the base really turns. The 27 deg/s in joints.toml came from timing one
     sweep length with the camera, so the camera's own delay counted as movement. Two
     lengths, each both ways: the difference between them is pure movement. Moves only the
@@ -5334,6 +5334,8 @@ def speed_probe(arm, latest, sizes=(15.0, 40.0), timeout=8.0):
         return {"total_s": None, "moving_s": None}
 
     arm.hold(120.0)
+    # Its idle breathing and glances move the picture too, and read as movement.
+    arm.set_alive(False)
     here = arm.snapshot()
     lo, hi = arm.config.soft_limits("base_yaw")
     home = max(lo + max(sizes), min(hi - max(sizes), here["base_yaw"]))
@@ -5348,6 +5350,7 @@ def speed_probe(arm, latest, sizes=(15.0, 40.0), timeout=8.0):
             time_move(home)
             time.sleep(0.8)
     arm.set("base_yaw", here["base_yaw"])
+    arm.set_alive(True)
     by = {s: [r["total_s"] for r in rows if r["size"] == s and r["total_s"]] for s in sizes}
     speed = None
     if all(by[s] for s in sizes):

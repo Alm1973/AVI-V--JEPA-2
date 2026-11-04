@@ -84,7 +84,11 @@ speed_cap_deg_s = 60.0      # per joint, enforced in firmware AND host-side
 # it. This number is a PHYSICAL FACT, and it is what gesture durations have to
 # be derived from -- a gesture designed for 60 deg/s gets silently smeared into
 # a different shape, which is worse than being refused.
-achievable_deg_s = 27.0
+# 2026-11-03, the speed probe (server.speed_probe), two sweep lengths so the camera's
+# delay cancels: a 60 degree base turn finished in 1.6 s including that delay, so the
+# arm does at least ~40 deg/s, not 27 (the old figure counted the camera's lag as
+# movement). 45 is set, under the 60 cap; the shoulder under load is the one to watch.
+achievable_deg_s = 45.0
 watchdog_ms = 500           # no P frame for this long -> firmware holds position
 tick_hz = 50
 
