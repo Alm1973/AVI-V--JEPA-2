@@ -356,3 +356,76 @@ class StaysWhereItIs(unittest.TestCase):
         a.social_at, a._faced_at = 1000.0, 0.0
         self.assertTrue(a.stays_put(now=1000.0 + 120))
         self.assertFalse(a.stays_put(now=1000.0 + 700))
+
+
+class CentringOnHim(unittest.TestCase):
+    """The camera finds his face and brings it to the middle, even from low in the picture."""
+
+    def space(self, arm_state, faces, moves):
+        tree = ast.parse(SRC.read_text(encoding="utf-8"))
+        names = ("find_him", "centre_on_him", "_offset_deg")
+        fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+        frame = type("F", (), {"shape": (480, 640, 3)})()
+        sp = {"time": time, "os": os, "FACE_FRESH_S": 1.5, "FIND_MIN_CONF": 0.3,
+              "FACING_FRACTION": 0.12, "CAMERA_HFOV_DEG": 60.0,
+              "_frame": lambda latest: (frame, None),
+              "arrival_s": lambda arm, before, margin=0.5: 0.0,
+              "_yaw_to": lambda arm, yaw, settle: (moves.append(("yaw", yaw)),
+                                                   arm_state.update(base_yaw=yaw)),
+              "_aim_by_twin": lambda arm, right, up: (moves.append(("twin", round(up))), True)[1]}
+        exec(compile(ast.Module(body=fns, type_ignores=[]), str(SRC), "exec"), sp)
+        return sp
+
+    def arm(self, state, faces, wrist_limits=(60, 180)):
+        Obs = type("O", (), {})
+        arm = type("A", (), {})()
+        view = type("V", (), {"width": 640, "height": 480,
+                              "recentre": staticmethod(lambda x, y, yaw, wrist: (
+                                  yaw + (x - 320) / 10.0, wrist + (y - 240) / 4.0)),
+                              "direction": staticmethod(lambda x, y, yaw, wrist: (x / 10.0, -y / 8.0))})()
+        arm.roommap = type("R", (), {"view": view})()
+        arm.config = type("C", (), {"soft_limits": staticmethod(
+            lambda j: wrist_limits if j == "wrist" else (0, 180))})()
+        arm.snapshot = lambda: dict(state)
+        arm.set = lambda j, v: state.update({j: v})
+        arm.twin_allows = lambda here, there: True
+        arm.get_detector = lambda: None
+        arm.detector = type("D", (), {"everything": staticmethod(lambda f, min_conf: [])})()
+
+        class Senses:
+            @property
+            def last_obs(self):
+                o = Obs()
+                o.ts = time.time() + 0.01
+                o.faces = [faces.pop(0)] if faces else []
+                return o
+        arm.senses = Senses()
+        return arm
+
+    def face(self, x, y):
+        return type("Face", (), {"box": (x, y, 0.1, 0.1)})()
+
+    def test_a_face_low_in_the_picture_is_centred_with_the_whole_arm(self):
+        state = {"base_yaw": 90.0, "shoulder": 80.0, "elbow": 88.0, "wrist": 175.0}
+        moves = []
+        sp = self.space(state, None, moves)
+        faces = [self.face(0.5, 0.95), self.face(0.5, 0.5)]
+        found, how = sp["centre_on_him"](self.arm(state, faces), latest=object())
+        self.assertTrue(found, how)
+        self.assertEqual(moves[0][0], "twin")        # the wrist alone couldn't reach
+
+    def test_a_small_offset_uses_the_wrist(self):
+        state = {"base_yaw": 90.0, "shoulder": 80.0, "elbow": 88.0, "wrist": 120.0}
+        moves = []
+        sp = self.space(state, None, moves)
+        faces = [self.face(0.7, 0.6), self.face(0.5, 0.5)]
+        found, how = sp["centre_on_him"](self.arm(state, faces), latest=object())
+        self.assertTrue(found, how)
+        self.assertEqual(moves[0][0], "yaw")
+        self.assertGreater(state["wrist"], 120.0)
+
+    def test_nobody_there_is_said_plainly(self):
+        state = {"base_yaw": 90.0, "shoulder": 80.0, "elbow": 88.0, "wrist": 120.0}
+        sp = self.space(state, None, [])
+        self.assertEqual(sp["centre_on_him"](self.arm(state, []), latest=object()),
+                         (False, "not in the picture"))

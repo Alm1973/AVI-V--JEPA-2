@@ -1004,21 +1004,9 @@ class Arm:
         if (self.engine.held() or self.engine.busy() or self.survey_lock.locked()
                 or self.latest is None):
             return False
-        frame, _ = _frame(self.latest)
-        if frame is None:
-            return False
-        self.get_detector()
-        people = [d for d in self.detector.everything(frame, min_conf=self.PERSON_MIN_CONF)
-                  if d["label"] == "person"]
-        if not people:
-            return False
-        p = max(people, key=lambda d: d["w"] * d["h"])
-        h, w = frame.shape[:2]
-        x, y = p["cx"], p["cy"] - p["h"] * 0.25         # his face, not his middle
-        if abs(x - w / 2) < near * w and abs(y - h / 2) < near * h:
-            return True
         self.hold(LOOK_HOLD_S + 5.0)
-        return centre_on(self, x, y, w, h, settle=0.0, safe=self.twin_allows) is not None
+        found, _ = centre_on_him(self, self.latest, tries=2, near=near)
+        return found
 
     def twin_allows(self, here, there):
         """The way from here to there, rehearsed on the twin first (motion/twin.py). A
@@ -3896,6 +3884,10 @@ def desk_scan(arm, latest, min_conf=0.30, el_step=10.0, az_step=16.0,
 # and a find used to leave the arm staring at a pen until something else
 # moved it.
 LOOK_HOLD_S = 15.0
+FACE_FRESH_S = 1.5        # a face the senses saw this recently is where he is now
+FIND_MIN_CONF = 0.30      # a person cut off by the picture's edge scores low
+CAMERA_HFOV_DEG = 60.0    # assumed, only without a calibrated view
+SEARCH_STEPS = ((0, -14), (0, 14), (-25, -8), (25, -8))   # (yaw, wrist): lower first
 SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under way
 FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle
 FACE_AGAIN_S = 3.0        # turning to him when he starts talking, at most this often
@@ -4386,41 +4378,147 @@ def nudge_arm(arm, direction, degrees, settle=0.6):
         arm.set("wrist", here["wrist"] + (d if direction == "up" else -d))
 
 
-def look_at_person(arm, latest):
-    """Find him in the picture and centre him. "look at me" used to recall
-    the seat pose -- and from the seat pose (where the arm usually is) that
-    moved nothing, so the reply said done and the robot sat still.
-
-    Falls back to the seat view if nobody is in frame. Ends with a perk_up
-    either way, so there is always something to see. Holds the look like a
-    find does, then the seat loop takes it home.
-    """
+def find_him(arm, latest, after=0.0):
+    """Where he is in the picture now, as (x, y, width, height) in pixels with (x, y) the
+    point to centre, or None. His face first: it's what to look at, and the face model
+    finds one cut off at the edge of the picture, where the person detector didn't ("look
+    at me: nobody in frame" while he sat low in it, 2026-11-03). Then a person, with a
+    lower bar than before, aimed at the top of the box."""
     frame, _ = _frame(latest)
-    target = None
-    if frame is not None:
-        arm.get_detector()
-        people = [d for d in arm.detector.everything(
-                      frame, min_conf=arm.PERSON_MIN_CONF)
-                  if d["label"] == "person"]
-        if people:
-            p = max(people, key=lambda d: d["w"] * d["h"])
-            # Faces sit in the top part of a person box; aim there, not at
-            # the belly the box centre would give.
-            target = (p["cx"], p["cy"] - p["h"] * 0.25)
+    if frame is None:
+        return None
+    h, w = frame.shape[:2]
+    loop = getattr(arm, "senses", None)
+    obs = getattr(loop, "last_obs", None)
+    # A face seen before the arm last moved is where he WAS in the picture.
+    if (obs is not None and obs.faces and obs.ts > after
+            and time.time() - obs.ts < FACE_FRESH_S):
+        f = max(obs.faces, key=lambda f: (f.box[2] * f.box[3]) if f.box else 0)
+        if f.box:
+            return f.box[0] * w, f.box[1] * h, w, h
+    arm.get_detector()
+    people = [d for d in arm.detector.everything(frame, min_conf=FIND_MIN_CONF)
+              if d["label"] == "person"]
+    if people:
+        p = max(people, key=lambda d: d["w"] * d["h"])
+        # Faces sit in the top part of a person box, and a box cut off by the bottom
+        # of the picture has its top nearest his head.
+        return p["cx"], p["cy"] - p["h"] * 0.3, w, h
+    return None
+
+
+def _offset_deg(arm, x, y, w, h):
+    """(right, up) in degrees from the middle of the picture to (x, y)."""
     view = getattr(arm.roommap, "view", None)
-    if target is not None and view is not None:
-        h, w = frame.shape[:2]
-        arm.hold(LOOK_HOLD_S + 5.0)
-        yaw, wrist = centre_on(arm, target[0], target[1], w, h)
-        how = f"centred on him (yaw {yaw:.0f}, wrist {wrist:.0f})"
-    else:
-        seat = (load_taught() or {}).get(arm.SEAT_VIEW)
-        if seat:
-            arm.set_pose({j: seat[j] for j in poses.JOINTS})
-        how = "nobody in frame; back to the seat view"
+    here = arm.snapshot()
+    if view is not None:
+        sx, sy = view.width / float(w), view.height / float(h)
+        az0, el0 = view.direction(view.width / 2.0, view.height / 2.0, here["base_yaw"], here["wrist"])
+        az1, el1 = view.direction(x * sx, y * sy, here["base_yaw"], here["wrist"])
+        return (az1 - az0 + 180.0) % 360.0 - 180.0, el1 - el0
+    return (x / w - 0.5) * CAMERA_HFOV_DEG, (0.5 - y / h) * CAMERA_HFOV_DEG * h / w
+
+
+def _aim_by_twin(arm, right, up):
+    """Turn the camera by (right, up) degrees with the whole arm, chosen and rehearsed on
+    the twin: for when the wrist alone can't tilt that far."""
+    import numpy as np
+    from avi_bot.motion import twin as twin_mod
+    path = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "twin-map.npy")
+    twin = twin_mod.load()
+    if twin is None or not os.path.exists(path):
+        return False
+    model, here = body_mod.load(), arm.snapshot()
+    az = model.azimuth(here) + right
+    el = aim_tilt_mod.elevation(model, here) + up
+    pose = twin.aim(np.load(path), az, el, near=here)
+    if pose is None:
+        return False
+    pose.pop("elevation", None)
+    target = dict(here, **pose)
+    if not arm.twin_allows(here, target):
+        return False
+    before = dict(here)
+    arm.set_pose(target)
+    time.sleep(arrival_s(arm, before))
+    return True
+
+
+def centre_on_him(arm, latest, tries=3, near=None):
+    """Find him and bring him to the middle of the picture, looking again after each
+    move until he's there. Returns (found, how)."""
+    near = FACING_FRACTION if near is None else near
+    moved_at = 0.0
+    for attempt in range(tries):
+        got = find_him(arm, latest, after=moved_at)
+        if got is None:
+            return attempt > 0, "lost him while centring" if attempt else "not in the picture"
+        x, y, w, h = got
+        if abs(x - w / 2) < near * w and abs(y - h / 2) < near * h:
+            return True, "centred on him"
+        here = arm.snapshot()
+        yaw, wrist = None, None
+        view = getattr(arm.roommap, "view", None)
+        if view is not None:
+            sx, sy = view.width / float(w), view.height / float(h)
+            yaw, wrist = view.recentre(x * sx, y * sy, here["base_yaw"], here["wrist"])
+        lo, hi = arm.config.soft_limits("wrist")
+        if wrist is not None and lo <= wrist <= hi:
+            # The wrist can do it: the quick way.
+            ylo, yhi = arm.config.soft_limits("base_yaw")
+            target = dict(here, base_yaw=max(ylo, min(yhi, yaw)), wrist=wrist)
+            if not arm.twin_allows(here, target):
+                return False, "the twin said no to that turn"
+            _yaw_to(arm, target["base_yaw"], 0.0)
+            arm.set("wrist", wrist)
+            time.sleep(arrival_s(arm, here, margin=0.3))
+            moved_at = time.time()
+        else:
+            # Too far up or down for the wrist (he was low in the picture): the whole arm.
+            right, up = _offset_deg(arm, x, y, w, h)
+            if not _aim_by_twin(arm, right, up):
+                return False, "couldn't tilt that far safely"
+            moved_at = time.time()
+    return True, "nearly centred"
+
+
+def search_for_him(arm, latest):
+    """Not in the picture: a short look around where he usually is, lower first. Never
+    back to the seat pose, which turned it away from him."""
+    start = arm.snapshot()
+    lo, hi = arm.config.soft_limits("wrist")
+    ylo, yhi = arm.config.soft_limits("base_yaw")
+    for dyaw, dwrist in SEARCH_STEPS:
+        target = dict(start, base_yaw=max(ylo, min(yhi, start["base_yaw"] + dyaw)),
+                      wrist=max(lo, min(hi, start["wrist"] + dwrist)))
+        if not arm.twin_allows(arm.snapshot(), target):
+            continue
+        before = arm.snapshot()
+        _yaw_to(arm, target["base_yaw"], 0.0)
+        arm.set("wrist", target["wrist"])
+        time.sleep(arrival_s(arm, before, margin=0.6))
+        if find_him(arm, latest) is not None:
+            return True
+    before = arm.snapshot()
+    _yaw_to(arm, start["base_yaw"], 0.0)
+    arm.set("wrist", start["wrist"])
+    time.sleep(arrival_s(arm, before, margin=0.2))
+    return False
+
+
+def look_at_person(arm, latest):
+    """Find him in the picture and centre him, searching a little if he isn't in it.
+    "look at me" used to give up on anyone low in the picture and go back to the seat
+    pose, away from him (2026-11-03)."""
+    arm.hold(LOOK_HOLD_S + 20.0)
+    found, how = centre_on_him(arm, latest)
+    if not found and search_for_him(arm, latest):
+        found, how = centre_on_him(arm, latest)
+        how = "found him looking around; " + how
     arm.note(f"look at me: {how}")
-    arm._gesture_unless_busy("perk_up", " (look at me)")
-    return {"looked": target is not None, "how": how}
+    if found:
+        arm._gesture_unless_busy("perk_up", " (look at me)")
+    return {"looked": found, "how": how}
 
 
 def _back_to_seat_later(arm, hold=LOOK_HOLD_S):
