@@ -24,7 +24,7 @@ def arm_class(*names):
     picked = [n for n in arm.body if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in picked} == set(names), "missing from Arm"
     space = {"os": os, "time": time, "threading": threading, "ear_mod": ear_mod,
-             "SAY_WAIT_S": 0.3, "FACE_AGAIN_S": 3.0,
+             "SAY_WAIT_S": 0.3, "FACE_AGAIN_S": 3.0, "STAY_PUT_S": 600.0,
              "body_api_mod": B,
              "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
              "settings_mod": None}
@@ -347,3 +347,11 @@ class TurningIsRehearsed(unittest.TestCase):
         self.assertEqual(got, (110.0, 145.0))
         self.assertEqual(seen[0]["base_yaw"], 110.0)
         self.assertIn(("yaw", 110.0), moved)
+
+
+class StaysWhereItIs(unittest.TestCase):
+    def test_while_hes_around_it_doesnt_go_back_to_the_seat_view(self):
+        a = arm_class("stays_put")()
+        a.social_at, a._faced_at = 1000.0, 0.0
+        self.assertTrue(a.stays_put(now=1000.0 + 120))
+        self.assertFalse(a.stays_put(now=1000.0 + 700))

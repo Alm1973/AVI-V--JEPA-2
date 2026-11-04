@@ -211,6 +211,7 @@ class Arm:
         self.survey_lock = threading.Lock()
         self._facing = threading.Lock()
         self._faced_at = 0.0
+        self.social_at = 0.0           # he last talked to it, or it to him
         self.latents = threading.Event()
         if settings_mod.load(settings_mod.path()).get("latents"):
             self.latents.set()          # it was on before the restart
@@ -543,7 +544,7 @@ class Arm:
                 seat = (load_taught() or {}).get(self.SEAT_VIEW)
                 if not seat:
                     continue
-                if presence_mod.seat_return_due(
+                if not self.stays_put() and presence_mod.seat_return_due(
                         time.time(), self.hold_until,
                         busy=self.engine.busy(),
                         surveying=self.survey_lock.locked(),
@@ -885,6 +886,7 @@ class Arm:
         self.note(f"V says ({since:.1f} s after he spoke): {text}" if since < 120.0
                   else f"V says: {text}")
         self.last_heard_at = 0.0
+        self.social_at = time.time()
         self.body_language(move)
         # Back to the mind once it's under way, not when it's over: a long answer held
         # the mind for up to 17 s, when it could already be doing what it said it would.
@@ -929,6 +931,14 @@ class Arm:
             self.face_him()
         except Exception as exc:
             self.note(f"facing him: {exc!r}")
+
+    def stays_put(self, now=None):
+        """While he's around and talking with it, the arm stays where it last went:
+        going back to the seat view after every move made it look less alive
+        (2026-11-03). The seat view still matters when he's gone, since that's the
+        view his absence is judged from."""
+        now = time.time() if now is None else now
+        return now - max(self.social_at, self._faced_at) < STAY_PUT_S
 
     def arm_free(self):
         """Nothing else has the arm: no stop, no move playing, no survey, and not
@@ -1532,7 +1542,7 @@ class Arm:
             self.note(f"my own voice, not him: {text!r}")
             return
         self.hearing_commands += 1
-        self.last_heard_at = t0
+        self.last_heard_at = self.social_at = t0
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
         quick = host is not None and host.reads_as_command(text)
         if self.mind_can_think() and not quick:
@@ -3884,6 +3894,7 @@ SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under
 FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle
 FACE_AGAIN_S = 3.0        # turning to him when he starts talking, at most this often
 BEAT_EVERY_S = (1.6, 2.3)  # between the small moves it makes while talking
+STAY_PUT_S = 600.0        # after talking with him, this long before the seat view again
 FACE_WAIT_S = 1.5         # how long a turn to him waits for a small move to finish
 VLM_PRELOAD_S = 90.0      # after start, so the camera, ear and arm come up first
 
@@ -4417,6 +4428,9 @@ def _back_to_seat_later(arm, hold=LOOK_HOLD_S):
         time.sleep(hold)
         if arm.snapshot() != looking_at:
             return
+        stays = getattr(arm, "stays_put", None)
+        if callable(stays) and stays():
+            return                 # he's around: it stays looking where it looked
         seat = (load_taught() or {}).get(arm.SEAT_VIEW)
         if seat:
             arm.set_pose({j: seat[j] for j in poses.JOINTS})
