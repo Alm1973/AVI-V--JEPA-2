@@ -24,7 +24,7 @@ def arm_class(*names):
     picked = [n for n in arm.body if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in picked} == set(names), "missing from Arm"
     space = {"os": os, "time": time, "threading": threading, "ear_mod": ear_mod,
-             "SAY_WAIT_S": 0.3, "FACE_AGAIN_S": 3.0, "STAY_PUT_S": 600.0,
+             "SAY_WAIT_S": 0.3, "FACE_AGAIN_S": 3.0, "STAY_PUT_S": 600.0, "TYPED_S": 120.0,
              "body_api_mod": B,
              "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
              "settings_mod": None}
@@ -243,8 +243,9 @@ if __name__ == "__main__":
 
 class SpeakingDoesntHoldTheMind(unittest.TestCase):
     def make(self, seconds):
-        Say = arm_class("body_say")
+        Say = arm_class("body_say", "typed_from_away")
         a = Say()
+        a.typed_at, a.senses = 0.0, None
         spoken = []
 
         class Speaker:
@@ -272,6 +273,37 @@ class SpeakingDoesntHoldTheMind(unittest.TestCase):
         a, spoken = self.make(0.0)
         self.assertEqual(a.body_say("hi"), {"said": True})
         self.assertEqual(spoken, ["hi"])
+
+    def room(self, a, present):
+        a.senses = type("Loop", (), {"senses": type("S", (), {"present": present})()})()
+
+    def test_typed_from_somewhere_else_it_answers_on_the_page(self):
+        # 10:26 on a school day he typed "hi" in the page, and it said "Welcome back,
+        # did school go okay?" out loud to an empty room (2026-11-05).
+        a, spoken = self.make(0.0)
+        a.typed_at = time.time()
+        self.room(a, False)
+        out = a.body_say("hi")
+        self.assertTrue(out["said"])
+        self.assertFalse(out["voice"])
+        self.assertEqual(spoken, [])
+
+    def test_typed_in_the_room_it_speaks(self):
+        a, spoken = self.make(0.0)
+        a.typed_at = time.time()
+        self.room(a, True)
+        a.body_say("hi")
+        self.assertEqual(spoken, ["hi"])
+
+    def test_it_speaks_once_his_typing_is_old_or_it_cant_see(self):
+        a, spoken = self.make(0.0)
+        a.typed_at = time.time() - 300
+        self.room(a, False)
+        a.body_say("one")
+        a.typed_at = time.time()
+        a.senses = None                      # no camera: it can't tell, so it speaks
+        a.body_say("two")
+        self.assertEqual(spoken, ["one", "two"])
 
 
 class TurningToHim(unittest.TestCase):

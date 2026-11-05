@@ -250,7 +250,7 @@ def talk(bus, feed, text, clock=time.time, sleep=time.sleep, wait_s=45.0, settle
     """His typed words to the mind, and what it did about them, for the page. Waits
     for it to speak, or to go quiet after doing something, and gives up after wait_s."""
     t0 = clock()
-    bus.publish("reply", {"text": text})
+    bus.publish("reply", {"text": text, "typed": True})
     seen, changed_at = [], None
     while clock() - t0 < wait_s:
         new = [i for i in feed.latest(50) if i["ts"] >= t0]

@@ -321,7 +321,7 @@ class Talking(unittest.TestCase):
     def test_his_words_reach_the_mind_and_its_answer_comes_back(self):
         out, bus = self.run_talk([(2.0, "said", "hi there")])
         self.assertEqual(out["say"], "hi there")
-        self.assertEqual(bus.after(0)[0][0]["detail"], {"text": "hello"})
+        self.assertEqual(bus.after(0)[0][0]["detail"], {"text": "hello", "typed": True})
 
     def test_doing_something_without_a_word_comes_back_too(self):
         out, _ = self.run_talk([(2.0, "robot", "nudge {}")])

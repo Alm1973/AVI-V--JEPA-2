@@ -125,14 +125,16 @@ class WakeAlarm:
         now = self.clock() if now is None else now
         if self.ringing_since is None:
             self.ringing_since = now
-        if seen.get("at_desk") or (seen.get("face_h") or 0.0) >= FACE_CLOSE:
-            return self.finish("he's up", say=DONE_LINE)
+        if seen.get("at_desk"):
+            return self.finish("he's up", say=DONE_LINE, how="at his desk")
+        if (seen.get("face_h") or 0.0) >= FACE_CLOSE:
+            return self.finish("he's up", say=DONE_LINE, how="close to the camera")
         if seen.get("lying"):
             self.saw_in_bed, self.bed_empty_since = True, None
         elif self.saw_in_bed and not seen.get("dark"):
             self.bed_empty_since = self.bed_empty_since or now
             if now - self.bed_empty_since >= UP_CONFIRM_S:
-                return self.finish("he's up", say=DONE_LINE)
+                return self.finish("he's up", say=DONE_LINE, how="out of bed")
         if now - self.ringing_since >= MAX_S:
             return self.finish("gave up", say=GAVE_UP_LINE)
         if now - self.last_said < EVERY_S:
@@ -145,9 +147,9 @@ class WakeAlarm:
             line = DARK_LINE
         return {"say": line, "move": self.rng.choice(MOVES[level]), "level": level}
 
-    def finish(self, why, say=None):
+    def finish(self, why, say=None, how=None):
         today = self._today(self.clock())
         self.state["done"] = (self.state["done"] + [today])[-30:]
         self._save()
         self.ringing_since, self.saw_in_bed, self.bed_empty_since = None, False, None
-        return {"done": why, **({"say": say} if say else {})}
+        return {"done": why, **({"say": say} if say else {}), **({"how": how} if how else {})}

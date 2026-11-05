@@ -340,6 +340,15 @@ class Thinking(Base):
         user = self.body.seen[-1][1]["content"]
         self.assertGreater(user.index('He just said to you: "look up"'), user.index("Right now:"))
 
+    def test_it_knows_typed_words_may_come_from_somewhere_else(self):
+        m = self.mind([_calls(("wait", {"minutes": 60}))])
+        m.tick()
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "hi", "typed": True}})
+        self.body.replies.append(_calls(("wait", {"minutes": 60})))
+        m.tick()
+        self.assertIn("typed this on his dashboard", self.body.seen[-1][1]["content"])
+
     def test_retries_then_keeps_his_words_for_later(self):
         m = self.mind([_calls(("wait", {"minutes": 60}))])
         m.tick()

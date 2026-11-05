@@ -433,6 +433,9 @@ class Mind:
             asked = [a for a in did if a["kind"] in tools_mod.SPOKEN and 0 <= first - a["ts"] < 300]
             if asked:
                 line += f" (right after you said: {self._did(asked[-1]).split(' ', 1)[1]})"
+            if any((e.get("detail") or {}).get("typed") for e in new):
+                line += (" (he typed this on his dashboard, so he may be somewhere else: "
+                         "don't assume he's in the room)")
             out.append(line)
         return "\n".join(out)
 

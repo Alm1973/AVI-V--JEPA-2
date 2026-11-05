@@ -53,12 +53,13 @@ class WakeAlarmTest(unittest.TestCase):
         self.now[0] += W.UP_CONFIRM_S
         out = self.a.step({"lying": False, "person": False})
         self.assertEqual(out["done"], "he's up")
+        self.assertEqual(out["how"], "out of bed")           # the log says which
         self.assertFalse(self.a.due(self.now[0]))            # not again today
 
     def test_at_his_desk_or_close_to_the_camera_ends_it(self):
         self.assertEqual(self.a.step({"at_desk": True})["done"], "he's up")
         b = W.WakeAlarm(os.path.join(tempfile.mkdtemp(), "a.json"), clock=lambda: self.now[0])
-        self.assertEqual(b.step({"face_h": 0.3})["done"], "he's up")
+        self.assertEqual(b.step({"face_h": 0.3})["how"], "close to the camera")
 
     def test_a_dark_room_is_never_taken_for_an_empty_bed(self):
         self.a.step({"lying": True, "person": True})

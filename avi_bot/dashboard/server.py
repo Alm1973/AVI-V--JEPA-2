@@ -215,6 +215,7 @@ class Arm:
         self._faced_at = 0.0
         self.social_at = 0.0           # he last talked to it, or it to him
         self.working = {}              # why it's busy with something big -> since when
+        self.typed_at = 0.0            # he last typed to it in the page's chat box
         self.work_pose = None          # where it was before folding up to work
         self.his_words = collections.deque(maxlen=8)   # (when, what) the ear heard from him
         self.latents = threading.Event()
@@ -880,6 +881,15 @@ class Arm:
                 out["coming_up"] = host.coming_up()
         return out
 
+    def typed_from_away(self, now=None):
+        """He typed to it lately and the camera sees nobody: he's somewhere else, on
+        the page. Unknown (no senses) counts as here, so it speaks as before."""
+        now = time.time() if now is None else now
+        if now - self.typed_at >= TYPED_S or now - self.last_heard_at < TYPED_S:
+            return False
+        se = getattr(self.senses, "senses", None)
+        return se is not None and not se.present
+
     def body_say(self, text, move=None):
         host = getattr(self, "brain_host", None)
         if host is None or host.speaker is None:
@@ -892,6 +902,13 @@ class Arm:
         if sched is not None and sched.muted():
             # Quiet, asleep or guest mode. The mind may have chosen it itself.
             return {"said": False, "why": "quiet mode is on: robot wake ends it, if he didn't ask for it"}
+        if self.typed_from_away():
+            # He typed in the page from somewhere else: the answer shows there, not out
+            # loud to an empty room ("Welcome back, did school go okay?", 2026-11-05).
+            self.note(f"V answers on the page (he typed, nobody in view): {text}")
+            self.social_at = time.time()
+            return {"said": True, "voice": False,
+                    "why": "he typed from somewhere else and nobody's in view: it's on his screen"}
         since = time.time() - self.last_heard_at
         self.note(f"V says ({since:.1f} s after he spoke): {text}" if since < 120.0
                   else f"V says: {text}")
@@ -1027,11 +1044,13 @@ class Arm:
                             arrive(self, {j: bed[j] for j in poses.JOINTS})
                 out = alarm.step(seen, now)
                 if out.get("say") and speaker is not None:
+                    self.note(f"alarm says: {out['say']}")
                     speaker.say(out["say"])
                 if out.get("move"):
                     self._gesture_unless_busy(out["move"], " (alarm)")
                 if out.get("done"):
-                    self.note(f"alarm: {out['done']}")
+                    self.note(f"alarm: {out['done']}"
+                              + (f" ({out['how']})" if out.get("how") else ""))
                     self.bus.publish("alarm_done", {"why": out["done"]})
                     self.social_at = time.time()
             except Exception as exc:
@@ -3277,6 +3296,7 @@ def make_handler(st):
                 text = str(body.get("text") or "").strip()
                 if (text and arm.mind_can_think()
                         and not (brain is not None and brain.reads_as_command(text))):
+                    arm.typed_at = time.time()
                     self._json(body_api_mod.talk(arm.bus, arm.feed, text))
                 elif brain is None:
                     self._json({"error": "no brain in this process"}, 503)
@@ -4069,6 +4089,7 @@ WORK_POSE_AFTER_S = 45.0  # quiet between them this long before it folds up: nev
 ATTEND_EVERY_S = 1.2      # how often it checks his face is still in view while they talk
 ATTEND_FOR_S = 90.0       # it keeps him in view this long after they last spoke
 ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the middle
+TYPED_S = 120.0           # typed this recently with nobody in view: answers go on the page
 SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under way
 FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle
 FACE_AGAIN_S = 3.0        # turning to him when he starts talking, at most this often
