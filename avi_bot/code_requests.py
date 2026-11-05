@@ -57,6 +57,9 @@ class CodeRequests:
     def waiting(self):
         return [r for r in self._load() if r["status"] == "waiting"]
 
+    def working(self):
+        return [r for r in self._load() if r["status"] == "working"]
+
     def claim(self, rid):
         with self._lock:
             rows = self._load()

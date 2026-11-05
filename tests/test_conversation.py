@@ -440,3 +440,46 @@ class CentringOnHim(unittest.TestCase):
         sp = self.space(state, None, [])
         self.assertEqual(sp["centre_on_him"](self.arm(state, []), latest=object()),
                          (False, "not in the picture"))
+
+
+class FoldsUpToWork(unittest.TestCase):
+    def arm(self, social_ago):
+        tree = ast.parse(SRC.read_text(encoding="utf-8"))
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Arm")
+        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef)
+               and n.name in ("working_loop", "set_working")]
+        moves = []
+        sp = {"time": time, "WORK_TICK_S": 0.01, "WORK_POSE_AFTER_S": 45.0,
+              "load_taught": lambda: {"REST": {"base_yaw": 90, "shoulder": 125, "elbow": 90, "wrist": 60}},
+              "poses": type("P", (), {"JOINTS": ("base_yaw", "shoulder", "elbow", "wrist"),
+                                      "get_pose": staticmethod(lambda n: {})}),
+              "arrive": lambda arm, pose: moves.append(dict(pose)),
+              "gestures": type("G", (), {"beat": staticmethod(lambda s: "beat")})}
+        exec(compile(ast.Module(body=fns, type_ignores=[]), str(SRC), "exec"), sp)
+        A = type("A", (), {"working_loop": sp["working_loop"], "set_working": sp["set_working"]})
+        a = A()
+        a.working, a.work_pose, a.social_at = {}, None, time.time() - social_ago
+        a.stop = threading.Event()
+        a.arm_free = lambda: True
+        a.snapshot = lambda: {"base_yaw": 70, "shoulder": 80, "elbow": 88, "wrist": 150}
+        a.note = lambda m: None
+        a.hold = lambda s: None
+        a.engine = type("E", (), {"held": staticmethod(lambda: False), "push": staticmethod(lambda m: None)})()
+        a.wake_alarm = lambda: type("W", (), {"ringing_since": None})()
+        return a, moves
+
+    def test_it_folds_up_after_the_talk_and_comes_back_when_done(self):
+        a, moves = self.arm(social_ago=120)
+        a.set_working("a change through Claude", True)
+        a.working_loop(time.time() + 0.1)
+        self.assertEqual(moves[-1]["shoulder"], 125)          # the rest pose
+        a.set_working("a change through Claude", False)
+        a.working_loop(time.time() + 0.1)
+        self.assertEqual(moves[-1]["shoulder"], 80)           # back where it was
+        self.assertIsNone(a.work_pose)
+
+    def test_never_mid_conversation(self):
+        a, moves = self.arm(social_ago=5)
+        a.set_working("a plan of its own", True)
+        a.working_loop(time.time() + 0.1)
+        self.assertEqual(moves, [])

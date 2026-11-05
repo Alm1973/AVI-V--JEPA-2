@@ -214,6 +214,8 @@ class Arm:
         self._facing = threading.Lock()
         self._faced_at = 0.0
         self.social_at = 0.0           # he last talked to it, or it to him
+        self.working = {}              # why it's busy with something big -> since when
+        self.work_pose = None          # where it was before folding up to work
         self.his_words = collections.deque(maxlen=8)   # (when, what) the ear heard from him
         self.latents = threading.Event()
         if settings_mod.load(settings_mod.path()).get("latents"):
@@ -823,7 +825,8 @@ class Arm:
         now = time.time()
         loop = self.senses
         out = {"now": now, "time": time.strftime("%A %Y-%m-%d %H:%M"),
-               "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30)}
+               "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30),
+               "working": sorted(self.working), "resting_to_work": bool(self.work_pose)}
         if loop is not None:
             se = loop.senses
             obs = loop.last_obs
@@ -927,7 +930,8 @@ class Arm:
         def run():
             try:
                 self.face_him()
-                if move in brain_tools_mod.ARM_GESTURES and not self.engine.held():
+                if (move in brain_tools_mod.ARM_GESTURES and not self.engine.held()
+                        and not self.work_pose):
                     self._gesture_unless_busy(move, " (with words)")
             except Exception as exc:
                 self.note(f"body language: {exc!r}")
@@ -1033,6 +1037,42 @@ class Arm:
             except Exception as exc:
                 self.note(f"alarm loop: {exc!r}")
 
+    def set_working(self, why, on):
+        """Working on something big for itself (a code change through Claude, a plan of
+        its own): once the conversation is over its body folds into the rest pose, so he
+        can see it's busy, and comes back up when it's done (he asked, 2026-11-04)."""
+        if on:
+            self.working[why] = time.time()
+        else:
+            self.working.pop(why, None)
+        return {"working": sorted(self.working)}
+
+    def working_loop(self, deadline):
+        while not self.stop.is_set() and time.time() < deadline:
+            time.sleep(WORK_TICK_S)
+            try:
+                now = time.time()
+                if self.working and not self.work_pose:
+                    # Never mid-conversation: only once it's been quiet between them.
+                    if (now - self.social_at < WORK_POSE_AFTER_S or not self.arm_free()
+                            or self.wake_alarm().ringing_since is not None):
+                        continue
+                    rest = (load_taught() or {}).get("REST") or poses.get_pose("REST")
+                    self.work_pose = dict(self.snapshot())
+                    arrive(self, {j: rest[j] for j in poses.JOINTS})
+                    self.note(f"working on {', '.join(sorted(self.working))}: resting pose")
+                elif not self.working and self.work_pose:
+                    back = self.work_pose
+                    self.work_pose = None
+                    if not self.engine.held():
+                        arrive(self, {j: back[j] for j in poses.JOINTS})
+                        self.engine.push(gestures.beat(0.8))
+                    self.note("done working: back up")
+                if self.work_pose:
+                    self.hold(WORK_TICK_S * 3)       # the seat loop leaves it folded
+            except Exception as exc:
+                self.note(f"working pose: {exc!r}")
+
     def stays_put(self, now=None):
         """While he's around and talking with it, the arm stays where it last went:
         going back to the seat view after every move made it look less alive
@@ -1079,7 +1119,7 @@ class Arm:
                 time.sleep(wait)
                 if time.time() > end - 0.4:
                     return
-                if self.arm_free():
+                if self.arm_free() and not self.work_pose:
                     self.engine.push(gestures.beat(min(1.0, end - time.time())))
                 wait = random.uniform(*BEAT_EVERY_S)
         threading.Thread(target=run, name="beats", daemon=True).start()
@@ -1096,6 +1136,8 @@ class Arm:
             self._facing.release()
 
     def _face_him(self, near):
+        if self.work_pose:
+            return False                    # folded up working: it doesn't turn to him
         # A small move ends in about a second: wait for it rather than not turning.
         end = time.time() + FACE_WAIT_S
         while self.engine.busy() and time.time() < end:
@@ -1135,6 +1177,9 @@ class Arm:
             return {"ok": False, "error": "he pressed stop, so stay still until he talks to you"}
         if name == "save_pose":
             return self.save_pose(str((args or {}).get("name") or ""))
+        if name == "focus":
+            return {"ok": True, "data": self.set_working(
+                "a plan of its own", bool((args or {}).get("on", True)))}
         if name == "alarm":
             a = args or {}
             return {"ok": True, "data": self.wake_alarm().set(
@@ -1171,6 +1216,13 @@ class Arm:
                     set(poses.POSES) | set(load_taught() or {}))
             out.append({"name": f["name"], "description": f.get("description"),
                         "parameters": params})
+        out.append({"name": "focus", "description":
+                    "Starting something big for yourself (a plan, a big build): on, and once "
+                    "the conversation's over your body folds into its rest pose so he knows "
+                    "you're busy. off when you're done. A change through Claude does this "
+                    "by itself.",
+                    "parameters": {"type": "object", "properties": {"on": {"type": "boolean"}},
+                                   "required": ["on"]}})
         out.append({"name": "alarm", "description":
                     "His school-day wake-up alarm, which your body runs: it talks and moves "
                     "until he's out of bed. skip a date with no school or a break (YYYY-MM-DD), "
@@ -1264,6 +1316,7 @@ class Arm:
             "code": code_requests_mod.CodeRequests(os.path.join(
                 os.environ.get("USERPROFILE", "."), "avi-remote", "code-requests.json")),
             "his_words": lambda: list(self.his_words),
+            "working": self.set_working,
         }, bus=self.bus, mind=self.mind, feed=self.feed)
         self.body_api = api
         api.serve()
@@ -1701,7 +1754,8 @@ class Arm:
                 "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30),
                 "arm": self.link_status(), "moving": self.engine.busy(),
                 "feel": self.feel.summary(),
-                "held_s": round(max(0.0, self.engine.held_until - now))}
+                "held_s": round(max(0.0, self.engine.held_until - now)),
+                "working": sorted(self.working), "resting_to_work": bool(self.work_pose)}
 
     def did_today(self):
         start = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
@@ -4010,6 +4064,8 @@ ALARM_TICK_S = 5.0        # how often the alarm looks while it's due
 ALARM_DESK_EVERY = 12     # every this many looks, a glance at his chair
 ALARM_DARK = 35.0         # mean brightness below this: too dark to judge the bed
 ALARM_CHECK_HOUR = 20     # part of the alarm he asked for: the mind checks tomorrow for school
+WORK_TICK_S = 2.0         # how often it checks whether to fold up to work, or come back up
+WORK_POSE_AFTER_S = 45.0  # quiet between them this long before it folds up: never mid-talk
 ATTEND_EVERY_S = 1.2      # how often it checks his face is still in view while they talk
 ATTEND_FOR_S = 90.0       # it keeps him in view this long after they last spoke
 ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the middle
@@ -5929,6 +5985,8 @@ def main():
                      name="attend", daemon=True).start()
     threading.Thread(target=arm.alarm_loop, args=(deadline,),
                      name="alarm", daemon=True).start()
+    threading.Thread(target=arm.working_loop, args=(deadline,),
+                     name="working", daemon=True).start()
     threading.Thread(target=arm.selfcheck_loop, args=(latest, deadline),
                      name="selfcheck", daemon=True).start()
     threading.Thread(target=arm.feel_loop, args=(latest, deadline),

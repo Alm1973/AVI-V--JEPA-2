@@ -54,6 +54,10 @@ def describe(state, extra=None):
         # The mic only measures loudness unless it hears "hey AVI". It can't tell a voice
         # from a door or a video, and saying "voices" made AVI act as if it could.
         bits.append(f"a loud sound {voices}, maybe speech, maybe not")
+    if state.get("working"):
+        bits.append("working on " + ", ".join(state["working"])
+                    + (", folded up so he knows" if state.get("resting_to_work") else
+                       ": you fold up once the talk is over"))
     gesture = state.get("last_gesture")
     if gesture:
         bits.append(f"last gesture {gesture.get('name')} {_ago(now, gesture.get('ts'))}")

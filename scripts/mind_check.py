@@ -40,7 +40,10 @@ def judge(expect, calls):
         return moved
     if expect == "answers":
         # Looking something up first is a fine way to start answering.
-        return spoke or moved or any(n in ("recall", "look") for n, _ in calls)
+        return spoke or moved or any(
+            n in ("recall", "look") or (n == "robot" and a.get("name") in ("what_do_you_know",
+                                                                           "describe_view"))
+            for n, a in calls)
     if expect == "acts":
         # Proactive: it does something about it, not only wait (he asked, 2026-11-04).
         return any(n != "wait" for n, _ in calls)

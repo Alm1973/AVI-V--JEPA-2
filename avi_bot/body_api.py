@@ -387,10 +387,15 @@ class API:
                 self.feed.add("claude", f"asked Claude: {str(body.get('request'))[:160]}")
             return out
         if path == "/code_claim" and "code" in self.body:
-            return {"claimed": self.body["code"].claim(str(body.get("id") or ""))}
+            claimed = self.body["code"].claim(str(body.get("id") or ""))
+            if claimed is not None and "working" in self.body:
+                self.body["working"]("a change through Claude", True)
+            return {"claimed": claimed}
         if path == "/code_result" and "code" in self.body:
             rec = self.body["code"].finish(str(body.get("id") or ""), bool(body.get("ok")),
                                            body.get("summary"))
+            if rec is not None and "working" in self.body and not self.body["code"].working():
+                self.body["working"]("a change through Claude", False)
             if rec is not None:
                 # The mind hears how its change went, and tells him.
                 self.bus.publish("code_done", {"request": rec["request"][:300],
