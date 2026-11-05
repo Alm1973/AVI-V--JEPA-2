@@ -196,6 +196,40 @@ class Ringing(unittest.TestCase):
         self.assertFalse(out["seen_him"])
         self.assertGreater(out["rounds"], 3)
 
+    def test_every_s_starts_a_round_on_the_clock(self):
+        b = Body([EMPTY])
+        t = [0.0]
+        starts = []
+        say = b.say
+
+        def timed(text):
+            starts.append(t[0])
+            t[0] += 4.0                         # speaking takes time too
+            return say(text)
+        b.say = timed
+
+        def sleep(s):
+            t[0] += s
+        wake.alarm(b, {"say": "up", "every_s": 30, "max_min": 3},
+                   clock=lambda: t[0], sleep=sleep)
+        gaps = [round(y - x) for x, y in zip(starts, starts[1:])]
+        self.assertEqual(set(gaps), {30})
+        self.assertEqual(set(b.said), {"up"})
+
+    def test_blind_min_only_counts_when_it_never_saw_him(self):
+        out = ring(Body([SEATED]), blind_min=1, max_min=3, every_s=30)
+        self.assertEqual(out["why"], "ran out of time without seeing him get up")
+        self.assertTrue(out["seen_him"])
+        out = ring(Body([EMPTY]), blind_min=1, max_min=3, every_s=30)
+        self.assertIn("never saw him", out["why"])
+        self.assertEqual(out["rounds"], 2)
+
+    def test_without_the_new_args_it_rings_as_before(self):
+        b = Body([EMPTY])
+        ring(b, max_min=1)
+        self.assertEqual(b.said[0], "Reminder: time to get up.")
+        self.assertEqual(b.said[1], wake.NUDGES[0])
+
     def test_counts_rounds_it_couldnt_say(self):
         b = Body([EMPTY], said_ok=False)
         self.assertGreater(ring(b, max_min=1)["unheard"], 0)
@@ -303,8 +337,29 @@ class AlarmList(unittest.TestCase):
         wake_row = [r for r in rows if r["skill"] == "wake_alarm"][0]
         t = time.localtime(alarms_mod.when(wake_row["at"]))
         self.assertEqual((t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min),
-                         (2026, 11, 4, 6, 30))
-        self.assertTrue(wake_row["args"]["text"])
+                         (2026, 11, 5, 6, 30))
+        a = wake_row["args"]
+        self.assertEqual(a["say"], "Wake up, Shaurya. It's 6:30.")
+        self.assertEqual(a["moves"], ["wave"])
+        self.assertEqual((a["every_s"], a["blind_min"]), (30, 20))
+
+    def test_thursdays_alarm_as_set_yells_every_30s_and_stops_blind_at_20_min(self):
+        """2026-11-04: "keep yelling at me to wake up until I get out of my bed"."""
+        rows = json.loads((HOME / alarms_mod.FILE).read_text())
+        args = dict([r for r in rows if r["skill"] == "wake_alarm"][0]["args"])
+        b = Body([EMPTY])                     # the camera can't see the bed
+        out = ring(b, **args)
+        self.assertEqual(out["why"], "never saw him on camera, so it stopped after its set repeats")
+        self.assertEqual(out["rounds"], 40)   # 20 minutes, one every 30 s
+        self.assertEqual(set(b.said), {"Wake up, Shaurya. It's 6:30."})
+        self.assertEqual({a["name"] for n, a in b.moves if n == "play_emotion"}, {"wave"})
+        self.assertIsNone(wake.ENDS.search(args["say"]))
+        # Seen in bed, it keeps going past 20 minutes until he gets up.
+        b = Body([LYING] * 1800 + [UP])
+        out = ring(b, **args)
+        self.assertEqual(out["why"], "the camera saw him get up")
+        self.assertGreater(out["rounds"], 40)
+        self.assertEqual(b.said[-1], "Good, you're up. Have a good day.")
 
     def test_a_seeded_alarm_rings_once_even_if_pushed_again(self):
         self.seed([{"id": "a", "at": 2000, "args": {"text": "up"}}])

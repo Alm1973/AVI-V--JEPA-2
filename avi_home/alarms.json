@@ -1,4 +1,5 @@
 [
- {"id": "wake-2026-11-04", "at": "2026-11-04 06:30", "skill": "wake_alarm",
-  "args": {"text": "it's 6:30, time to get up, Shaurya", "max_min": 60}}
+ {"id": "wake-2026-11-05", "at": "2026-11-05 06:30", "skill": "wake_alarm",
+  "args": {"text": "Wake up, Shaurya. It's 6:30.", "say": "Wake up, Shaurya. It's 6:30.",
+           "moves": ["wave"], "every_s": 30, "blind_min": 20, "max_min": 60}}
 ]

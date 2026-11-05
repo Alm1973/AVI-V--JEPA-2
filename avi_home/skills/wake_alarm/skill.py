@@ -9,7 +9,14 @@ seen lying, since a face lost in the pillow is not getting up), or he was lying 
 now seen upright. He ends it himself with his stop word or open palm (the body ends
 every job), or by saying "I'm up" or showing an open palm or a thumbs up.
 
-args: text (the reminder), max_min (give up after this long, default 60),
+If the camera never sees him at all (it may not see the bed) it can't tell when he's
+up, so with blind_min it stops after that many minutes of repeats instead of max_min.
+
+args: text (the reminder), say (the exact words for every round, instead of the
+      reminder then nudges), moves (gestures to take turns, default shake and
+      excited_wiggle), every_s (start a round every this many seconds, instead of
+      watching watch_s after each move), max_min (give up after this long, default 60),
+      blind_min (give up sooner if the camera has never seen him),
       watch_s, gone_s, gone_lying_s (seconds; for tests).
 """
 import re
@@ -102,8 +109,12 @@ class Feed:
 
 def alarm(body, args, clock=time.time, sleep=time.sleep):
     watch_s = float(args.get("watch_s", WATCH_S))
-    step = min(1.0, watch_s)
-    end_at = clock() + float(args.get("max_min", MAX_MIN)) * 60.0
+    every_s = float(args["every_s"]) if args.get("every_s") else None
+    step = min(1.0, watch_s, every_s or watch_s)
+    start = clock()
+    end_at = start + float(args.get("max_min", MAX_MIN)) * 60.0
+    blind_at = start + float(args["blind_min"]) * 60.0 if args.get("blind_min") else None
+    moves = [str(m) for m in (args.get("moves") or MOVES)]
     watch = Watch(gone_s=float(args.get("gone_s", GONE_S)),
                   upright_s=float(args.get("upright_s", UPRIGHT_S)),
                   gone_lying_s=float(args.get("gone_lying_s", GONE_LYING_S)))
@@ -117,17 +128,25 @@ def alarm(body, args, clock=time.time, sleep=time.sleep):
         if clock() >= end_at:
             why = "ran out of time without seeing him get up"
             break
-        words = _words(args.get("text")) if rounds == 0 else NUDGES[(rounds - 1) % len(NUDGES)]
+        if blind_at is not None and clock() >= blind_at and not watch.seen_ever:
+            why = "never saw him on camera, so it stopped after its set repeats"
+            break
+        round_at = clock()
+        if args.get("say"):
+            words = str(args["say"])
+        else:
+            words = _words(args.get("text")) if rounds == 0 else NUDGES[(rounds - 1) % len(NUDGES)]
         try:
             if not (body.say(words) or {}).get("said", True):
                 unsaid += 1
-            body.tool("play_emotion", {"name": MOVES[rounds % len(MOVES)]})
+            body.tool("play_emotion", {"name": moves[rounds % len(moves)]})
         except Exception:
             unsaid += 1
         rounds += 1
         sleep(SETTLE_S)
         waited = 0.0
-        while waited < watch_s and why is None:
+        while why is None and (clock() - round_at < every_s if every_s is not None
+                               else waited < watch_s):
             why = _his_end(feed.new())
             if why is None:
                 try:
