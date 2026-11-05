@@ -56,6 +56,7 @@ from avi_bot.personality import (attention as att_mod,            # noqa: E402
 from avi_bot import env as env_mod                                # noqa: E402
 from avi_bot.brain import tools as brain_tools_mod                # noqa: E402
 from avi_bot import code_requests as code_requests_mod            # noqa: E402
+from avi_bot import wake_alarm as wake_alarm_mod                  # noqa: E402
 from avi_bot.perception import parallax                           # noqa: E402
 from avi_bot.perception import depth as depth_mod                 # noqa: E402
 from avi_bot.perception import desk_changes as desk_mod           # noqa: E402
@@ -959,6 +960,74 @@ class Arm:
             except Exception as exc:
                 self.note(f"keeping him in view: {exc!r}")
 
+    def wake_alarm(self):
+        if getattr(self, "_wake_alarm", None) is None:
+            self._wake_alarm = wake_alarm_mod.WakeAlarm(os.path.join(
+                os.environ.get("USERPROFILE", "."), "avi-remote", "alarm.json"))
+        return self._wake_alarm
+
+    def _alarm_seen(self):
+        """What the camera says about him for the alarm: lying in bed, here at all, how
+        close his face is, and whether it's too dark to tell."""
+        obs = getattr(self.senses, "last_obs", None)
+        if obs is None or time.time() - obs.ts > 3.0:
+            return {"lying": None, "person": False, "dark": True}
+        bodies, faces = obs.bodies or [], obs.faces or []
+        lying = any(b.lying for b in bodies) if bodies else False
+        return {"lying": lying, "person": bool(bodies or faces),
+                "face_h": max([f.box[3] for f in faces if f.box] or [0.0]),
+                "dark": obs.brightness < ALARM_DARK}
+
+    def alarm_loop(self, deadline):
+        """The wake-up alarm (wake_alarm.py): rings on school days until he's up. His stop
+        word holds it like everything else, so the hold is the snooze."""
+        alarm, told_evening, looks = self.wake_alarm(), None, 0
+        while not self.stop.is_set() and time.time() < deadline:
+            time.sleep(ALARM_TICK_S)
+            try:
+                now, lt = time.time(), time.localtime()
+                today = time.strftime("%Y-%m-%d", lt)
+                if lt.tm_hour == ALARM_CHECK_HOUR and told_evening != today:
+                    # The evening before: the mind checks his calendar for no school.
+                    told_evening = today
+                    self.bus.publish("alarm_tomorrow", alarm.tomorrow(now))
+                if not alarm.due(now):
+                    continue
+                if self.engine.held():
+                    continue                        # snoozed by his stop
+                host = getattr(self, "brain_host", None)
+                speaker = getattr(host, "speaker", None)
+                self.hold(60.0)
+                if alarm.ringing_since is None:
+                    self.note("alarm: ringing")
+                    self.bus.publish("alarm_ringing", {})
+                    bed = (load_taught() or {}).get("bed_view")
+                    if bed:
+                        arrive(self, {j: bed[j] for j in poses.JOINTS})
+                seen = self._alarm_seen()
+                looks += 1
+                if looks % ALARM_DESK_EVERY == 0 and not seen.get("lying"):
+                    # A glance at his chair: up and at his desk ends it.
+                    seat = (load_taught() or {}).get(self.SEAT_VIEW)
+                    bed = (load_taught() or {}).get("bed_view")
+                    if seat:
+                        arrive(self, {j: seat[j] for j in poses.JOINTS})
+                        time.sleep(2.0)
+                        seen["at_desk"] = self._alarm_seen()["person"]
+                        if bed and not seen["at_desk"]:
+                            arrive(self, {j: bed[j] for j in poses.JOINTS})
+                out = alarm.step(seen, now)
+                if out.get("say") and speaker is not None:
+                    speaker.say(out["say"])
+                if out.get("move"):
+                    self._gesture_unless_busy(out["move"], " (alarm)")
+                if out.get("done"):
+                    self.note(f"alarm: {out['done']}")
+                    self.bus.publish("alarm_done", {"why": out["done"]})
+                    self.social_at = time.time()
+            except Exception as exc:
+                self.note(f"alarm loop: {exc!r}")
+
     def stays_put(self, now=None):
         """While he's around and talking with it, the arm stays where it last went:
         going back to the seat view after every move made it look less alive
@@ -1061,6 +1130,10 @@ class Arm:
             return {"ok": False, "error": "he pressed stop, so stay still until he talks to you"}
         if name == "save_pose":
             return self.save_pose(str((args or {}).get("name") or ""))
+        if name == "alarm":
+            a = args or {}
+            return {"ok": True, "data": self.wake_alarm().set(
+                str(a.get("action") or "status"), date=a.get("date"), at=a.get("time"))}
         out = host.run_tool(name, args)
         self.hold(60.0)
         return out
@@ -1093,6 +1166,15 @@ class Arm:
                     set(poses.POSES) | set(load_taught() or {}))
             out.append({"name": f["name"], "description": f.get("description"),
                         "parameters": params})
+        out.append({"name": "alarm", "description":
+                    "His school-day wake-up alarm, which your body runs: it talks and moves "
+                    "until he's out of bed. skip a date with no school or a break (YYYY-MM-DD), "
+                    "unskip, time (HH:MM), on, off, stop_today, status.",
+                    "parameters": {"type": "object", "properties": {
+                        "action": {"type": "string", "enum": ["status", "skip", "unskip", "time",
+                                                              "on", "off", "stop_today"]},
+                        "date": {"type": "string"}, "time": {"type": "string"}},
+                        "required": ["action"]}})
         out.append({"name": "save_pose", "description":
                     "Keep where your arm is now under a new name, to come back to with "
                     "go_to_pose. Make your own: the named poses were only a start.",
@@ -3919,6 +4001,10 @@ FIND_MIN_CONF = 0.30      # a person cut off by the picture's edge scores low
 CAMERA_HFOV_DEG = 60.0    # assumed, only without a calibrated view
 SEARCH_STEPS = ((0, -14), (0, 14), (-25, -8), (25, -8))   # (yaw, wrist): lower first
 FACE_AT_Y = 0.38          # where his face goes, as a share of the picture's height from the top
+ALARM_TICK_S = 5.0        # how often the alarm looks while it's due
+ALARM_DESK_EVERY = 12     # every this many looks, a glance at his chair
+ALARM_DARK = 35.0         # mean brightness below this: too dark to judge the bed
+ALARM_CHECK_HOUR = 20     # part of the alarm he asked for: the mind checks tomorrow for school
 ATTEND_EVERY_S = 1.2      # how often it checks his face is still in view while they talk
 ATTEND_FOR_S = 90.0       # it keeps him in view this long after they last spoke
 ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the middle
@@ -5836,6 +5922,8 @@ def main():
                      name="seat", daemon=True).start()
     threading.Thread(target=arm.attend_loop, args=(deadline,),
                      name="attend", daemon=True).start()
+    threading.Thread(target=arm.alarm_loop, args=(deadline,),
+                     name="alarm", daemon=True).start()
     threading.Thread(target=arm.selfcheck_loop, args=(latest, deadline),
                      name="selfcheck", daemon=True).start()
     threading.Thread(target=arm.feel_loop, args=(latest, deadline),
