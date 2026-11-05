@@ -947,6 +947,11 @@ class Arm:
         while not self.stop.is_set() and time.time() < deadline:
             time.sleep(ATTEND_EVERY_S)
             try:
+                obs = getattr(self.senses, "last_obs", None)
+                hearing = getattr(self, "hearing_now", None)
+                if (hearing is not None and obs is not None and time.time() - obs.ts < FACE_FRESH_S
+                        and (obs.faces or obs.bodies)):
+                    hearing.seen_someone()          # anyone in view: no "hey V" needed
                 if time.time() - self.social_at > ATTEND_FOR_S or not self.arm_free():
                     continue
                 obs = getattr(self.senses, "last_obs", None)

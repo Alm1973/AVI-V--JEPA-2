@@ -61,6 +61,7 @@ FOLLOW_S = 25.0
 # used to start the full window again, so once open, anyone talking in the room kept it
 # open for good, and all of it went to the models (2026-11-01, a whole conversation).
 FOLLOW_MORE_S = 12.0
+PRESENT_S = 20.0             # someone seen this recently: no wake word needed
 FOLLOW_CAP_S = 45.0
 STOP_MAX_WORDS = 5           # longer is talk that happens to contain "stop"
 SPOT_MODEL = "tiny.en"
@@ -347,6 +348,15 @@ class Hearing:
         self.near = 0
         self.rescued = 0
         self.fillers = 0
+
+    def seen_someone(self, present_s=PRESENT_S):
+        """Someone is in view: what's said needs no "hey V" while they are, and a little
+        after. He asked (2026-11-04) that it wake on its own for anyone it sees, him or
+        not. Talk with nobody in view still needs the wake word, so a TV or a voice from
+        the next room doesn't start a conversation."""
+        now = self.clock()
+        self.follow_until = max(self.follow_until, now + present_s)
+        self.follow_cap = max(self.follow_cap, now + present_s)
 
     def spoke(self, follow_s=FOLLOW_S):
         """AVI just finished speaking, or acted: his next words may be the

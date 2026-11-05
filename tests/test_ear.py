@@ -444,6 +444,18 @@ class HearingMissesTest(unittest.TestCase):
         self.clock.t += ear_mod.FOLLOW_MORE_S - 2.0      # past the first window
         self.assertEqual(h.hear(self.secs(1))[0], "followup")
 
+    def test_with_someone_in_view_no_wake_word_is_needed(self):
+        h = self.make(["what's the weather"], ["What's the weather?"])
+        h.seen_someone()
+        self.clock.t += 5.0
+        self.assertEqual(h.hear(self.secs(1)), ("followup", "What's the weather?"))
+
+    def test_with_nobody_in_view_it_still_is(self):
+        h = self.make(["what's the weather"], ["What's the weather?"])
+        h.seen_someone()
+        self.clock.t += ear_mod.PRESENT_S + 1
+        self.assertIsNone(h.hear(self.secs(1)))
+
     def test_people_talking_cant_hold_the_window_open(self):
         # AVI said one thing, and then a conversation in the room carried on without it.
         lines = 40
