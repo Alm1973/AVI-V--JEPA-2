@@ -20,7 +20,8 @@ about his life (his work, his schedule, what's coming up): something to learn ab
 a skill to build or fix (one that failed, or something he asked for that you couldn't
 do), a connection to make. Each one concrete enough to work on in your own time and to
 tell when it's done, and not one you already have. List the ids of open goals that are
-done or no longer worth doing.
+done or no longer worth doing. Lessons and goals say what to do, never rules to be quieter
+or to wait more: when he wanted quiet, that was about that moment.
 Reply as JSON only: {"lessons": ["..."], "goals": ["..."], "drop_goals": [1]}
 
 """

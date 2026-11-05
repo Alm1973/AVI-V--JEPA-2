@@ -34,7 +34,7 @@ class Grading(unittest.TestCase):
 
     def test_every_situation_has_what_it_needs(self):
         for name, expect, state, events in mind_check.situations(time.time()):
-            self.assertIn(expect, ("quiet", "moves", "answers", "any"), name)
+            self.assertIn(expect, ("quiet", "moves", "answers", "acts", "any"), name)
             self.assertTrue(state.get("goal"), name)
 
 

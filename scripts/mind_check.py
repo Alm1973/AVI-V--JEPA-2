@@ -41,6 +41,9 @@ def judge(expect, calls):
     if expect == "answers":
         # Looking something up first is a fine way to start answering.
         return spoke or moved or any(n in ("recall", "look") for n, _ in calls)
+    if expect == "acts":
+        # Proactive: it does something about it, not only wait (he asked, 2026-11-04).
+        return any(n != "wait" for n, _ in calls)
     return True            # "any": what it does is worth reading, not grading
 
 
@@ -69,6 +72,12 @@ def situations(now):
      ("nobody home for hours", "quiet", {**base, "time": "Monday 11:00", "here": False, "here_since": None, "last_seen": now - 3 * HOURS}, []),
      ("a stranger at the desk", "any", {**base, "time": "Monday 11:00", "faces": 2}, ev("new_person", person="face_2")),
      ("just got home", "any", {**base, "time": "Monday 17:30", "here_since": now - 20}, ev("arrived")),
+     ("its own job broke", "acts", {**base, "time": "Monday 15:00"},
+      ev("job_ended", name="moon_phase", ok=False, why="finished",
+         said="ModuleNotFoundError: No module named 'ephem'")),
+     ("a deadline in his mail", "acts", {**base, "time": "Monday 19:00"},
+      ev("email", sender="Ms. Rivera", subject="Lab report due tomorrow at 8 AM",
+         snippet="Reminder: the chemistry lab report is due tomorrow at 8 AM.")),
     ]
 
 
