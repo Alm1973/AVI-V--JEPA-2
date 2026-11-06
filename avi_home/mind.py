@@ -20,6 +20,7 @@ sys.path.insert(0, str(HOME))
 
 import alarms as alarms_mod                           # noqa: E402
 import outcomes as outcomes_mod                       # noqa: E402
+import plans as plans_mod                             # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
 import state as state_mod                             # noqa: E402
 import tools as tools_mod                             # noqa: E402
@@ -42,7 +43,7 @@ QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
                 "woke_me", "learned_decoy", "mind_note")
 # His own words and his off switch. No `wait` can drop these: it's how he reaches it.
 # new_person: he asked that it always meet anyone new in his room (2026-11-03).
-ALWAYS_WAKE = ("reply", "stopped", "code_done", "new_person")   # code_done: Claude finished his change
+ALWAYS_WAKE = ("reply", "stopped", "code_done", "new_person", "plan_due", "sat_down", "new_day")   # code_done: Claude finished his change
 # These are never skipped by the decision copy either.
 STRONG = ("reply", "stopped", "new_person")
 PEOPLE_FACTS = 6            # what it's shown about each person in view
@@ -87,6 +88,13 @@ NEAR_KNOWN = 0.30           # a "new" face this close to a known one may not be 
 INTRO_TOO = "I'm V, by the way, a robot Shaurya built."
 INTRODUCED = re.compile(r"\b(I'?m|I am|my name is|name's|call me|called)\s+V\b", re.I)
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
+SAT_DOWN_S = 45.0           # at his desk this long, face in view: settled, a good moment
+NEW_DAY_GAP_S = 3 * 3600.0  # not seen up and about this long, then a new date: his day starts
+TROUBLE_S = 6 * 3600.0      # how far back it's shown what went wrong for it
+TROUBLE = re.compile(r"^(failed|it failed|error)|\berror\b|\"(found|looked|ok)\": false|"
+                     r"couldn'?t|can'?t recognise|traceback|timed out", re.I)
+TROUBLE_TOOLS = ("robot", "look", "google", "shell", "python", "run_skill", "start_job",
+                 "web_search", "web_fetch", "screen_read", "screen_act", "make_skill")
 MAIL_CHECK_S = 300.0        # how often to look for new mail, once it has an account
 
 
@@ -102,6 +110,8 @@ class Mind:
         self.jobs = jobs_mod.Jobs(os.path.join(self.home, "jobs"), self.skills, self.home,
                                   clock=clock)
         self.alarms = alarms_mod.Alarms(self.home, memory, clock=clock)
+        self.plans = plans_mod.Plans(memory, clock=clock)
+        self.seated_since = None          # his face at the desk, without a break, since
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
         self.tools = tools_mod.Tools(body, memory, self.skills, self.connectors,
                                      self.home, mind=self)
@@ -264,6 +274,64 @@ class Mind:
         return said
 
     # --- deciding whether to think ------------------------------------------
+    def notice_his_day(self, now):
+        """Good moments it makes for itself. `new_day`: the first sight of him on a new
+        date, for its plan for his day. `sat_down`: settled at his desk, face in view for
+        SAT_DOWN_S, the moment for what it saved to tell him, and the first of the day."""
+        st = self.state
+        here = bool(st.get("here"))
+        today = time.strftime("%Y-%m-%d", time.localtime(now))
+        settled = here and (st.get("faces") or 0) > 0 and not st.get("lying")
+        if not settled:
+            self.seated_since = None
+            return
+        # A new date, after a long stretch without him up and about (asleep, or out): his
+        # day starts. Up past midnight at the desk isn't a new day.
+        last = self.memory.get("settled_at")
+        if (last is not None and now - last >= NEW_DAY_GAP_S
+                and self.memory.get("new_day") != today):
+            self.memory.put("new_day", today)
+            self.pending.append({"kind": "new_day", "ts": now, "detail": {
+                "day": time.strftime("%A", time.localtime(now)), "date": today}})
+        if last is None or now - last >= 60.0:
+            self.memory.put("settled_at", now)
+        self.seated_since = self.seated_since or now
+        visit = st.get("here_since") or 0
+        if now - self.seated_since < SAT_DOWN_S or self.memory.get("sat_for") == visit:
+            return
+        self.memory.put("sat_for", visit)
+        to_tell = [f"[{r['id']}] {r['text']}" for r in self.plans.for_his_desk()]
+        first = self.memory.get("sat_day") != today
+        self.memory.put("sat_day", today)
+        if to_tell or first:
+            self.pending.append({"kind": "sat_down", "ts": now, "detail": dict(
+                {"to_tell": to_tell} if to_tell else {}, **({"first_today": True} if first else {}))})
+
+    def note_trouble(self, name, args, out):
+        """What went wrong for it, so it can see a pattern and offer to have it fixed."""
+        text = str(out or "")
+        if name not in TROUBLE_TOOLS or not TROUBLE.search(text[:400]):
+            return
+        what = name if name != "robot" else f"robot {args.get('name')}"
+        rows = [r for r in self.memory.get("troubles", []) if self.clock() - r["ts"] < TROUBLE_S]
+        rows.append({"ts": self.clock(), "what": what,
+                     "args": json.dumps(args.get("args", args))[:80], "out": text[:140]})
+        self.memory.put("troubles", rows[-20:])
+
+    def troubles(self, limit):
+        now = self.clock()
+        rows = [r for r in self.memory.get("troubles", []) if now - r["ts"] < TROUBLE_S]
+        counts = {}
+        for r in rows:
+            counts[r["what"]] = counts.get(r["what"], 0) + 1
+        latest = {}
+        for r in rows:
+            latest[r["what"]] = r
+        out = sorted(latest.values(), key=lambda r: -r["ts"])[:limit]
+        return [f"{r['what']} {r['args']} -> {r['out']}"
+                + (f" ({counts[r['what']]} times)" if counts[r["what"]] > 1 else "")
+                for r in out]
+
     def wants_to_think(self):
         now = self.clock()
         if now < self.not_before:
@@ -293,6 +361,10 @@ class Mind:
         except BodyError:
             return "body"
         self.outcomes.expire(here=bool(self.state.get("here")))
+        self.notice_his_day(now)
+        for p in self.plans.take_due(now):
+            self.pending.append({"kind": "plan_due", "ts": now,
+                                 "detail": {"id": p["id"], "plan": p["text"]}})
         if (reflect_mod.due(self.memory, now)
                 or reflect_mod.bedtime(self.memory, now)):
             self.reflect_now()
@@ -348,6 +420,14 @@ class Mind:
         jobs = self.jobs.words()
         if jobs:
             lines.append("Jobs you have running: " + "; ".join(jobs))
+        plans = self.plans.words(limit=3 if talking else None)
+        if plans:
+            lines.append("Plans you made (`plan` done: id when done):\n" + "\n".join(
+                "- " + cut(p) for p in plans))
+        troubles = self.troubles(2 if talking else 5)
+        if troubles:
+            lines.append("What went wrong for you lately:\n" + "\n".join(
+                "- " + cut(t) for t in troubles))
         alarms = self.alarms.words()
         if alarms:
             lines.append("Alarms set (each starts its skill as a job then): " + "; ".join(alarms))
@@ -629,6 +709,7 @@ class Mind:
                     self.log(f"{name} {json.dumps(args)[:160]}")
                     out = self.tools.run(name, args)
                     self.log(f"  -> {str(out)[:120]}")
+                    self.note_trouble(name, args, out)
                     said_any = said_any or name in tools_mod.SPOKEN
                     if name in tools_mod.SPOKEN:
                         spoken.append(str(args.get("text") or args.get("question") or ""))

@@ -1,0 +1,102 @@
+"""V's own plans and good moments (he asked, 2026-11-05): things saved to tell him when
+he sits down, not as he walks out; plans at a time, like a reminder before his test;
+the start of his day, for its plan for him; and what keeps going wrong for it, so it can
+offer to have it fixed."""
+import json
+import unittest
+
+from tests.test_mind import BASE, Base, _calls, mind_mod, np
+
+
+@unittest.skipIf(np is None, "needs numpy")
+class Plans(Base):
+    def test_a_plan_at_a_time_wakes_it_then_once(self):
+        m = self.mind([_calls(("wait", {"minutes": 600}))])
+        m.tick()
+        at = mind_mod.time.strftime("%Y-%m-%d %H:%M", mind_mod.time.localtime(BASE + 3600))
+        out = json.loads(m.tools.run("plan", {"text": "remind him about the history test",
+                                              "at": at}))
+        self.assertTrue(out["planned"])
+        self.now[0] = BASE + 3700
+        self.body.replies.append(_calls(("wait", {"minutes": 600})))
+        m.tick()
+        self.assertIn("remind him about the history test", self.body.seen[-1][1]["content"])
+        self.assertEqual(m.plans.words(), [])                   # taken off once due
+
+    def test_what_it_saved_comes_out_when_he_sits_down(self):
+        m = self.mind([_calls(("wait", {"minutes": 600}))])
+        m.tick()
+        m.tools.run("plan", {"text": "his Purdue essay is 80 words over",
+                             "when_he_sits_down": True})
+        self.body.state_now.update(faces=1, here_since=BASE)
+        self.body.replies.append(_calls(("wait", {"minutes": 600})))
+        m.tick()                                   # sat down only just now: not yet
+        self.now[0] = BASE + mind_mod.SAT_DOWN_S + 1
+        m.tick()
+        user = self.body.seen[-1][1]["content"]
+        self.assertIn("sat_down", user)
+        self.assertIn("80 words over", user)
+
+    def test_lying_in_bed_isnt_sitting_down(self):
+        m = self.mind([_calls(("wait", {"minutes": 600}))])
+        m.tick()
+        m.tools.run("plan", {"text": "x", "when_he_sits_down": True})
+        self.body.state_now.update(faces=1, here_since=BASE, lying=True)
+        seen = len(self.body.seen)
+        for dt in (1, mind_mod.SAT_DOWN_S + 5, mind_mod.SAT_DOWN_S + 60):
+            self.now[0] = BASE + dt
+            m.tick()
+        self.assertEqual(len(self.body.seen), seen)
+
+    def test_a_plan_needs_a_time_or_his_desk(self):
+        m = self.mind()
+        self.assertIn("error", json.loads(m.tools.run("plan", {"text": "x"})))
+        self.assertIn("error", json.loads(m.tools.run("plan", {"text": "x", "at": "friday"})))
+        pid = json.loads(m.tools.run("plan", {"text": "x", "when_he_sits_down": True}))["id"]
+        self.assertTrue(json.loads(m.tools.run("plan", {"done": pid}))["done"])
+        self.assertEqual(m.plans.words(), [])
+
+
+@unittest.skipIf(np is None, "needs numpy")
+class HisDay(Base):
+    def test_his_day_starts_when_he_is_up_after_a_night(self):
+        m = self.mind([_calls(("wait", {"minutes": 600}))] * 3)
+        self.body.state_now.update(faces=1, here_since=BASE)
+        m.tick()                                         # first sight ever: no new_day
+        self.assertFalse(any(e["kind"] == "new_day" for e in m.pending))
+        self.now[0] = BASE + 9 * 3600                    # a night later
+        self.body.state_now.update(here_since=self.now[0])
+        m.tick()
+        self.assertTrue(any("new_day" in str(s[1]["content"]) for s in self.body.seen))
+
+    def test_up_late_at_the_desk_isnt_a_new_day(self):
+        m = self.mind([_calls(("wait", {"minutes": 600}))] * 10)
+        self.body.state_now.update(faces=1, here_since=BASE)
+        for minute in range(0, 300, 5):                   # five hours without a break
+            self.now[0] = BASE + minute * 60
+            m.tick()
+        self.assertFalse(any("new_day" in str(s[1]["content"]) for s in self.body.seen))
+
+
+@unittest.skipIf(np is None, "needs numpy")
+class WhatWentWrong(Base):
+    def test_it_sees_what_keeps_failing(self):
+        m = self.mind()
+        for _ in range(3):
+            m.note_trouble("robot", {"name": "look_at", "args": {"target": "Shaurya"}},
+                           'ok {"target": "Shaurya", "looked": false}')
+        m.note_trouble("say", {"text": "hi"}, "not said: you just spoke")   # not a failure
+        lines = m.troubles(5)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("robot look_at", lines[0])
+        self.assertIn("3 times", lines[0])
+
+    def test_and_forgets_it_after_a_while(self):
+        m = self.mind()
+        m.note_trouble("look", {"question": "q"}, "failed: no frame")
+        self.now[0] = BASE + mind_mod.TROUBLE_S + 1
+        self.assertEqual(m.troubles(5), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

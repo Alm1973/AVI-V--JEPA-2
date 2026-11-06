@@ -80,6 +80,13 @@ SCHEMAS = [
            "evidence": _s("what makes you think so")}, ["key", "value"]),
     _tool("recall", "Search what you believe.", {"query": _s("words")}),
     _tool("forget", "Drop a belief.", {"key": _s("its key")}, ["key"]),
+    _tool("plan", "Something to do or tell him later, kept across restarts; you're woken "
+          "with it then. at a time (prep before his test, a reminder the night before, "
+          "Sunday's look at his week), or when_he_sits_down at his desk: what you noticed "
+          "and want to tell him at a good moment, not as he's leaving. done: its id, once "
+          "it's done.",
+          {"text": _s("what to do or tell him"), "at": _s("local 'YYYY-MM-DD HH:MM'"),
+           "when_he_sits_down": {"type": "boolean"}, "done": {"type": "integer"}}),
     _tool("set_goal", "Keep a goal to work on across thoughts.", {"text": _s("the goal")}, ["text"]),
     _tool("finish_goal", "Mark a goal done.", {"id": {"type": "integer"}}, ["id"]),
     _tool("lesson", "Write down something you learned.", {"text": _s("the lesson")}, ["text"]),
@@ -149,17 +156,18 @@ SCHEMAS = [
 # Sent with every thought. The rest are one call away: their descriptions alone cost
 # 1,700 tokens a thought, and a free day is only about 50 thoughts per 200,000 tokens.
 CORE_NAMES = ("say", "ask", "wait", "robot", "look", "remember", "lesson", "workshop",
-              "ask_claude")
+              "ask_claude", "plan")
 CORE = [s for s in SCHEMAS if s["function"]["name"] in CORE_NAMES]
 # While he's talking to it, a thought is sent fewer tools, said shorter: the same tools,
 # without the ones for its own time, and `wait` without its list of events. Every
 # thought is a slice of a small free allowance, and he's waiting.
-TALK_NAMES = ("say", "wait", "robot", "look", "remember", "workshop", "ask_claude")
+TALK_NAMES = ("say", "wait", "robot", "look", "remember", "workshop", "ask_claude", "plan")
 TALK_WORDS = {
-    "say": "Say it out loud, or ask him something. That ends this thought; set keep_going "
-           "if you do more right away.",
+    "say": "Say it out loud, or ask him. That ends this thought; keep_going to do more "
+           "right away.",
     "wait": "Do nothing for now. Say when to think again.",
     "ask_claude": "A change he asks for to your own code: Claude makes, tests and installs it.",
+    "plan": "Do or tell him something later: at a time, or when_he_sits_down.",
     "workshop": "Open your other tools (shell, python, files, web, email, skills, goals) for "
                 "the rest of this thought.",
 }
@@ -169,6 +177,14 @@ def _talk(schema):
     f = schema["function"]
     props = {k: v for k, v in f["parameters"]["properties"].items()
              if f["name"] != "wait" or k == "minutes"}
+    if f["name"] == "plan":
+        props = {k: v for k, v in props.items() if k != "done"}   # done in its own time
+    if f["name"] == "say":
+        props = dict(props, move=dict(props["move"], description="an arm move to fit the words"))
+    if f["name"] in ("plan", "remember"):
+        # Their names say it; the descriptions are for its own time.
+        props = {k: ({"type": v["type"], "description": "local YYYY-MM-DD HH:MM"} if k == "at"
+                     else {"type": v["type"]}) for k, v in props.items()}
     return {"type": "function", "function": {
         "name": f["name"], "description": TALK_WORDS.get(f["name"], f["description"]),
         "parameters": dict(f["parameters"], properties=props)}}
@@ -327,6 +343,14 @@ class Tools:
         if out.get("queued"):
             return "queued for Claude; tell him you're working on it. You'll hear when it's done."
         return f"not sent: {out.get('error')}"
+
+    def t_plan(self, text=None, at=None, when_he_sits_down=False, done=None):
+        plans = getattr(self.mind, "plans", None)
+        if plans is None:
+            return "plans aren't available here"
+        if done is not None:
+            return json.dumps(plans.done(done))
+        return json.dumps(plans.add(text, at=at, when_he_sits_down=when_he_sits_down))
 
     def t_wait(self, minutes=None, ignore=None, notice=None, why=None):
         if self.mind is not None:

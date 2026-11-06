@@ -125,8 +125,9 @@ class Google:
             return f"{meta.get('name')} is {kind}, which I can't read as text"
         if isinstance(data, bytes):
             data = data.decode("utf-8", errors="replace")
-        return json.dumps({"name": meta.get("name"), "text": data[:MAX_CHARS],
-                           "cut": len(data) > MAX_CHARS})
+        # Its length in words, for a word limit: "your essay is 80 words over".
+        return json.dumps({"name": meta.get("name"), "words": len(data.split()),
+                           "text": data[:MAX_CHARS], "cut": len(data) > MAX_CHARS})
 
     # --- Docs it writes ---------------------------------------------------------
     def _doc_create(self, title=None, text=None, **_):
