@@ -135,19 +135,42 @@ def do(req):
         if merged.returncode:
             run(["git", "merge", "--abort"], REPO)
             return False, "the change clashed with newer work, so it wasn't put in."
-        deploy(files)
+        if not deploy(files):
+            return True, (f"{summary} It's saved, but I couldn't copy it onto V whole, so V "
+                          "is still running the old version until the next copy.")
         return True, summary
     finally:
         run(["git", "worktree", "remove", "--force", str(wt)], REPO)
         run(["git", "branch", "-D", branch], REPO)
 
 
-def deploy(files):
-    run(["./sync.sh"], SCRIPTS, timeout=600)
+SYNCED = re.compile(r"\b0 wrong size, 0 missing\b")
+SYNC_TRIES = 3
+
+
+def synced(run=run):
+    """Copy the code to V and check every file arrived whole. One copy cut short by a
+    dropped connection left an empty file on the MSI, the body restarted on it, and V
+    was deaf for seven hours (2026-11-06)."""
+    for _ in range(SYNC_TRIES):
+        try:
+            out = run(["./sync.sh"], SCRIPTS, timeout=600)
+        except subprocess.TimeoutExpired:
+            continue
+        if SYNCED.search(out.stdout + out.stderr):
+            return True
+    return False
+
+
+def deploy(files, run=run):
+    """Restarts nothing unless every file got there."""
+    if not synced(run):
+        return False
     if any(f.startswith("avi_home/") for f in files):
         run(["./mind.sh", "push"], SCRIPTS, timeout=600)
     if any(f.startswith(("avi_bot/", "assistant/", "config/")) for f in files):
         run(["./dashboard.sh", "restart"], SCRIPTS, timeout=600)
+    return True
 
 
 def once():

@@ -1376,11 +1376,18 @@ class Arm:
         same provider chain as his commands, and the body holds the keys."""
         brain = host.brain
         if brain is None:
-            self.note(f"body API: no brain ({host.error})")
-            return None
+            # The door opens anyway, on a model chain of its own: with no API the mind
+            # can't think, speak or be watched, and V was deaf for seven hours when one
+            # file arrived empty and the voice brain failed to start (2026-11-06).
+            self.note(f"body API: no voice brain ({host.error}); the mind thinks on its own chain")
+            from avi_bot.brain import providers as providers_mod
+            env_mod.load()
+            chain = providers_mod.Chain(budget=providers_mod.Budget())
+        else:
+            chain = brain.chain
         path = self.store_path({"dev": "thinking-dev.json",
                                 "live": "thinking.json"})
-        thinking = body_api_mod.Thinking(brain.chain, path=path)
+        thinking = body_api_mod.Thinking(chain, path=path)
         self.thinking = thinking
         self.preload_vlm()
         self.mind.enabled = self.mind_enabled()
@@ -1389,7 +1396,7 @@ class Arm:
             "tool": self.body_tool, "tools": self.body_tools,
             "look": self.body_look, "vectors": self.body_vectors,
             "self_check": self.body_self_check, "save_curves": self.save_curves,
-            "chain": brain.chain, "thinking": thinking,
+            "chain": chain, "thinking": thinking,
             "code": code_requests_mod.CodeRequests(os.path.join(
                 os.environ.get("USERPROFILE", "."), "avi-remote", "code-requests.json")),
             "his_words": lambda: list(self.his_words),
@@ -1839,8 +1846,12 @@ class Arm:
             return "mind"
         api = getattr(self, "body_api", None)
         if api is not None:
-            api.post("/say", {"text": body_api_mod.OUT_OF_THINKING})
-        else:
+            api.post("/say", {"text": body_api_mod.OUT_OF_THINKING})   # it keeps the pace
+        elif (time.time() - getattr(self, "told_cant_think_at", 0.0)
+              >= body_api_mod.OUT_OF_THINKING_EVERY_S):
+            # Without the API, once in a while, not to everything he says: it answered
+            # 40 things in a row with "I'm out of thinking" while broken (2026-11-06).
+            self.told_cant_think_at = time.time()
             self.body_say(body_api_mod.OUT_OF_THINKING)
         return "told"
 
