@@ -5078,9 +5078,10 @@ def _stop_view(arm, latest, model, joints, ask=True):
             "boxes": boxes}
 
 
-def _place(arm, v, cal, scale):
+def _place(arm, v, cal, scale, floor_z=None):
     """One look's points and things, with the scan's calibration and this look's depth
-    scale: (points, colours, [(label, centre, aim, shape points)])."""
+    scale: (points, colours, [(label, centre, aim, shape points)]). With the floor's
+    height, a thing's points leave the floor out."""
     import cv2
     import numpy as np
     de, gain = cal["elevation_offset"], cal["yaw_gain"]
@@ -5097,8 +5098,9 @@ def _place(arm, v, cal, scale):
     things = []
     okfull = room3d_mod.steady(depth)
     view = getattr(arm.roommap, "view", None)
-    for b in v["boxes"]:
-        bp = room3d_mod.box_points(depth, v["lens"], az, el, v["focal"], b["box"], ok=okfull)
+    for b in (v["boxes"] if cal.get("boxes", True) else []):
+        bp = room3d_mod.box_points(depth, v["lens"], az, el, v["focal"], b["box"], ok=okfull,
+                                   floor_z=floor_z)
         if len(bp) < 8:
             continue
         centre = [round(float(c), 3) for c in np.median(bp, axis=0)]
@@ -5162,11 +5164,13 @@ def scan_room(arm, latest, why=""):
                "mismatch_before": round(before, 4), "mismatch_after": round(after, 4)}
         vox, things = room3d_mod.Voxels(), room3d_mod.Things()
         for v, sc in zip(views, scales):
-            pts, cols, found = _place(arm, v, cal, sc)
+            pts, cols, _ = _place(arm, v, dict(cal, boxes=False), sc)
             vox.add(pts, cols)
-            for label, centre, aim, bp in found:
-                things.seen(label, centre, aim, points=bp)
         p, c = vox.arrays()
+        cal["floor_z"] = room3d_mod.floor_height(p)
+        for v, sc in zip(views, scales):
+            for label, centre, aim, bp in _place(arm, v, cal, sc, cal["floor_z"])[2]:
+                things.seen(label, centre, aim, points=bp)
         save_room(p, c, things, dict(cal, started=started, ended=time.time(),
                                      stops=len(stops), done=len(views), points=int(len(p)),
                                      things=len(things.words(999)), why=why,
@@ -5227,7 +5231,7 @@ def room_update(arm, v):
         if good.sum() > 200:
             scale = float(np.clip(np.median(zf[inside][good] / val[good]),
                                   *room3d_mod.SCALE_LIMIT))
-    pts, cols, found = _place(arm, v, cal, scale)
+    pts, cols, found = _place(arm, v, cal, scale, cal.get("floor_z"))
     # Carve: model points in view now in front of what the camera sees are gone.
     keep = np.ones(len(old_p), bool)
     if inside.any():

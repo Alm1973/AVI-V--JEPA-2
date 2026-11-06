@@ -30,6 +30,8 @@ MAX_DEPTH_M = 6.0             # past this a small room has no walls: noise
 KEEP_SIGHTINGS = 6            # a place is the average of this many recent sightings
 SHAPE_POINTS = 600            # points kept for a thing's shape
 MISSES_GONE = 2               # looked at its place this often without it: it moved
+FLOOR_GAP_M = 0.08            # points this close above the floor are the floor
+NEAR_BAND = (0.8, 1.25)       # a thing's depths, around those in its box's middle
 SURE_SIGHTINGS = 2            # seen this often before it's a thing in the room
 VAGUE = re.compile(r"^(object|objects|item|items|thing|things|furniture|piece of furniture|"
                    r"stuff|unknown|something|structure|surface)$")
@@ -356,8 +358,20 @@ def shape_of(points):
             "yaw_deg": round(math.degrees(yaw), 1)}
 
 
-def box_points(depth, lens, azimuth_deg, elevation_deg, focal_px, box, ok=None, step=4):
-    """The points inside a thing's box in the picture: its shape."""
+def floor_height(points):
+    """The floor's height: the middle of the lowest band of the room's points."""
+    p = np.asarray(points, float)
+    if len(p) < 100:
+        return None
+    z = p[:, 2]
+    return float(np.median(z[z <= np.percentile(z, 12)]))
+
+
+def box_points(depth, lens, azimuth_deg, elevation_deg, focal_px, box, ok=None, step=4,
+               floor_z=None):
+    """The points inside a thing's box in the picture: its shape. Not the floor in front
+    of it, which is nearer than a closet's face and put four big things on the ground
+    (2026-11-06), and not the wall behind it."""
     depth = np.asarray(depth, float)
     h, w = depth.shape
     x1, y1, x2, y2 = (int(max(0, min(v, lim - 1))) for v, lim in
@@ -368,12 +382,19 @@ def box_points(depth, lens, azimuth_deg, elevation_deg, focal_px, box, ok=None, 
     good = np.isfinite(z) & (z > 0.15) & (z < MAX_DEPTH_M)
     if ok is not None:
         good &= ok[vv, uu]
-    # The thing, not the wall behind it: depths near the box's own nearer half.
-    if good.sum() >= 8:
-        cut = np.percentile(z[good], 60)
-        good &= z <= cut * 1.15
-    return np.asarray(lens, float)[None, :] + z[good, None] * rays(
-        azimuth_deg, elevation_deg, focal_px, w, h, uu[good], vv[good])
+    pts = np.asarray(lens, float)[None, :] + z[:, None] * rays(
+        azimuth_deg, elevation_deg, focal_px, w, h, uu, vv)
+    if floor_z is not None:
+        good &= pts[:, 2] > floor_z + FLOOR_GAP_M
+    # The thing itself: depths near those in the middle of its box, not the wall behind
+    # it or whatever is in front.
+    cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+    inner = good & (np.abs(uu - cx) <= (x2 - x1) / 4.0 + step) \
+        & (np.abs(vv - cy) <= (y2 - y1) / 4.0 + step)
+    if inner.sum() >= 4:
+        mid = float(np.median(z[inner]))
+        good &= (z > mid * NEAR_BAND[0]) & (z < mid * NEAR_BAND[1])
+    return pts[good]
 
 
 class Things:

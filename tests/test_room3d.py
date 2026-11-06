@@ -149,6 +149,26 @@ class SelfCalibration(unittest.TestCase):
         self.assertLess(after, before)
 
 
+class OffTheFloor(unittest.TestCase):
+    def test_a_closets_floor_isnt_the_closet(self):
+        # Looking down at a closet 2 m away, the bottom of its box shows the floor in
+        # front of it, which is nearer. It put four big things on the ground (2026-11-06).
+        lens, focal, w, h = (0.0, 0.0, 0.3), 70.0, 80, 45
+        room = ((-1.0, 2.0), (-2.5, 2.5), (-0.8, 1.7))        # the closet is the x=2 wall
+        depth = render(lens, 0.0, -20.0, focal, w, h, room)
+        pts = R.box_points(depth, lens, 0.0, -20.0, focal, (20, 0, 60, 44), step=1,
+                           floor_z=-0.8)
+        self.assertGreater(len(pts), 20)
+        self.assertTrue(np.all(pts[:, 2] > -0.8 + R.FLOOR_GAP_M))
+        self.assertAlmostEqual(float(np.median(pts[:, 0])), 2.0, delta=0.05)
+
+    def test_the_floor_is_found(self):
+        rng = np.random.default_rng(0)
+        floor = np.c_[rng.uniform(0, 4, (3000, 2)), np.full(3000, -0.41)]
+        walls = np.c_[rng.uniform(0, 4, (3000, 2)), rng.uniform(-0.4, 2.5, 3000)]
+        self.assertAlmostEqual(R.floor_height(np.r_[floor, walls]), -0.41, places=2)
+
+
 class Shapes(unittest.TestCase):
     def test_a_box_of_points_gives_its_box(self):
         rng = np.random.default_rng(0)
