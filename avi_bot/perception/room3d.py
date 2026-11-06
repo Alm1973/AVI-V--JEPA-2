@@ -24,7 +24,7 @@ import numpy as np
 VOXEL_M = 0.05
 GRID = (96, 54)               # depth samples across and down each picture
 MAX_DEPTH_M = 6.0             # past this a small room has no walls: noise
-SAME_THING_M = 0.6            # the same label this close: the same thing
+SAME_THING_M = 1.0            # the same label this close: the same thing (a bed is 2 m long)
 WORDS = re.compile(r"[a-z]+")
 
 
