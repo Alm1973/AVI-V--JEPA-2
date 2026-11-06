@@ -9,13 +9,18 @@ import settings
 class DeskDetector:
     def __init__(self, vocabulary=settings.DESK_OBJECTS,
                  model_name=settings.DETECTOR_MODEL,
-                 conf=settings.DETECTOR_CONF):
+                 conf=settings.DETECTOR_CONF,
+                 device=getattr(settings, "DETECTOR_DEVICE", None)):
         from ultralytics import YOLOWorld
         self.model = YOLOWorld(model_name)
         self.vocabulary = list(vocabulary)
         self.classes = self.vocabulary + ["person"]
         self.model.set_classes(self.classes)
         self.conf = conf
+        # On the processor, so the 6 GB graphics card has room for the bigger vision
+        # model (he chose this, 2026-11-05). Slower per picture, and it's only used for
+        # looks and searches, not every frame.
+        self.device = device
 
     def detect(self, frame):
         """Returns (candidates, person_conf).
@@ -23,7 +28,7 @@ class DeskDetector:
         candidates: list of {label, conf, box=(x1, y1, x2, y2)} for desk objects,
         highest score first. person_conf: best "person" score, 0.0 if none.
         """
-        res = self.model.predict(frame, conf=self.conf, verbose=False)[0]
+        res = self.model.predict(frame, conf=self.conf, verbose=False, device=self.device)[0]
         candidates, person_conf = [], 0.0
         for b in res.boxes:
             label = self.model.names[int(b.cls.item())]
@@ -50,7 +55,7 @@ class DeskDetector:
         # settings.DETECTOR_CONF returns nothing below that and looks exactly
         # like an empty room. Cost a probe run on 2026-10-05.
         res = self.model.predict(frame, conf=min(self.conf, min_conf),
-                                 verbose=False)[0]
+                                 verbose=False, device=self.device)[0]
         out = []
         for b in res.boxes:
             if self.model.names[int(b.cls.item())] != "person":
@@ -71,7 +76,7 @@ class DeskDetector:
         the way to answer "what does it actually see" from another machine is
         to ship the labels and leave the frame here.
         """
-        res = self.model.predict(frame, conf=min_conf, verbose=False)[0]
+        res = self.model.predict(frame, conf=min_conf, verbose=False, device=self.device)[0]
         out = []
         for b in res.boxes:
             x1, y1, x2, y2 = (float(v) for v in b.xyxy[0].tolist())
@@ -115,7 +120,7 @@ class DeskDetector:
         separate method rather than widening detect()'s return, so nothing that
         already unpacks two values has to change.
         """
-        res = self.model.predict(frame, conf=self.conf, verbose=False)[0]
+        res = self.model.predict(frame, conf=self.conf, verbose=False, device=self.device)[0]
         width = frame.shape[1]
         best = None
         best_score = 0.0
