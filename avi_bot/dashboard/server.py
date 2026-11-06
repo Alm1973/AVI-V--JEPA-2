@@ -79,6 +79,7 @@ from avi_bot.voice import tts as tts_mod                          # noqa: E402
 from avi_bot.perception import look_check as look_check_mod       # noqa: E402
 from avi_bot.motion import body as body_mod                      # noqa: E402
 from avi_bot.motion import aim_tilt as aim_tilt_mod              # noqa: E402
+from avi_bot.perception import room3d as room3d_mod               # noqa: E402
 from avi_bot import birth as birth_mod                             # noqa: E402
 from avi_bot.perception import room_model as room_mod             # noqa: E402
 from avi_bot.perception import selfmodel as selfmodel_mod          # noqa: E402
@@ -218,6 +219,9 @@ class Arm:
         self.working = {}              # why it's busy with something big -> since when
         self.typed_at = 0.0            # he last typed to it in the page's chat box
         self.hey_v_only_until = 0.0    # on a call: only "hey V" reaches it until then
+        self.scanning = False          # building the room's 3D model: it works quietly
+        self.depth_model = None
+        self._depth_lock = threading.Lock()
         self.work_pose = None          # where it was before folding up to work
         self.his_words = collections.deque(maxlen=8)   # (when, what) the ear heard from him
         self.latents = threading.Event()
@@ -830,7 +834,8 @@ class Arm:
         out = {"now": now, "time": time.strftime("%A %Y-%m-%d %H:%M"),
                "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30),
                "working": sorted(self.working), "resting_to_work": bool(self.work_pose),
-               "only_hey_v_for_min": max(0, round((self.hey_v_only_until - now) / 60.0))}
+               "only_hey_v_for_min": max(0, round((self.hey_v_only_until - now) / 60.0)),
+               "scanning_room": self.scanning}
         if loop is not None:
             se = loop.senses
             obs = loop.last_obs
@@ -884,6 +889,60 @@ class Arm:
                 out["coming_up"] = host.coming_up()
         return out
 
+    def depth_of(self, frame):
+        """Metres to whatever each pixel shows, from a small depth model made for rooms."""
+        import cv2
+        import numpy as np
+        with self._depth_lock:
+            if self.depth_model is None:
+                self.note("loading the depth model for the room model ...")
+                from PIL import Image          # noqa: F401
+                from transformers import pipeline
+                import torch
+                free = torch.cuda.mem_get_info()[0] if torch.cuda.is_available() else 0
+                self.depth_model = pipeline("depth-estimation", model=DEPTH_MODEL,
+                                            device=0 if free > DEPTH_GPU_FREE else -1)
+            from PIL import Image
+            img = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            out = self.depth_model(img)
+        d = out["predicted_depth"]
+        d = d.squeeze().float().cpu().numpy() if hasattr(d, "cpu") else np.asarray(d, float)
+        h, w = frame.shape[:2]
+        return cv2.resize(d.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+
+    def room_things(self):
+        try:
+            with open(os.path.join(ROOM_DIR, "things.json"), encoding="utf-8") as f:
+                return room3d_mod.Things(json.load(f))
+        except (OSError, ValueError):
+            return room3d_mod.Things()
+
+    def start_room_scan(self, why):
+        if self.scanning or self.survey_lock.locked():
+            return {"ok": True, "say": None, "data": {"scan": "already running"}}
+        threading.Thread(target=scan_room, args=(self, self.latest, why),
+                         name="room-scan", daemon=True).start()
+        return {"ok": True, "say": None, "data": {"scan": "started", "why": why}}
+
+    def room_loop(self, deadline):
+        """The room model keeps itself fresh, since his things move: a scan when there
+        isn't one, or the last is ROOM_RESCAN_S old, once the room is lit, the arm is
+        free and nobody has talked to it for a while."""
+        while not self.stop.is_set() and time.time() < deadline:
+            time.sleep(ROOM_TICK_S)
+            try:
+                meta = load_room_meta()
+                due = meta is None or time.time() - meta.get("ended", 0) > ROOM_RESCAN_S
+                obs = getattr(self.senses, "last_obs", None)
+                lit = obs is not None and (obs.brightness or 0) >= ROOM_LIT
+                quiet = time.time() - self.social_at > ROOM_IDLE_S
+                ringing = self.wake_alarm().ringing_since is not None
+                if due and lit and quiet and not ringing and self.arm_free() \
+                        and not self.engine.held() and self.latest is not None:
+                    scan_room(self, self.latest, "keeping the room model fresh")
+            except Exception as exc:
+                self.note(f"room loop: {exc!r}")
+
     def answering_him(self, now=None):
         """He said or typed something to it in the last ANSWER_S: what it says now is
         an answer, which quiet and sleep mode don't stop. They're for things unasked."""
@@ -912,6 +971,10 @@ class Arm:
         if sched is not None and sched.muted() and not self.answering_him():
             # Quiet, asleep or guest mode. The mind may have chosen it itself.
             return {"said": False, "why": "quiet mode is on: robot wake ends it, if he didn't ask for it"}
+        if getattr(self, "scanning", False) and not self.answering_him():
+            # He asked: while it works on the room model, it shuts up and works
+            # (2026-11-06). An answer to him still gets through.
+            return {"said": False, "why": "you're scanning the room; work quietly until it's done"}
         if self.typed_from_away():
             # He typed in the page from somewhere else: the answer shows there, not out
             # loud to an empty room ("Welcome back, did school go okay?", 2026-11-05).
@@ -954,6 +1017,8 @@ class Arm:
         """While it talks: turn to face him, then the gesture the mind chose for the
         words. In the background, so speech starts at once. It used to speak without
         moving: "it barely moves and isn't connected" (2026-11-03)."""
+        if getattr(self, "scanning", False):
+            return                              # the arm is the scan's
         def run():
             try:
                 self.face_him()
@@ -1207,6 +1272,9 @@ class Arm:
             return {"ok": False, "error": "he pressed stop, so stay still until he talks to you"}
         if name == "save_pose":
             return self.save_pose(str((args or {}).get("name") or ""))
+        if name == "scan_room":
+            return self.start_room_scan("he asked" if (args or {}).get("why") is None
+                                        else str(args.get("why"))[:80])
         if name == "listen_only_for_hey_v":
             return self.only_hey_v((args or {}).get("minutes", CALL_MIN))
         if name == "search_for":
@@ -1259,6 +1327,11 @@ class Arm:
                     set(poses.POSES) | set(load_taught() or {}))
             out.append({"name": f["name"], "description": f.get("description"),
                         "parameters": params})
+        out.append({"name": "scan_room", "description":
+                    "Build your 3D model of the room again now: you turn through the whole "
+                    "room and learn where everything is. A few minutes, quietly. It also "
+                    "happens by itself every few hours, since his things move.",
+                    "parameters": {"type": "object", "properties": {}}})
         out.append({"name": "listen_only_for_hey_v", "description":
                     "He's on a call or talking to someone else: for this many minutes only "
                     "\"hey V\" reaches you, even with him in view, so you don't answer his "
@@ -3212,6 +3285,15 @@ def make_handler(st):
                 self._json({"items": arm.did_today()})
             elif self.path == "/curves":
                 self._json({"rows": arm.load_curves()})
+            elif self.path == "/room3d.json":
+                self._json(room_json())
+            elif self.path == "/room":
+                page = ROOM_PAGE.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
             elif self.path == "/room_model":
                 self._json(arm.room_report())
             elif self.path == "/state":
@@ -3389,6 +3471,8 @@ def make_handler(st):
                     arm.note("hearing test log: " + (
                         "on for 15 min" if body["hearing_debug"] else "off"))
                 self._json(settings_mod.load(path))
+            elif self.path == "/room_scan":
+                self._json(arm.start_room_scan("asked from the page"))
             elif self.path == "/resume":
                 arm.engine.release()
                 self._json({"held_s": 0})
@@ -4194,6 +4278,61 @@ ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the mid
 ON_A_CALL = re.compile(r"\b(on (a|the) (phone )?call|on call|on the phone|on facetime|"
                        r"in a (meeting|call))\b", re.I)
 CALL_MIN = 60.0              # saying he's on a call: only "hey V" for this long
+ROOM_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>V's room</title>
+<style>html,body{margin:0;height:100%;background:#111;color:#ddd;font:14px system-ui}
+#info{position:absolute;top:8px;left:8px;right:8px;pointer-events:none}
+#info b{color:#fff}.tag{position:absolute;color:#ffd166;font-size:12px;
+text-shadow:0 0 3px #000;pointer-events:none;white-space:nowrap}
+button{pointer-events:auto;margin-top:6px}</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+"three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script></head><body>
+<div id="info"><b>V's 3D room model</b> <span id="meta">loading...</span><br>
+<button id="scan">Scan again</button></div><div id="tags"></div>
+<script type="module">
+import * as THREE from "three";
+import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+const r = await (await fetch("/room3d.json")).json();
+const meta = document.getElementById("meta");
+meta.textContent = r.scan ? `${r.points.length/3} points, ${r.things.length} things, scanned ` +
+  new Date(r.scan.ended*1000).toLocaleString() : "no scan yet";
+document.getElementById("scan").onclick = async () => {
+  await fetch("/room_scan", {method: "POST", body: "{}"}); meta.textContent = "scanning...";};
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.01, 50);
+const ren = new THREE.WebGLRenderer({antialias: true});
+ren.setSize(innerWidth, innerHeight); document.body.appendChild(ren.domElement);
+const P = r.points, n = P.length/3, pos = new Float32Array(P.length), col = new Float32Array(P.length);
+for (let i = 0; i < n; i++) {           // body frame (z up, y left) -> three (y up)
+  pos[3*i] = P[3*i]; pos[3*i+1] = P[3*i+2]; pos[3*i+2] = -P[3*i+1];
+  col[3*i] = r.colors[3*i]/255; col[3*i+1] = r.colors[3*i+1]/255; col[3*i+2] = r.colors[3*i+2]/255; }
+const g = new THREE.BufferGeometry();
+g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+scene.add(new THREE.Points(g, new THREE.PointsMaterial({size: 0.04, vertexColors: true})));
+const v = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshBasicMaterial({color: 0x33ccff}));
+scene.add(v); scene.add(new THREE.GridHelper(6, 12, 0x444444, 0x222222));
+cam.position.set(-2.5, 2.2, 2.5);
+const ctl = new OrbitControls(cam, ren.domElement); ctl.target.set(0.8, 0.4, 0); ctl.update();
+const tags = r.things.map(t => { const d = document.createElement("div"); d.className = "tag";
+  d.textContent = t.label; document.getElementById("tags").appendChild(d);
+  return [d, new THREE.Vector3(t.where[0], t.where[2], -t.where[1])]; });
+addEventListener("resize", () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix();
+  ren.setSize(innerWidth, innerHeight); });
+(function frame() { requestAnimationFrame(frame); ren.render(scene, cam);
+  for (const [d, p] of tags) { const q = p.clone().project(cam);
+    d.style.display = q.z < 1 ? "block" : "none";
+    d.style.left = ((q.x+1)/2*innerWidth) + "px"; d.style.top = ((1-q.y)/2*innerHeight) + "px"; } })();
+</script></body></html>
+"""
+ROOM_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "room3d")
+ROOM_SHAPE = "ATTENTIVE"         # shoulder and elbow held through a scan, from this pose
+ROOM_WRIST_ROWS = (-40.0, -15.0, 10.0, 35.0)   # tilt rows, from that pose's wrist
+ROOM_RESCAN_S = 6 * 3600.0       # his things move: a fresh scan this often
+ROOM_IDLE_S = 600.0              # nobody talking to it this long before one starts
+ROOM_LIT = 45                    # the pictures need some light
+ROOM_TICK_S = 60.0
+DEPTH_MODEL = "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
+DEPTH_GPU_FREE = 700 * 1024 ** 2  # on the graphics card only with this much spare
 SURE_MARGIN = 2.0            # yes over no, in the model's scores, for "it's there"
 SWEEP_STEP_FRACTION = 0.55   # of the picture's width between stops, so they overlap
 SWEEP_ROWS = (0.0, -14.0)    # wrist offsets: level, then lower (a bed, the floor)
@@ -4824,6 +4963,152 @@ def search_for_him(arm, latest):
     return False
 
 
+def load_room_meta():
+    try:
+        with open(os.path.join(ROOM_DIR, "scan.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def go_to_aim(arm, latest, aim):
+    """Turn to a pose the room model kept for a thing. False if the twin says no."""
+    here = arm.snapshot()
+    target = dict(here, **{j: float(aim[j]) for j in poses.JOINTS if j in aim})
+    if not arm.twin_allows(here, target):
+        return False
+    arm.hold(LOOK_HOLD_S + 10.0)
+    arm.set_pose(target)
+    time.sleep(arrival_s(arm, here, margin=0.4))
+    _settle(latest, timeout=SWEEP_SETTLE_S)
+    return True
+
+
+ROOM_ASK = ("This photo is what my camera sees right now. Find every object and piece of "
+            "furniture in it. Reply with JSON only, a list like "
+            '[{"label": "bed", "bbox_2d": [x1, y1, x2, y2]}], coordinates from 0 to 1000.')
+PEOPLE_WORDS = re.compile(r"\b(person|man|woman|boy|girl|people|face|human|child|kid)\b")
+
+
+def scan_room(arm, latest, why=""):
+    """Turn through the whole room and build its 3D model (perception/room3d.py): at
+    each still stop, the picture's depth becomes points and the vision model's boxes
+    become things, placed with the camera's own position from the body model. V works
+    quietly while it runs. Saved on the robot only: it's a picture of his room."""
+    if not arm.survey_lock.acquire(blocking=False):
+        return {"error": "the arm is busy with a survey or a scan"}
+    arm.scanning = True
+    started = time.time()
+    start = arm.snapshot()
+    done, seen_at = 0, 0
+    try:
+        arm.note(f"room scan: starting ({why})")
+        taught = load_taught() or {}
+        shape = taught.get(ROOM_SHAPE) or start
+        base = {j: float(shape[j]) for j in poses.JOINTS}
+        wlo, whi = arm.config.soft_limits("wrist")
+        wrists = sorted({round(max(wlo, min(whi, base["wrist"] + d)), 1)
+                         for d in ROOM_WRIST_ROWS})
+        stops = room3d_mod.plan(arm.config.soft_limits("base_yaw"), wrists,
+                                _hfov(arm) * SWEEP_STEP_FRACTION)
+        model = body_mod.load()
+        vox, things = room3d_mod.Voxels(), arm.room_things()
+        view = getattr(arm.roommap, "view", None)
+        for i, (yaw, wrist) in enumerate(stops):
+            if arm.engine.held():
+                arm.note("room scan: stopped by him")
+                break
+            arm.hold(SWEEP_HOLD_S)
+            here = arm.snapshot()
+            target = dict(base, base_yaw=yaw, wrist=wrist)
+            if not arm.twin_allows(here, target):
+                continue
+            arm.set_pose(target)
+            time.sleep(arrival_s(arm, here, margin=0.5))
+            _settle(latest, timeout=SWEEP_SETTLE_S)
+            frame, _ = _frame(latest)
+            if frame is None:
+                continue
+            h, w = frame.shape[:2]
+            focal = (view.focal * w / float(view.width)) if view is not None else \
+                (w / 2.0) / math.tan(math.radians(CAMERA_HFOV_DEG / 2.0))
+            joints = arm.snapshot()
+            lens = model.points(joints)["lens"]
+            az, el = model.azimuth(joints), aim_tilt_mod.elevation(model, joints)
+            depth = arm.depth_of(frame)
+            pts, cols = room3d_mod.backproject(depth, lens, az, el, focal, frame)
+            vox.add(pts, cols)
+            with arm._vlm_lock:
+                arm._load_vlm()
+                text = arm.vlm.ask(ROOM_ASK, frame, max_new_tokens=600)
+            for b in room3d_mod.parse_boxes(text, w, h):
+                if PEOPLE_WORDS.search(b["label"]):
+                    continue                     # people aren't part of the room
+                where = room3d_mod.point_at(depth, lens, az, el, focal, b["box"])
+                if where is None:
+                    continue
+                cx, cy = (b["box"][0] + b["box"][2]) / 2, (b["box"][1] + b["box"][3]) / 2
+                aim = dict(joints)
+                if view is not None:
+                    ayaw, awrist = view.recentre(cx * view.width / w, cy * view.height / h,
+                                                 joints["base_yaw"], joints["wrist"])
+                    aim.update(base_yaw=ayaw, wrist=awrist)
+                things.seen(b["label"], where, {j: round(float(v), 1) for j, v in aim.items()})
+                seen_at += 1
+            done += 1
+        if done == len(stops):
+            things.finish_scan(started)
+        if done:
+            import numpy as np
+            os.makedirs(ROOM_DIR, exist_ok=True)
+            p, c = vox.arrays()
+            np.savez_compressed(os.path.join(ROOM_DIR, "points.npz"), points=p, colors=c)
+            with open(os.path.join(ROOM_DIR, "things.json"), "w", encoding="utf-8") as f:
+                json.dump(things.rows, f, indent=1)
+            meta = {"started": started, "ended": time.time(), "stops": len(stops),
+                    "done": done, "points": int(len(p)), "things": len(things.words(999)),
+                    "why": why}
+            with open(os.path.join(ROOM_DIR, "scan.json"), "w", encoding="utf-8") as f:
+                json.dump(meta, f, indent=1)
+            arm.note(f"room scan: {done}/{len(stops)} stops, {len(p)} points, "
+                     f"{meta['things']} things in {time.time() - started:.0f} s")
+            arm.bus.publish("room_scanned", {"things": things.words(25),
+                                             "stops": f"{done}/{len(stops)}"})
+        return {"done": done, "stops": len(stops), "sightings": seen_at}
+    except Exception as exc:
+        arm.note(f"room scan failed: {exc!r}")
+        return {"error": repr(exc)}
+    finally:
+        try:
+            here = arm.snapshot()
+            if arm.twin_allows(here, start):
+                arm.set_pose(start)
+                time.sleep(arrival_s(arm, here, margin=0.3))
+        finally:
+            arm.scanning = False
+            arm.survey_lock.release()
+
+
+def room_json():
+    """The model for the page: points (x, y, z in metres, z up), colours, things."""
+    import numpy as np
+    try:
+        d = np.load(os.path.join(ROOM_DIR, "points.npz"))
+        pts, cols = d["points"], d["colors"]
+    except (OSError, KeyError, ValueError):
+        pts, cols = np.zeros((0, 3)), np.zeros((0, 3))
+    try:
+        with open(os.path.join(ROOM_DIR, "things.json"), encoding="utf-8") as f:
+            things = [r for r in json.load(f) if not r.get("gone")]
+    except (OSError, ValueError):
+        things = []
+    return {"points": [round(float(v), 3) for v in np.asarray(pts).ravel()],
+            "colors": [int(v) for v in np.asarray(cols).ravel()],
+            "things": [{"label": r["label"], "where": r["where"],
+                        "last_seen": r["last_seen"]} for r in things],
+            "scan": load_room_meta()}
+
+
 def sweep_plan(start_yaw, start_wrist, yaw_range, wrist_range, step, rows=None):
     """Where to stop on a look all the way round: the view it has first, then yaw stops
     `step` apart across the whole range, nearest first, one row per wrist offset (level,
@@ -5168,6 +5453,15 @@ def find_object(arm, name, look=True, latest=None):
                 text = f"{text} Not there now."
         if in_view is True:
             _back_to_seat_later(arm)
+    if look and latest is not None and name and in_view is not True and not dark:
+        # The room model first: where it last saw it, checked with a sure yes.
+        hit = arm.room_things().find(name) if hasattr(arm, "room_things") else None
+        if hit and hit.get("aim") and go_to_aim(arm, latest, hit["aim"]) \
+                and vlm_sure(arm, latest, name):
+            log(f"find {name!r}: where the room model had it")
+            return {"say": f"There's your {name}.", "aim": None, "moved": True,
+                    "in_view": True, "dark": False,
+                    "known": [p.label for p, _ in arm.roommap.known()]}
     if look and latest is not None and name and in_view is not True and not dark:
         # Not where the map said, or never mapped, or a thing the detector has no word
         # for (a bed): look all the way round, slowly, with the vision model checking
@@ -6320,6 +6614,8 @@ def main():
                      name="attend", daemon=True).start()
     threading.Thread(target=arm.alarm_loop, args=(deadline,),
                      name="alarm", daemon=True).start()
+    threading.Thread(target=arm.room_loop, args=(deadline,),
+                     name="room", daemon=True).start()
     threading.Thread(target=arm.working_loop, args=(deadline,),
                      name="working", daemon=True).start()
     threading.Thread(target=arm.selfcheck_loop, args=(latest, deadline),
