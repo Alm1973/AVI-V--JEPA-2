@@ -73,6 +73,7 @@ from avi_bot.hearing import ear as ear_mod                        # noqa: E402
 from avi_bot.hearing import listener as listener_mod              # noqa: E402
 from avi_bot import body_api as body_api_mod                      # noqa: E402
 from avi_bot import threads as threads_mod                        # noqa: E402
+from avi_bot import gpu as gpu_mod                                # noqa: E402
 from avi_bot.senses import store as senses_store_mod              # noqa: E402
 from avi_bot.voice import tts as tts_mod                          # noqa: E402
 from avi_bot.perception import look_check as look_check_mod       # noqa: E402
@@ -1323,7 +1324,27 @@ class Arm:
         if self.vlm is None:
             self.note("loading the local vision model ...")
             from vlm import DeskVLM
-            self.vlm = DeskVLM()
+            # It ran out of graphics memory loading with V-JEPA already on the card,
+            # and every search after failed the same way (2026-11-06): see avi_bot/gpu.py.
+            self.vlm = gpu_mod.load_vlm(DeskVLM, self._jepa_off_card, note=self.note)
+
+    def _jepa_off_card(self):
+        """Move V-JEPA to the processor to make room for the vision model. Returns
+        what moved, or None when there was nothing on the card to move."""
+        enc = self.latent_encoder
+        if enc is None or getattr(enc, "device", "cpu") == "cpu" or not hasattr(enc, "to"):
+            return None
+        with self.encoder_lock:
+            enc.to("cpu")
+        return "V-JEPA 2"
+
+    def new_latent_encoder(self):
+        """V-JEPA, on the card only if the vision model leaves room for it. Under the
+        vision model's lock, so the two never load at the same time."""
+        import latent_log
+        with self._vlm_lock:
+            return latent_log.Encoder(
+                device=gpu_mod.jepa_device(self.vlm is not None))
 
     def preload_vlm(self, after_s=None):
         """Load it once the body has settled, so the first look is quick. It stays
@@ -2109,8 +2130,8 @@ class Arm:
                     import latent_log
                     self.latent_db = latent_log.open_db(
                         latent_log.PROFILES[os.environ.get("AVI_PROFILE", "dev")])
-                    self.latent_encoder = latent_log.Encoder()
-                    self.note("latents: recording")
+                    self.latent_encoder = self.new_latent_encoder()
+                    self.note(f"latents: recording (on the {self.latent_encoder.device})")
                 # A clip from the stream the dashboard already has, rather
                 # than a second camera handle -- there is only one camera.
                 frames, seq = [], -1
@@ -2156,6 +2177,10 @@ class Arm:
                 self.latent_error = f"{type(exc).__name__}: {exc}"[:160]
                 self.note(f"latents off: {self.latent_error}")
             left = period - (time.time() - started)
+            if getattr(self.latent_encoder, "device", None) == "cpu" and self.latent_ms:
+                # On the processor a clip can take longer than the period; at least as
+                # long idle as busy, so it never takes the processor from the detector.
+                left = max(left, self.latent_ms / 1000.0)
             if left > 0:
                 time.sleep(left)
 
@@ -5289,7 +5314,7 @@ def sweep_dome(arm, latest, el_step=4.0, el_start=0.0, el_limit=None,
     if enc is None:
         arm.note("sweep_dome: loading V-JEPA 2 ...")
         try:
-            enc = arm.latent_encoder = latent_log.Encoder()
+            enc = arm.latent_encoder = arm.new_latent_encoder()
         except Exception as exc:
             arm.set_pose(start)
             return {"error": f"could not load the encoder: {exc!r}"}

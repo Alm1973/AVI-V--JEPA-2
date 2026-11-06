@@ -92,7 +92,7 @@ def open_db(path):
 class Encoder:
     """Frozen V-JEPA 2. Loaded once, never trained."""
 
-    def __init__(self, model_id=MODEL_ID):
+    def __init__(self, model_id=MODEL_ID, device=None):
         import torch
         from transformers import AutoVideoProcessor
         import encoders
@@ -104,20 +104,37 @@ class Encoder:
         # all the right shapes, so it benchmarks identically and fills the
         # database with confident garbage that nothing downstream can detect.
         self.model = encoders.load(model_id, dtype=torch.float16)
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.model = self.model.to(self.device).eval()
+        self.device = None
+        self.to(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         # Mean over the token axis. V-JEPA 2 emits (1, 2048, 1024) for a
         # 16-frame clip, i.e. one token per space-time patch, and the mean is
         # the cheapest summary that keeps the whole clip. Recorded in the row
         # so a different pooling later is never silently mixed in with this.
         self.pool = "mean"
 
+    def to(self, device):
+        """Onto the card or the processor. On the processor it runs in float32:
+        half precision there is slow and some of its layers have no half kernel.
+        The dashboard moves it off the card to make room for the vision model."""
+        torch = self._torch
+        if device == self.device:
+            return self
+        dtype = torch.float16 if device == "cuda" else torch.float32
+        self.model = self.model.to(device=device, dtype=dtype).eval()
+        self.device, self.dtype = device, dtype
+        if device == "cpu" and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        return self
+
+    def _inputs(self, frames):
+        inputs = self.proc(frames, return_tensors="pt")
+        return {k: (v.to(self.device, dtype=self.dtype) if v.dtype.is_floating_point
+                    else v.to(self.device)) for k, v in inputs.items()}
+
     def __call__(self, frames):
         torch = self._torch
         t0 = time.perf_counter()
-        inputs = self.proc(frames, return_tensors="pt")
-        inputs = {k: (v.to(self.device).half() if v.dtype.is_floating_point
-                      else v.to(self.device)) for k, v in inputs.items()}
+        inputs = self._inputs(frames)
         with torch.inference_mode():
             out = self.model(**inputs)
         h = out.last_hidden_state                      # (1, tokens, dim)
@@ -134,9 +151,7 @@ class Encoder:
         (Conv3d patches, flattened t, h, w), two frames per tubelet.
         """
         torch = self._torch
-        inputs = self.proc(frames, return_tensors="pt")
-        inputs = {k: (v.to(self.device).half() if v.dtype.is_floating_point
-                      else v.to(self.device)) for k, v in inputs.items()}
+        inputs = self._inputs(frames)
         with torch.inference_mode():
             out = self.model(**inputs)
         h = out.last_hidden_state.float()[0]           # (tokens, dim)
