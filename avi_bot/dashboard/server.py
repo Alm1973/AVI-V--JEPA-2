@@ -1203,6 +1203,17 @@ class Arm:
             return {"ok": False, "error": "he pressed stop, so stay still until he talks to you"}
         if name == "save_pose":
             return self.save_pose(str((args or {}).get("name") or ""))
+        if name == "search_for":
+            thing = str((args or {}).get("thing") or "").strip()
+            if not thing or self.latest is None:
+                return {"ok": False, "error": "search for what?" if not thing else "no camera"}
+            found, how = search_for(self, self.latest, thing)
+            self.note(f"search for {thing!r}: {how}")
+            return {"ok": True, "say": None, "data": {"thing": thing, "found": found, "how": how}}
+        if name == "look_around" and self.latest is not None:
+            seen = look_around_slowly(self, self.latest, (args or {}).get("count", 3))
+            self.note("looked around: " + " | ".join(seen))
+            return {"ok": True, "say": None, "data": {"seen": seen}}
         if name == "focus":
             return {"ok": True, "data": self.set_working(
                 "a plan of its own", bool((args or {}).get("on", True)))}
@@ -1242,6 +1253,13 @@ class Arm:
                     set(poses.POSES) | set(load_taught() or {}))
             out.append({"name": f["name"], "description": f.get("description"),
                         "parameters": params})
+        out.append({"name": "search_for", "description":
+                    "Look all the way around the room, slowly, for anything at all (his "
+                    "bed, his keys, a poster, him), checking each stop with your eyes, and "
+                    "stop on it, centred. Up to about a minute. Then save_pose if he wants "
+                    "to keep the view.",
+                    "parameters": {"type": "object", "properties": {
+                        "thing": {"type": "string"}}, "required": ["thing"]}})
         out.append({"name": "focus", "description":
                     "Starting something big for yourself (a plan, a big build): on, and once "
                     "the conversation's over your body folds into its rest pose so he knows "
@@ -4102,6 +4120,10 @@ WORK_POSE_AFTER_S = 45.0  # quiet between them this long before it folds up: nev
 ATTEND_EVERY_S = 1.2      # how often it checks his face is still in view while they talk
 ATTEND_FOR_S = 90.0       # it keeps him in view this long after they last spoke
 ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the middle
+SWEEP_STEP_FRACTION = 0.55   # of the picture's width between stops, so they overlap
+SWEEP_ROWS = (0.0, -14.0)    # wrist offsets: level, then lower (a bed, the floor)
+SWEEP_SETTLE_S = 2.5         # at each stop, how long to wait for a still picture
+SWEEP_HOLD_S = 120.0         # nothing else moves the arm during a search
 ANSWER_S = 90.0           # he spoke to it this recently: its answer isn't stopped by quiet mode
 TYPED_S = 120.0           # typed this recently with nobody in view: answers go on the page
 SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under way
@@ -4717,13 +4739,195 @@ def search_for_him(arm, latest):
         _yaw_to(arm, target["base_yaw"], 0.0)
         arm.set("wrist", target["wrist"])
         time.sleep(arrival_s(arm, before, margin=0.6))
-        if find_him(arm, latest) is not None:
+        _settle(latest, timeout=SWEEP_SETTLE_S)
+        if find_him(arm, latest, after=time.time() - 0.2) is not None:
             return True
     before = arm.snapshot()
     _yaw_to(arm, start["base_yaw"], 0.0)
     arm.set("wrist", start["wrist"])
     time.sleep(arrival_s(arm, before, margin=0.2))
     return False
+
+
+def sweep_plan(start_yaw, start_wrist, yaw_range, wrist_range, step, rows=None):
+    """Where to stop on a look all the way round: the view it has first, then yaw stops
+    `step` apart across the whole range, nearest first, one row per wrist offset (level,
+    then lower for a bed or the floor). Stops closer than a third of a step to one
+    already planned are dropped."""
+    rows = SWEEP_ROWS if rows is None else rows
+    ylo, yhi = yaw_range
+    wlo, whi = wrist_range
+    n = max(1, int(math.ceil((yhi - ylo) / step)))
+    yaws = [ylo + i * (yhi - ylo) / n for i in range(n + 1)]
+    out = []
+    for dw in rows:
+        wrist = max(wlo, min(whi, start_wrist + dw))
+        row = [start_yaw] + sorted(yaws, key=lambda y: abs(y - start_yaw))
+        for yaw in row:
+            if all(abs(yaw - y) >= step / 3 or abs(wrist - w) > 0.5 for y, w in out):
+                out.append((round(yaw, 1), round(wrist, 1)))
+    return out
+
+
+def parse_where(text):
+    """The vision model's answer to "is there a X, and where": left, center, right, or
+    None for no."""
+    t = re.sub(r"[^a-z' ]", " ", (text or "").lower()).strip()
+    if not t or re.match(r"(no|none|nothing|not|there is no|there's no|i (don't|do not|can't|"
+                         r"cannot) see)\b", t):
+        return None
+    for word, where in (("left", "left"), ("right", "right"), ("center", "center"),
+                        ("centre", "center"), ("middle", "center")):
+        if re.search(rf"\b{word}\b", t):
+            return where
+    return "center" if t.startswith("yes") else None
+
+
+def is_person(thing):
+    t = re.sub(r"^(the|a|an|my)\s+", "", (thing or "").strip().lower())
+    return t in ("me", "him", "her", "shaurya", "you", "person", "someone", "somebody",
+                 "anyone", "people", "a person", "my face", "face", "here", "over here")
+
+
+def _hfov(arm):
+    right, _ = _offset_deg(arm, 1280.0, 360.0, 1280.0, 720.0)
+    return 2.0 * abs(right) or CAMERA_HFOV_DEG
+
+
+def _turn_toward(arm, x, y, w, h, latest=None):
+    """Bring picture point (x, y) to the middle with base yaw only. False if the twin
+    says no."""
+    here = arm.snapshot()
+    view = getattr(arm.roommap, "view", None)
+    if view is not None:
+        sx, sy = view.width / float(w), view.height / float(h)
+        yaw, _ = view.recentre(x * sx, y * sy, here["base_yaw"], here["wrist"])
+    else:
+        yaw = here["base_yaw"] + _offset_deg(arm, x, y, w, h)[0]
+    ylo, yhi = arm.config.soft_limits("base_yaw")
+    target = dict(here, base_yaw=max(ylo, min(yhi, yaw)))
+    if not arm.twin_allows(here, target):
+        return False
+    _yaw_to(arm, target["base_yaw"], 0.0)
+    time.sleep(arrival_s(arm, here, margin=0.3))
+    if latest is not None:
+        _settle(latest, timeout=SWEEP_SETTLE_S)
+    return True
+
+
+def vlm_where(arm, latest, thing):
+    """Ask the local vision model whether `thing` is in the picture now, and where:
+    "left", "center", "right" or None. It knows far more things than the detector,
+    a bed, a door, a poster, his shoes."""
+    frame, _ = _frame(latest)
+    if frame is None:
+        return None
+    thing = re.sub(r"[^\w '-]", "", str(thing))[:60]
+    with arm._vlm_lock:
+        arm._load_vlm()
+        text = arm.vlm.ask(
+            "This photo is what my camera sees right now. Is there a " + thing + " anywhere "
+            "in it? If not, answer exactly: no. If there is, answer with only where it is "
+            "in the photo: left, center or right.", frame)
+    return parse_where(text)
+
+
+def _found_here(arm, latest, thing, person, want, arrived):
+    """Is it in the settled picture at this stop? Centres it if so."""
+    if person:
+        if find_him(arm, latest, after=arrived) is not None:
+            centre_on_him(arm, latest)
+            return "seen"
+    elif want is not None:
+        got = steady_detections(arm, latest)
+        if got is not None:
+            kept, w, h, _ = got
+            hit = look_check_mod.best(kept, want)
+            if hit is not None:
+                centre_on(arm, hit["cx"], hit["cy"], w, h)
+                return "seen"
+    where = vlm_where(arm, latest, "person" if person else thing)
+    if where is None:
+        return None
+    if where != "center":
+        frame, _ = _frame(latest)
+        h, w = frame.shape[:2] if frame is not None else (720, 1280)
+        _turn_toward(arm, w / 6.0 if where == "left" else w * 5 / 6.0, h / 2.0, w, h, latest)
+    # A second look where it turned: a small model can see a bed in a wall once.
+    if vlm_where(arm, latest, "person" if person else thing) is None:
+        return None
+    if person:
+        centre_on_him(arm, latest)
+    return "seen by the vision model"
+
+
+def search_for(arm, latest, thing):
+    """Look all the way round, slowly, for anything at all. At each stop the arm
+    arrives, the picture is let go still, and it's checked before moving on: a quick
+    look-around read three frames mid-turn, recognised nothing, and stopped facing the
+    door and the wall (he asked for this, 2026-11-05). It stops on the thing, centred,
+    or goes back where it started. Returns (found, how)."""
+    person = is_person(thing)
+    want = None if person else _detectable(thing)
+    start = arm.snapshot()
+    stops = sweep_plan(start["base_yaw"], start["wrist"],
+                       arm.config.soft_limits("base_yaw"), arm.config.soft_limits("wrist"),
+                       _hfov(arm) * SWEEP_STEP_FRACTION)
+    arm.hold(SWEEP_HOLD_S)
+    for i, (yaw, wrist) in enumerate(stops):
+        if arm.engine.held() and i:
+            break                                       # his stop
+        here = arm.snapshot()
+        if abs(here["base_yaw"] - yaw) > 0.5 or abs(here["wrist"] - wrist) > 0.5:
+            target = dict(here, base_yaw=yaw, wrist=wrist)
+            if not arm.twin_allows(here, target):
+                continue
+            _yaw_to(arm, yaw, 0.0)
+            arm.set("wrist", wrist)
+            time.sleep(arrival_s(arm, here, margin=0.3))
+        _settle(latest, timeout=SWEEP_SETTLE_S)
+        how = _found_here(arm, latest, thing, person, want, time.time())
+        if how:
+            arm.hold(LOOK_HOLD_S)
+            return True, f"{how} at stop {i + 1} of {len(stops)}"
+    here = arm.snapshot()
+    if arm.twin_allows(here, start):
+        _yaw_to(arm, start["base_yaw"], 0.0)
+        arm.set("wrist", start["wrist"])
+        time.sleep(arrival_s(arm, here, margin=0.2))
+    return False, f"not in any of {len(stops)} places, back where it started"
+
+
+def look_around_slowly(arm, latest, count=3):
+    """Left, ahead and right, each looked at properly by the vision model once the
+    picture is still, then back. What it saw, in its own words."""
+    start = arm.snapshot()
+    ylo, yhi = arm.config.soft_limits("base_yaw")
+    off = _hfov(arm) * 0.6
+    arm.hold(SWEEP_HOLD_S)
+    seen = []
+    for side, d in (("left", -off), ("ahead", 0.0), ("right", off)):
+        here = arm.snapshot()
+        target = dict(here, base_yaw=max(ylo, min(yhi, start["base_yaw"] + d)))
+        if not arm.twin_allows(here, target):
+            continue
+        _yaw_to(arm, target["base_yaw"], 0.0)
+        time.sleep(arrival_s(arm, here, margin=0.3))
+        _settle(latest, timeout=SWEEP_SETTLE_S)
+        frame, _ = _frame(latest)
+        if frame is None:
+            continue
+        with arm._vlm_lock:
+            arm._load_vlm()
+            text = arm.vlm.ask("This photo is what my camera sees right now. Name the main "
+                               f"things in it, up to {max(1, min(6, int(count or 3)))}, "
+                               "in a few words, no sentence.", frame)
+        seen.append(f"{side}: {text.strip()[:160]}")
+    here = arm.snapshot()
+    if arm.twin_allows(here, start):
+        _yaw_to(arm, start["base_yaw"], 0.0)
+        time.sleep(arrival_s(arm, here, margin=0.2))
+    return seen
 
 
 def look_at_person(arm, latest):
@@ -4735,6 +4939,10 @@ def look_at_person(arm, latest):
     if not found and search_for_him(arm, latest):
         found, how = centre_on_him(arm, latest)
         how = "found him looking around; " + how
+    if not found:
+        # Not near where it was looking (on his bed, 2026-11-05): all the way round.
+        found, how = search_for(arm, latest, "person")
+        how = "looked all the way round: " + how
     arm.note(f"look at me: {how}")
     if found:
         # A small move from where it now is: a pose here would turn it away again.
@@ -4868,18 +5076,20 @@ def find_object(arm, name, look=True, latest=None):
                 text = f"{text} Too dark to check it's there."
             elif in_view is False:
                 text = f"{text} Not there now."
-        _back_to_seat_later(arm)
-    elif look and not aim and latest is not None and name:
-        # Only search for what the detector has a word for: a scan cannot
-        # find a charger, and "no charger on the desk" would be a guess
-        # dressed up as a look.
-        want = roommap_mod.canonical_label(find_mod.canonical(name))
-        vocab = {roommap_mod.canonical_label(v)
-                 for v in getattr(settings, "DESK_OBJECTS", [])}
-        if vocab and want not in vocab:
-            text = f"I can't recognise a {name} yet."
-        elif _search(arm, latest, name):
-            text = f"{text} I'll look."
+        if in_view is True:
+            _back_to_seat_later(arm)
+    if look and latest is not None and name and in_view is not True and not dark:
+        # Not where the map said, or never mapped, or a thing the detector has no word
+        # for (a bed): look all the way round, slowly, with the vision model checking
+        # each stop. It used to say "I can't recognise a bed yet" and stay facing the
+        # door (2026-11-05).
+        t_search = time.time()
+        found, how = search_for(arm, latest, name)
+        took["search"] = time.time() - t_search
+        moved, in_view = True, found
+        text = (f"Found the {name}, I'm looking at it." if found else
+                f"I looked all the way around and didn't find a {name}.")
+        log(f"search for {name!r}: {how}")
     log(f"find {name!r}: {text} moved={moved}"
         + (" (" + ", ".join(f"{k} {v:.1f}s" for k, v in took.items()) + ")"
            if took else ""))
