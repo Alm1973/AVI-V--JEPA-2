@@ -118,3 +118,12 @@ class EmailingHim(Base):
         m.tools.mail.send = lambda to, subject, body: sent.append(to) or "sent"
         m.tools.run("email_send", {"to": "him", "subject": "s", "body": "b"})
         self.assertEqual(sent, ["shaurya@example.com"])
+
+    def test_the_address_he_gave_comes_first(self):
+        m = self.mind()
+        sent = []
+        self.memory.put("his_email", "his@example.com")
+        m.tools.google.run = lambda action, **kw: "avi@example.com"
+        m.tools.mail.send = lambda to, subject, body: sent.append(to) or "sent"
+        m.tools.run("email_send", {"to": "him", "subject": "s", "body": "b"})
+        self.assertEqual(sent, ["his@example.com"])

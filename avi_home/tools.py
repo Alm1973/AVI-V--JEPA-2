@@ -454,7 +454,9 @@ class Tools:
     # --- its own email --------------------------------------------------------
     def t_email_send(self, to, subject, body):
         if str(to).strip().lower() in ("him", "me", "shaurya", "his"):
-            to = self.google.run("me")
+            # The address he gave for himself (kept on the robot, never in the repo), or
+            # the Google account's own.
+            to = self.memory.get("his_email") or self.google.run("me")
             if "@" not in to or " " in to.strip():
                 return f"couldn't find his address: {to}"
         elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", str(to).strip(), re.I):
