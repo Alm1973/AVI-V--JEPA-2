@@ -127,3 +127,24 @@ class EmailingHim(Base):
         m.tools.mail.send = lambda to, subject, body: sent.append(to) or "sent"
         m.tools.run("email_send", {"to": "him", "subject": "s", "body": "b"})
         self.assertEqual(sent, ["his@example.com"])
+
+
+@unittest.skipIf(np is None, "needs numpy")
+class Talking(Base):
+    def test_it_looks_before_it_says_it_cant_see(self):
+        # "I looked, and the camera doesn't show your bed from here", without turning
+        # (2026-11-05). He was very angry.
+        m = self.mind()
+        out = m.tools.run("say", {"text": "The camera doesn't show your bed from here."})
+        self.assertTrue(out.startswith("not said"), out)
+        self.assertEqual(self.body.said, [])
+        m.tools.run("robot", {"name": "look_at", "args": {"target": "bed"}})
+        m.tools.run("say", {"text": "I looked all round and I can't see your bed."})
+        self.assertEqual(len(self.body.said), 1)
+
+    def test_it_talks_in_a_sentence_or_two(self):
+        m = self.mind()
+        out = m.tools.run("say", {"text": " ".join(["word"] * 60)})
+        self.assertTrue(out.startswith("not said"), out)
+        m.tools.run("say", {"text": "Sure, I'll do that now."})
+        self.assertEqual(self.body.said, ["Sure, I'll do that now."])

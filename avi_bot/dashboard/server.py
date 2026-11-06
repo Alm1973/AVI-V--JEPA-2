@@ -4158,6 +4158,7 @@ ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the mid
 ON_A_CALL = re.compile(r"\b(on (a|the) (phone )?call|on call|on the phone|on facetime|"
                        r"in a (meeting|call))\b", re.I)
 CALL_MIN = 60.0              # saying he's on a call: only "hey V" for this long
+SURE_MARGIN = 2.0            # yes over no, in the model's scores, for "it's there"
 SWEEP_STEP_FRACTION = 0.55   # of the picture's width between stops, so they overlap
 SWEEP_ROWS = (0.0, -14.0)    # wrist offsets: level, then lower (a bed, the floor)
 SWEEP_SETTLE_S = 2.5         # at each stop, how long to wait for a still picture
@@ -4870,6 +4871,20 @@ def vlm_where(arm, latest, thing):
     return parse_where(text)
 
 
+def vlm_sure(arm, latest, thing):
+    """Is `thing` in the middle of the picture now? Only a clear yes counts."""
+    frame, _ = _frame(latest)
+    if frame is None:
+        return False
+    thing = re.sub(r"[^\w '-]", "", str(thing))[:60]
+    with arm._vlm_lock:
+        arm._load_vlm()
+        yes, margin = arm.vlm.yes_no(
+            "This photo is what my camera sees right now. Is there a " + thing + " in the "
+            "middle of it? Answer yes or no.", frame)
+    return bool(yes and margin >= SURE_MARGIN)
+
+
 def _found_here(arm, latest, thing, person, want, arrived):
     """Is it in the settled picture at this stop? Centres it if so."""
     if person:
@@ -4891,8 +4906,9 @@ def _found_here(arm, latest, thing, person, want, arrived):
         frame, _ = _frame(latest)
         h, w = frame.shape[:2] if frame is not None else (720, 1280)
         _turn_toward(arm, w / 6.0 if where == "left" else w * 5 / 6.0, h / 2.0, w, h, latest)
-    # A second look where it turned: a small model can see a bed in a wall once.
-    if vlm_where(arm, latest, "person" if person else thing) is None:
+    # A second look where it turned, a plain yes or no with how sure it is: asked the
+    # same way again, the small model "found" his bed in his desk (2026-11-05).
+    if not vlm_sure(arm, latest, "person" if person else thing):
         return None
     if person:
         centre_on_him(arm, latest)

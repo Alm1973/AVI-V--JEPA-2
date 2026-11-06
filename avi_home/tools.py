@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 
@@ -281,6 +282,21 @@ GOING_QUIET = re.compile(
     r"\b(?:i'?ll|i will|i'?m going to|i'?m gonna|let me|should i|want me to)\s+"
     r"(?:\w+\s+){0,2}(?:stay|go|keep|be)\s+(?:quiet|silent)\b"
     r"|\b(?:stay|keep) out of your way\b|\bquiet mode(?:'s| is) on\b", re.I)
+# "I can't see your bed from here", with an arm and a camera that could turn and look
+# (he asked, angrily, 2026-11-05). Not said until it has looked around for it.
+CANT_SEE = re.compile(
+    r"\b(?:i\s+(?:can'?t|cannot|couldn'?t|don'?t)\s+(?:see|spot|find|pick out|make out)"
+    r"|(?:camera|view)\s+(?:doesn'?t|does not|can'?t|isn'?t)\s+(?:show|see|on|pointed)"
+    r"|(?:i'?m )?not seeing|isn'?t in (?:view|frame)|out of (?:view|frame))\b", re.I)
+NOT_WITHOUT_LOOKING = ("not said: you have an arm and a camera, so look first. `robot` look_at "
+                       "what he means (him, his bed, anything): it turns and searches the "
+                       "whole room. Only after that, if it's nowhere, say so.")
+SEARCHES = ("look_at", "search_for", "find_object", "look_around")
+SEARCH_S = 180.0
+# Talk like a conversation: past this many words it isn't said, and it's told why.
+SAY_WORDS = 45
+TOO_LONG = ("not said: that's too long to say out loud. Say it in a sentence or two, the "
+            "way you'd talk to a friend; anything longer goes in a doc for him.")
 NOT_GOING_QUIET = ("not said: he doesn't want to hear that you'll be quiet or stay out of his "
                    "way, and he hasn't asked you to be. Answer what he said, or if nothing's "
                    "needed, `wait` without announcing it.")
@@ -294,6 +310,7 @@ class Tools:
         self.connectors = connectors
         self.home = home
         self.mind = mind
+        self.searched_at = 0.0            # it last turned and looked for something
         self.outputs = os.path.join(home, "outputs")
         self.mail = email_tool.Mail(email_tool.vault_path(home))
         self.google = google_tool.Google(home)
@@ -323,17 +340,31 @@ class Tools:
             pass
 
     # --- talking and the body ------------------------------------------------
-    def t_say(self, text, keep_going=False, move=None):
+    def _spoken_check(self, text):
         if GOING_QUIET.search(text or ""):
             return NOT_GOING_QUIET
+        if CANT_SEE.search(text or "") and self._clock() - self.searched_at > SEARCH_S:
+            return NOT_WITHOUT_LOOKING
+        if len((text or "").split()) > SAY_WORDS:
+            return TOO_LONG
+        return None
+
+    def _clock(self):
+        return self.mind.clock() if self.mind is not None else time.time()
+
+    def t_say(self, text, keep_going=False, move=None):
+        refused = self._spoken_check(text)
+        if refused:
+            return refused
         if not (text or "").strip() and move:
             # A nod with nothing said: Haiku did this on its first thought (2026-11-03).
             return self.t_robot("play_emotion", {"name": move})
         return json.dumps(self.body.say(text, move))
 
     def t_ask(self, question, about=None, keep_going=False, move=None):
-        if GOING_QUIET.search(question or ""):
-            return NOT_GOING_QUIET
+        refused = self._spoken_check(question)
+        if refused:
+            return refused
         out = self.body.say(question, move)
         if about:
             self.memory.asked(about)
@@ -359,6 +390,8 @@ class Tools:
         return "waiting"
 
     def t_robot(self, name, args=None):
+        if name in SEARCHES:
+            self.searched_at = self._clock()
         out = self.body.tool(name, args or {})
         if not isinstance(out, dict):
             return json.dumps(out)
