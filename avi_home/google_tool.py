@@ -67,7 +67,7 @@ class Google:
         limit = max(1, min(25, int(limit or 10)))
         fn = getattr(self, "_" + str(action), None)
         if fn is None:
-            return ("actions: gmail_search, gmail_read, drive_search, drive_read, calendar, "
+            return ("actions: me, gmail_search, gmail_read, drive_search, drive_read, calendar, "
                     "doc_create, doc_append")
         try:
             return fn(query=query, id=id, limit=limit, days=days, title=title, text=text)
@@ -75,6 +75,12 @@ class Google:
             return f"it failed: {type(exc).__name__}: {str(exc)[:300]}"
 
     # --- Gmail ----------------------------------------------------------------
+    def _me(self, **_):
+        """His own Gmail address: where "email me" goes. Heard aloud it came out as
+        "Jordan S. Example 42 at gmail" (2026-11-05)."""
+        return self._service("gmail", "v1").users().getProfile(userId="me").execute()[
+            "emailAddress"]
+
     def _gmail_search(self, query=None, limit=10, **_):
         g = self._service("gmail", "v1").users().messages()
         found = g.list(userId="me", q=query or "", maxResults=limit).execute()

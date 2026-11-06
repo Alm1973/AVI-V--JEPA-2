@@ -25,14 +25,16 @@ def arm_class(*names):
     assert {n.name for n in picked} == set(names), "missing from Arm"
     space = {"os": os, "time": time, "threading": threading, "ear_mod": ear_mod,
              "SAY_WAIT_S": 0.3, "FACE_AGAIN_S": 3.0, "STAY_PUT_S": 600.0, "TYPED_S": 120.0, "ANSWER_S": 90.0,
-             "body_api_mod": B,
+             "body_api_mod": B, "CALL_MIN": 60.0,
+             "ON_A_CALL": __import__("re").compile(r"\b(on (a|the) (phone )?call|on call)\b",
+                                                   __import__("re").I),
              "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
              "settings_mod": None}
     exec(compile(ast.Module(body=picked, type_ignores=[]), str(SRC), "exec"), space)
     return type("FakeArm", (), {n: space[n] for n in names})
 
 
-FakeArm = arm_class("_heard", "unanswered", "mind_can_think")
+FakeArm = arm_class("_heard", "unanswered", "mind_can_think", "mind_will_hear", "only_hey_v")
 
 
 class Bus:
@@ -92,7 +94,7 @@ def arm(host, thinking_left=100, mind_alive=True):
     a.brain_host, a.bus, a.mind = host, Bus(), Mind(mind_alive)
     a.thinking = Thinking(thinking_left)
     a.engine = type("Engine", (), {"release": staticmethod(lambda: None)})
-    a.hearing_commands, a.last_heard_at = 0, 0.0
+    a.hearing_commands, a.last_heard_at, a.hey_v_only_until = 0, 0.0, 0.0
     a.notes, a.said = [], []
     a.note = a.notes.append
     a.halt = lambda why: None
@@ -112,6 +114,30 @@ def hear(a, text="what are you up to", kind="command"):
 
 
 EMPTY = {"say": None, "tools": [], "route": "confused", "did": [], "ok": True}
+
+
+class OnACall(unittest.TestCase):
+    def test_saying_hes_on_a_call_means_only_hey_v_for_a_while(self):
+        # On the phone, V answered his call ("a name", 2026-11-05).
+        a = arm(Host(EMPTY))
+        hear(a, "I'm on call right now")
+        self.assertGreater(a.hey_v_only_until, time.time() + 50 * 60)
+
+    def test_anything_else_leaves_listening_alone(self):
+        a = arm(Host(EMPTY))
+        hear(a, "call me later")
+        self.assertEqual(a.hey_v_only_until, 0.0)
+
+
+class ComingBack(unittest.TestCase):
+    def test_his_words_wait_for_a_mind_on_its_way_back(self):
+        # Right after his open palm: "send the email right now" got "I'm out of
+        # thinking for now" while the mind restarted (2026-11-05).
+        a = arm(Host(EMPTY), mind_alive=False)
+        a.mind.enabled = True
+        hear(a, "send the email right now")
+        self.assertEqual(a.said, [])
+        self.assertEqual([k for k, _ in a.bus.published], ["reply"])
 
 
 class HeardWhenTheMindCannotThink(unittest.TestCase):

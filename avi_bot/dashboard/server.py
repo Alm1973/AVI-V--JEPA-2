@@ -216,6 +216,7 @@ class Arm:
         self.social_at = 0.0           # he last talked to it, or it to him
         self.working = {}              # why it's busy with something big -> since when
         self.typed_at = 0.0            # he last typed to it in the page's chat box
+        self.hey_v_only_until = 0.0    # on a call: only "hey V" reaches it until then
         self.work_pose = None          # where it was before folding up to work
         self.his_words = collections.deque(maxlen=8)   # (when, what) the ear heard from him
         self.latents = threading.Event()
@@ -827,7 +828,8 @@ class Arm:
         loop = self.senses
         out = {"now": now, "time": time.strftime("%A %Y-%m-%d %H:%M"),
                "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30),
-               "working": sorted(self.working), "resting_to_work": bool(self.work_pose)}
+               "working": sorted(self.working), "resting_to_work": bool(self.work_pose),
+               "only_hey_v_for_min": max(0, round((self.hey_v_only_until - now) / 60.0))}
         if loop is not None:
             se = loop.senses
             obs = loop.last_obs
@@ -978,7 +980,8 @@ class Arm:
                 obs = getattr(self.senses, "last_obs", None)
                 hearing = getattr(self, "hearing_now", None)
                 if (hearing is not None and obs is not None and time.time() - obs.ts < FACE_FRESH_S
-                        and (obs.faces or obs.bodies)):
+                        and (obs.faces or obs.bodies)
+                        and time.time() >= self.hey_v_only_until):
                     hearing.seen_someone()          # anyone in view: no "hey V" needed
                 if time.time() - self.social_at > ATTEND_FOR_S or not self.arm_free():
                     continue
@@ -1203,6 +1206,8 @@ class Arm:
             return {"ok": False, "error": "he pressed stop, so stay still until he talks to you"}
         if name == "save_pose":
             return self.save_pose(str((args or {}).get("name") or ""))
+        if name == "listen_only_for_hey_v":
+            return self.only_hey_v((args or {}).get("minutes", CALL_MIN))
         if name == "search_for":
             thing = str((args or {}).get("thing") or "").strip()
             if not thing or self.latest is None:
@@ -1253,6 +1258,13 @@ class Arm:
                     set(poses.POSES) | set(load_taught() or {}))
             out.append({"name": f["name"], "description": f.get("description"),
                         "parameters": params})
+        out.append({"name": "listen_only_for_hey_v", "description":
+                    "He's on a call or talking to someone else: for this many minutes only "
+                    "\"hey V\" reaches you, even with him in view, so you don't answer his "
+                    "call. 0 to listen to anyone in view again. Saying he's on a call does "
+                    "this by itself for an hour.",
+                    "parameters": {"type": "object", "properties": {
+                        "minutes": {"type": "number"}}, "required": ["minutes"]}})
         out.append({"name": "search_for", "description":
                     "Look all the way around the room, slowly, for anything at all (his "
                     "bed, his keys, a poster, him), checking each stop with your eyes, and "
@@ -1756,8 +1768,13 @@ class Arm:
         self.last_heard_at = self.social_at = t0
         self.his_words.append((t0, text))
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
+        if ON_A_CALL.search(text):
+            # On the phone, everything he said went to V and it answered his call
+            # ("a name", "a remark about someone else's computer", 2026-11-05). Until it's
+            # over, only "hey V" reaches it.
+            self.only_hey_v(CALL_MIN)
         quick = host is not None and host.reads_as_command(text)
-        if self.mind_can_think() and not quick:
+        if self.mind_will_hear() and not quick:
             # The mind can plan, compose and build. A plain request takes the
             # short path below, and so does everything if the mind can't think.
             if kind == "command" and host is not None and host.speaker is not None:
@@ -1775,10 +1792,28 @@ class Arm:
             if body_api_mod.came_to_nothing(out):
                 self.unanswered(text)
 
+    def mind_will_hear(self):
+        """It can think, or it will in a moment: after his stop, a deploy or a crash the
+        watchdog brings it back and it reads what it missed. Right after his open palm,
+        "send the email right now" got "I'm out of thinking for now" (2026-11-05)."""
+        thinking = getattr(self, "thinking", None)
+        return bool((self.mind.alive() or getattr(self.mind, "enabled", False))
+                    and thinking is not None
+                    and thinking.left()["thoughts_left"] > body_api_mod.RESERVE_THOUGHTS)
+
+    def only_hey_v(self, minutes):
+        """For a while, only "hey V" reaches it, even with him in view: a phone call,
+        or someone else he's talking to. Its answers' follow-ups still work."""
+        minutes = max(0.0, min(240.0, float(minutes or 0)))
+        self.hey_v_only_until = time.time() + minutes * 60.0
+        self.note(f"only \"hey V\" reaches me for {minutes:.0f} min" if minutes
+                  else "listening to anyone in view again")
+        return {"ok": True, "say": None, "data": {"only_hey_v_minutes": minutes}}
+
     def unanswered(self, text):
         """The quick rules found nothing to say or do for his words. The mind gets
         them if it can think. If not, he hears that it can't, not silence."""
-        if self.mind_can_think():
+        if self.mind_will_hear():
             self.bus.publish("reply", {"text": text})
             return "mind"
         api = getattr(self, "body_api", None)
@@ -4120,6 +4155,9 @@ WORK_POSE_AFTER_S = 45.0  # quiet between them this long before it folds up: nev
 ATTEND_EVERY_S = 1.2      # how often it checks his face is still in view while they talk
 ATTEND_FOR_S = 90.0       # it keeps him in view this long after they last spoke
 ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the middle
+ON_A_CALL = re.compile(r"\b(on (a|the) (phone )?call|on call|on the phone|on facetime|"
+                       r"in a (meeting|call))\b", re.I)
+CALL_MIN = 60.0              # saying he's on a call: only "hey V" for this long
 SWEEP_STEP_FRACTION = 0.55   # of the picture's width between stops, so they overlap
 SWEEP_ROWS = (0.0, -14.0)    # wrist offsets: level, then lower (a bed, the floor)
 SWEEP_SETTLE_S = 2.5         # at each stop, how long to wait for a still picture

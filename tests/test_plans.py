@@ -100,3 +100,21 @@ class WhatWentWrong(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(np is None, "needs numpy")
+class EmailingHim(Base):
+    def test_an_address_heard_aloud_is_never_used(self):
+        # "Jordan S. Example 42 at gmail" went to Gmail as an address (2026-11-05).
+        m = self.mind()
+        out = m.tools.run("email_send", {"to": "Jordan S. Example 42@gmail.com",
+                                         "subject": "s", "body": "b"})
+        self.assertTrue(out.startswith("not sent"), out)
+
+    def test_him_means_his_own_gmail(self):
+        m = self.mind()
+        sent = []
+        m.tools.google.run = lambda action, **kw: "shaurya@example.com" if action == "me" else ""
+        m.tools.mail.send = lambda to, subject, body: sent.append(to) or "sent"
+        m.tools.run("email_send", {"to": "him", "subject": "s", "body": "b"})
+        self.assertEqual(sent, ["shaurya@example.com"])
