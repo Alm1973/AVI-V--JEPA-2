@@ -43,6 +43,28 @@ class Speaking(unittest.TestCase):
             self.assertEqual((w.getnchannels(), w.getsampwidth(),
                               w.getframerate()), (1, 2, 22050))
 
+    def test_the_rest_plays_as_one_sound_with_no_long_gap(self):
+        # One at a time, each made only after the last ended, left 1-2 s gaps and he
+        # started talking into them (2026-11-06).
+        sp, played = speaker(True)
+        self.assertTrue(sp.say("One. Two. Three. Four"))
+        self.assertEqual(len(played), 2)                 # the first, then the rest together
+        with wave.open(io.BytesIO(played[1])) as w:
+            rest_s = w.getnframes() / w.getframerate()
+        each = 200 / 22050
+        self.assertLess(rest_s, 3 * each + 2 * output.GAP_S + 0.01)
+
+    def test_a_voice_that_fails_still_fails_loudly(self):
+        class Broken:
+            def stream(self, text):
+                raise RuntimeError("no voice")
+                yield
+        sp = output.Speaker(voice=Broken(), play=lambda w: None, enabled=lambda: True,
+                            note=lambda m: None)
+        with self.assertRaises(RuntimeError):
+            sp.say("hi")
+
+
 class Chirps(unittest.TestCase):
     def test_nothing_checks_the_clock(self):
         sp, played = speaker(True)

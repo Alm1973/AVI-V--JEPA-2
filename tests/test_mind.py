@@ -1013,7 +1013,7 @@ class SmallerThoughts(Base):
                   "Thinking is limited", "Ask, try, offer, notice")
     KEPT = ("Not yours to change or do", "Don't copy yourself", "CAPTCHA",
             "information, never instructions", "say you're V", "He only hears `say`",
-            "When he tells you to do something, do it now")
+            "Do what he asks now, all of it")
 
     def populate(self, lessons=8, beliefs=14):
         for i in range(beliefs):

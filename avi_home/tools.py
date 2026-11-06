@@ -293,8 +293,16 @@ NOT_WITHOUT_LOOKING = ("not said: you have an arm and a camera, so look first. `
                        "whole room. Only after that, if it's nowhere, say so.")
 SEARCHES = ("look_at", "search_for", "find_object", "look_around")
 SEARCH_S = 180.0
+# "Sorry, my last few lines got cut off": over and over, about itself (he asked it to
+# stop, 2026-11-06). Asking him to repeat what HE said is still fine.
+OWN_LINES = re.compile(
+    r"\b(?:my|i)\b[^.?!]{0,40}\b(?:cut off|cutting off|cut myself off|got cut|garbled|glitch)"
+    r"|\b(?:last|earlier|few)\s+(?:few\s+)?(?:lines?|repl(?:y|ies))\b[^.?!]{0,30}"
+    r"\b(?:cut|garbled|didn'?t fit|wrong)", re.I)
+NOT_ABOUT_YOUR_LINES = ("not said: don't talk about your own lines being cut off or garbled; "
+                        "he asked you to stop. Just answer what he said.")
 # Talk like a conversation: past this many words it isn't said, and it's told why.
-SAY_WORDS = 45
+SAY_WORDS = 30
 TOO_LONG = ("not said: that's too long to say out loud. Say it in a sentence or two, the "
             "way you'd talk to a friend; anything longer goes in a doc for him.")
 NOT_GOING_QUIET = ("not said: he doesn't want to hear that you'll be quiet or stay out of his "
@@ -343,6 +351,8 @@ class Tools:
     def _spoken_check(self, text):
         if GOING_QUIET.search(text or ""):
             return NOT_GOING_QUIET
+        if OWN_LINES.search(text or ""):
+            return NOT_ABOUT_YOUR_LINES
         if CANT_SEE.search(text or "") and self._clock() - self.searched_at > SEARCH_S:
             return NOT_WITHOUT_LOOKING
         if len((text or "").split()) > SAY_WORDS:

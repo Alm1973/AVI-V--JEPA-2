@@ -148,3 +148,16 @@ class Talking(Base):
         self.assertTrue(out.startswith("not said"), out)
         m.tools.run("say", {"text": "Sure, I'll do that now."})
         self.assertEqual(self.body.said, ["Sure, I'll do that now."])
+
+
+@unittest.skipIf(np is None, "needs numpy")
+class NotAboutItself(Base):
+    def test_it_doesnt_go_on_about_its_own_lines(self):
+        m = self.mind()
+        for line in ("Sorry, my last few lines got cut off.", "My lines came out garbled earlier.",
+                     "Sorry about that last line, it didn't fit what you said.",
+                     "I cut myself off there."):
+            self.assertTrue(m.tools.run("say", {"text": line}).startswith("not said"), line)
+        for line in ("You got cut off, could you say that again?", "I lost that, say it again?",
+                     "Your essay's last line is great."):
+            self.assertFalse(m.tools.run("say", {"text": line}).startswith("not said"), line)

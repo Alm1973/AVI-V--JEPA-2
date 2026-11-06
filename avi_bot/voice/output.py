@@ -11,6 +11,7 @@ starts talking in his room is his call. When on, when to make a sound is up to
 AVI: nothing here checks the clock.
 """
 import io
+import queue
 import threading
 import time
 import wave
@@ -49,6 +50,22 @@ def from_wav(wav_bytes):
         if w.getnchannels() > 1:
             a = a.reshape(-1, w.getnchannels())
     return a, rate
+
+
+GAP_S = 0.15       # between sentences played as one sound, like a breath
+
+
+def _joined(spoken):
+    """Sentences as few sounds as their rates allow, a short breath between them."""
+    out = []
+    for sp in spoken:
+        samples = np.asarray(sp.samples, dtype=np.float32).reshape(-1)
+        if out and out[-1][1] == sp.rate:
+            gap = np.zeros(int(GAP_S * sp.rate), dtype=np.float32)
+            out[-1] = (np.concatenate([out[-1][0], gap, samples]), sp.rate)
+        else:
+            out.append((samples, sp.rate))
+    return out
 
 
 def device_play(sd, device):
@@ -114,25 +131,64 @@ class Speaker:
         try:
             with self._lock:
                 halted = self.halted
+                # The next sentences are made while the first plays, and play as one
+                # sound: one at a time, each made after the last ended and padded with
+                # silence, left 1-2 s gaps, and he thought it was done and started
+                # talking (2026-11-06).
+                ahead = queue.Queue()
+
+                def make():
+                    try:
+                        for spoken in self.voice.stream(text):
+                            if self.halted != halted:
+                                break
+                            ahead.put(spoken)
+                    except Exception as exc:
+                        ahead.put(exc)
+                    finally:
+                        ahead.put(None)
+                threading.Thread(target=make, name="voice-ahead", daemon=True).start()
+
+                def take():
+                    got = ahead.get()
+                    if isinstance(got, Exception):
+                        raise got
+                    return got
+
                 n_sentence = 0
-                for spoken in self.voice.stream(text):
-                    if self.halted != halted:
-                        break              # told to stop mid-sentence
-                    self.last_backend = getattr(spoken, "backend", None)
-                    if spoken.samples:
-                        if on_sentence is not None:
-                            try:
-                                on_sentence(n_sentence, len(spoken.samples) / float(spoken.rate))
-                            except Exception:
-                                pass
-                        n_sentence += 1
-                        self._play(to_wav(spoken.samples, spoken.rate))
-                        played = True
+                first = take()
+                while first is not None and not first.samples:
+                    first = take()
+                if first is not None and self.halted == halted:
+                    self.last_backend = getattr(first, "backend", None)
+                    self._sentence(on_sentence, 0, first.samples, first.rate)
+                    self._play(to_wav(first.samples, first.rate))
+                    played, n_sentence = True, 1
+                    rest = []
+                    while True:
+                        got = take()
+                        if got is None:
+                            break
+                        if got.samples:
+                            rest.append(got)
+                    if rest and self.halted == halted:
+                        for chunk, rate in _joined(rest):
+                            self._sentence(on_sentence, n_sentence, chunk, rate)
+                            n_sentence += 1
+                            self._play(to_wav(chunk, rate))
         finally:
             self._leave_line()
         if played:
             self.said += 1
         return played
+
+    @staticmethod
+    def _sentence(on_sentence, i, samples, rate):
+        if on_sentence is not None:
+            try:
+                on_sentence(i, len(samples) / float(rate))
+            except Exception:
+                pass
 
     def chirp(self, emotion):
         """The beep for an emotion. Returns True if it played."""
