@@ -1,4 +1,5 @@
 """The room's 3D model: geometry and bookkeeping (perception/room3d.py)."""
+import math
 import unittest
 
 import numpy as np
@@ -33,8 +34,14 @@ class Geometry(unittest.TestCase):
         v = R.Voxels(0.05)
         v.add(np.array([[0.01, 0.01, 0.01], [0.02, 0.02, 0.02], [1.0, 1.0, 1.0]]),
               np.array([[0, 0, 0], [100, 100, 100], [255, 0, 0]], np.uint8))
-        pts, cols = v.arrays()
+        pts, cols = v.arrays(min_count=1)
         self.assertEqual(len(pts), 2)
+
+    def test_a_lone_point_is_noise(self):
+        v = R.Voxels(0.05)
+        v.add(np.array([[0.01, 0.01, 0.01]] * 5 + [[0.5, 0.5, 0.5]] * 5 + [[3.0, 3.0, 3.0]]),
+              np.zeros((11, 3), np.uint8))
+        self.assertEqual(len(v.arrays()[0]), 2)
 
 
 class WhatsWhere(unittest.TestCase):
@@ -72,6 +79,82 @@ class WhatsWhere(unittest.TestCase):
         self.assertEqual(row1, sorted(row1))
         self.assertEqual(row2, sorted(row2, reverse=True))
         self.assertEqual((row1[0], row1[-1]), (20.0, 160.0))
+
+
+
+def render(lens, az, el, focal, w=80, h=45, room=((-1.0, 4.0), (-2.5, 2.5), (-0.8, 1.7))):
+    """Depth (forward metres) of a box-shaped room with a table in it, seen from lens."""
+    uu, vv = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
+    d = R.rays(az, el, focal, w, h, uu.ravel(), vv.ravel())
+    c = np.asarray(lens, float)
+    t = np.full(len(d), np.inf)
+    for axis, (lo, hi) in enumerate(room):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            tt = np.where(d[:, axis] > 0, (hi - c[axis]) / d[:, axis], (lo - c[axis]) / d[:, axis])
+        t = np.minimum(t, np.where(tt > 0, tt, np.inf))
+    # a table top at z=-0.05 over x 1.5..2.5, y -1..0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tz = (-0.05 - c[2]) / d[:, 2]
+    px, py = c[0] + tz * d[:, 0], c[1] + tz * d[:, 1]
+    on = (tz > 0) & (px > 1.5) & (px < 2.5) & (py > -1.0) & (py < 0.0)
+    t = np.where(on & (tz < t), tz, t)
+    return t.reshape(h, w)
+
+
+class SelfCalibration(unittest.TestCase):
+    """The scan finds the camera's real tilt from the room itself (the body model's was
+    off by 10-15 degrees, 2026-11-06), and each picture's depth scale."""
+
+    def views(self, tilt_error, scales=None):
+        out, k = [], 0
+        for el in (-35.0, -10.0, 15.0):
+            for az in (-60.0, -30.0, 0.0, 30.0, 60.0):
+                lens = (0.05 * math.cos(math.radians(az)), -0.05 * math.sin(math.radians(az)), 0.3)
+                depth = render(lens, az, el, 70.0)
+                if scales is not None:
+                    depth = depth * scales[k]
+                out.append(R.View(depth, lens, az, el - tilt_error, 70.0, (80, 45)))
+                k += 1
+        return out
+
+    def test_it_finds_a_wrong_tilt(self):
+        de, g, scales, before, after = R.calibrate(self.views(12.0), hfov_deg=60.0)
+        self.assertAlmostEqual(de, 12.0, delta=1.0)
+        self.assertAlmostEqual(g, 1.0, delta=0.05)
+        self.assertLess(after, before)
+
+    def test_a_right_tilt_stays_right(self):
+        de, g, scales, before, after = R.calibrate(self.views(0.0), hfov_deg=60.0)
+        self.assertAlmostEqual(de, 0.0, delta=1.0)
+
+    def test_and_each_pictures_depth_scale(self):
+        rng = np.random.default_rng(1)
+        true = rng.uniform(0.88, 1.12, 15)
+        de, g, scales, before, after = R.calibrate(self.views(0.0, true), hfov_deg=60.0)
+        fixed = np.array(scales) * true          # should be the same for every picture
+        self.assertLess(float(np.std(np.log(fixed))), 0.03)
+        self.assertLess(after, before)
+
+
+class Shapes(unittest.TestCase):
+    def test_a_box_of_points_gives_its_box(self):
+        rng = np.random.default_rng(0)
+        p = rng.uniform([1.0, -0.5, 0.0], [3.0, 0.5, 0.6], (2000, 3))
+        s = R.shape_of(p)
+        self.assertAlmostEqual(s["centre"][0], 2.0, delta=0.1)
+        self.assertAlmostEqual(max(s["size"][:2]), 2.0 * 0.9, delta=0.2)
+        self.assertAlmostEqual(s["size"][2], 0.6 * 0.9, delta=0.1)
+
+    def test_a_thing_missed_twice_where_it_was_has_moved(self):
+        t = R.Things()
+        t.seen("guitar", [1.0, 0.0, 0.5], {}, now=1.0)
+        t.seen("bed", [3.0, 0.0, 0.2], {}, now=1.0)
+        everywhere = lambda where: True
+        t.looked(everywhere, ["bed"], now=2.0)
+        self.assertFalse(t.rows[0]["gone"])
+        t.looked(everywhere, ["bed"], now=3.0)
+        self.assertTrue(t.rows[0]["gone"])
+        self.assertFalse(t.rows[1]["gone"])
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ import os
 import re
 import sys
 import collections
+import queue
 import threading
 import time
 from datetime import datetime
@@ -222,6 +223,8 @@ class Arm:
         self.scanning = False          # building the room's 3D model: it works quietly
         self.depth_model = None
         self._depth_lock = threading.Lock()
+        self.room_queue = queue.Queue(maxsize=1)   # looks for the live room correction
+        self.room_live = None
         self.work_pose = None          # where it was before folding up to work
         self.his_words = collections.deque(maxlen=8)   # (when, what) the ear heard from him
         self.latents = threading.Event()
@@ -924,24 +927,53 @@ class Arm:
                          name="room-scan", daemon=True).start()
         return {"ok": True, "say": None, "data": {"scan": "started", "why": why}}
 
-    def room_loop(self, deadline):
-        """The room model keeps itself fresh, since his things move: a scan when there
-        isn't one, or the last is ROOM_RESCAN_S old, once the room is lit, the arm is
-        free and nobody has talked to it for a while."""
+    def room_watch(self, why):
+        """A look V took anyway, for the live correction of the room model (room_update).
+        Only a nudge: the worker looks again once the arm is still."""
+        try:
+            self.room_queue.put_nowait(why)
+        except queue.Full:
+            pass
+
+    def room3d_loop(self, deadline):
+        """Keeps the 3D model right. A full scan when there's none, or it's ROOM_RESCAN_S
+        old, once the room is lit, the arm is free and nobody's talked to it for a while.
+        Between scans, live corrections: after looks V takes for its own reasons, and a
+        look of its own when it's been still a while, each fixes the model where it looked."""
+        last_update = last_idle = 0.0
         while not self.stop.is_set() and time.time() < deadline:
-            time.sleep(ROOM_TICK_S)
             try:
-                meta = load_room_meta()
-                due = meta is None or time.time() - meta.get("ended", 0) > ROOM_RESCAN_S
+                why = self.room_queue.get(timeout=ROOM_TICK_S)
+            except queue.Empty:
+                why = None
+            try:
+                now, meta = time.time(), load_room_meta()
                 obs = getattr(self.senses, "last_obs", None)
                 lit = obs is not None and (obs.brightness or 0) >= ROOM_LIT
-                quiet = time.time() - self.social_at > ROOM_IDLE_S
-                ringing = self.wake_alarm().ringing_since is not None
-                if due and lit and quiet and not ringing and self.arm_free() \
-                        and not self.engine.held() and self.latest is not None:
+                calibrated = bool(meta and "elevation_offset" in meta)
+                free = (self.arm_free() and not self.engine.held() and not self.scanning
+                        and self.wake_alarm().ringing_since is None and self.latest is not None)
+                if ((not calibrated or now - meta.get("ended", 0) > ROOM_RESCAN_S) and lit
+                        and free and now - self.social_at > ROOM_IDLE_S):
                     scan_room(self, self.latest, "keeping the room model fresh")
+                    continue
+                if not calibrated or not lit or self.scanning:
+                    continue
+                if why is None and free and now - last_idle > ROOM_IDLE_LOOK_S \
+                        and now - self.social_at > 120:
+                    why, last_idle = "a look of its own", now
+                if why is None or now - last_update < ROOM_WATCH_EVERY_S:
+                    continue
+                if self.engine.busy() or self._vlm_lock.locked():
+                    continue
+                _settle(self.latest, timeout=SWEEP_SETTLE_S)
+                v = _stop_view(self, self.latest, body_mod.load(), self.snapshot())
+                got = room_update(self, v) if v is not None else None
+                last_update = time.time()
+                if got:
+                    log(f"room model corrected ({why}): saw {', '.join(got['seen'][:8]) or 'nothing new'}")
             except Exception as exc:
-                self.note(f"room loop: {exc!r}")
+                self.note(f"room model loop: {exc!r}")
 
     def answering_him(self, now=None):
         """He said or typed something to it in the last ANSWER_S: what it says now is
@@ -1389,6 +1421,7 @@ class Arm:
             # "there is no image attached" about the frame it was given (2026-11-01).
             text = self.vlm.ask("This photo is what my camera sees right now. "
                                 + question + " Answer in a sentence or two.", frame)
+        self.room_watch("it looked")
         return {"answer": text, "seconds": round(time.time() - t0, 2)}
 
     def _load_vlm(self):
@@ -4308,14 +4341,24 @@ for (let i = 0; i < n; i++) {           // body frame (z up, y left) -> three (y
 const g = new THREE.BufferGeometry();
 g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
 g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-scene.add(new THREE.Points(g, new THREE.PointsMaterial({size: 0.04, vertexColors: true})));
+scene.add(new THREE.Points(g, new THREE.PointsMaterial({size: 0.025, vertexColors: true})));
 const v = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshBasicMaterial({color: 0x33ccff}));
 scene.add(v); scene.add(new THREE.GridHelper(6, 12, 0x444444, 0x222222));
 cam.position.set(-2.5, 2.2, 2.5);
 const ctl = new OrbitControls(cam, ren.domElement); ctl.target.set(0.8, 0.4, 0); ctl.update();
 const tags = r.things.map(t => { const d = document.createElement("div"); d.className = "tag";
   d.textContent = t.label; document.getElementById("tags").appendChild(d);
+  if (t.shape) {                         // the thing's own upright box
+    const [sx, sy, sz] = t.shape.size, [cx, cy, cz] = t.shape.centre;
+    const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(sx, sz, sy)),
+      new THREE.LineBasicMaterial({color: 0xffd166}));
+    box.position.set(cx, cz, -cy); box.rotation.y = t.shape.yaw_deg * Math.PI / 180;
+    scene.add(box);
+    return [d, new THREE.Vector3(cx, cz + sz / 2 + 0.05, -cy)]; }
   return [d, new THREE.Vector3(t.where[0], t.where[2], -t.where[1])]; });
+if (r.scan && r.scan.mismatch_after !== undefined) meta.textContent +=
+  ` - views agree to ${(100 * (Math.exp(r.scan.mismatch_after) - 1)).toFixed(1)}% (was ` +
+  `${(100 * (Math.exp(r.scan.mismatch_before) - 1)).toFixed(1)}%)`;
 addEventListener("resize", () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix();
   ren.setSize(innerWidth, innerHeight); });
 (function frame() { requestAnimationFrame(frame); ren.render(scene, cam);
@@ -4326,12 +4369,19 @@ addEventListener("resize", () => { cam.aspect = innerWidth/innerHeight; cam.upda
 """
 ROOM_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "room3d")
 ROOM_SHAPE = "ATTENTIVE"         # shoulder and elbow held through a scan, from this pose
-ROOM_WRIST_ROWS = (-40.0, -15.0, 10.0, 35.0)   # tilt rows, from that pose's wrist
+ROOM_WRIST_ROWS = (-45.0, -25.0, -5.0, 15.0, 35.0)   # tilt rows, from that pose's wrist
+ROOM_STEP_FRACTION = 0.4         # of the picture's width between stops: lots of overlap
+ROOM_FOCAL_PX = 1302.0           # MEASURED 2026-11-06 at 1280 wide (a 6 deg wrist tilt moved
+                                 # the picture 141 px); [horizon]'s 48.6 deg said 1509
+DENSE = (320, 180)               # points placed from each look
+CARVE_MARGIN = 0.12              # a model point this far in front of what's seen is gone
+ROOM_WATCH_EVERY_S = 20.0        # live corrections at most this often
+ROOM_IDLE_LOOK_S = 600.0         # and a look of its own this often when it's still
 ROOM_RESCAN_S = 6 * 3600.0       # his things move: a fresh scan this often
 ROOM_IDLE_S = 600.0              # nobody talking to it this long before one starts
 ROOM_LIT = 45                    # the pictures need some light
 ROOM_TICK_S = 60.0
-DEPTH_MODEL = "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
+DEPTH_MODEL = "depth-anything/Depth-Anything-V2-Metric-Indoor-Base-hf"
 DEPTH_GPU_FREE = 700 * 1024 ** 2  # on the graphics card only with this much spare
 SURE_MARGIN = 2.0            # yes over no, in the model's scores, for "it's there"
 SWEEP_STEP_FRACTION = 0.55   # of the picture's width between stops, so they overlap
@@ -4990,17 +5040,84 @@ ROOM_ASK = ("This photo is what my camera sees right now. Find every object and 
 PEOPLE_WORDS = re.compile(r"\b(person|man|woman|boy|girl|people|face|human|child|kid)\b")
 
 
+def room_hfov():
+    return 2.0 * math.degrees(math.atan(640.0 / ROOM_FOCAL_PX))
+
+
+def _stop_view(arm, latest, model, joints, ask=True):
+    """At a still stop: the picture, its depth, the lens and look direction, and what
+    the vision model boxes in it. Everything the room model needs from one look."""
+    import cv2
+    import numpy as np
+    frame, _ = _frame(latest)
+    if frame is None:
+        return None
+    h, w = frame.shape[:2]
+    depth = arm.depth_of(frame)
+    boxes = []
+    if ask:
+        with arm._vlm_lock:
+            arm._load_vlm()
+            text = arm.vlm.ask(ROOM_ASK, frame, max_new_tokens=700)
+        boxes = [b for b in room3d_mod.parse_boxes(text, w, h)
+                 if not PEOPLE_WORDS.search(b["label"])]
+    gw, gh = room3d_mod.GRID
+    return {"joints": dict(joints), "lens": model.points(joints)["lens"],
+            "az": model.azimuth(joints), "el": aim_tilt_mod.elevation(model, joints),
+            "focal": ROOM_FOCAL_PX * w / 1280.0, "size": (w, h),
+            "depth": depth.astype(np.float16),
+            "small": cv2.resize(depth, (gw, gh), interpolation=cv2.INTER_AREA),
+            "colour": cv2.resize(frame, (DENSE[0], DENSE[1]), interpolation=cv2.INTER_AREA),
+            "boxes": boxes}
+
+
+def _place(arm, v, cal, scale):
+    """One look's points and things, with the scan's calibration and this look's depth
+    scale: (points, colours, [(label, centre, aim, shape points)])."""
+    import cv2
+    import numpy as np
+    de, gain = cal["elevation_offset"], cal["yaw_gain"]
+    az, el = v["az"] * gain, v["el"] + de
+    w, h = v["size"]
+    depth = v["depth"].astype(np.float32) * scale
+    dense = cv2.resize(depth, DENSE, interpolation=cv2.INTER_AREA)
+    ok = room3d_mod.steady(dense) & (dense > 0.15) & (dense < room3d_mod.MAX_DEPTH_M)
+    vv, uu = np.nonzero(ok)
+    f = v["focal"] * DENSE[0] / float(w)
+    pts = np.asarray(v["lens"])[None, :] + dense[vv, uu][:, None] * room3d_mod.rays(
+        az, el, f, DENSE[0], DENSE[1], uu + 0.5, vv + 0.5)
+    cols = v["colour"][vv, uu][:, ::-1]
+    things = []
+    okfull = room3d_mod.steady(depth)
+    view = getattr(arm.roommap, "view", None)
+    for b in v["boxes"]:
+        bp = room3d_mod.box_points(depth, v["lens"], az, el, v["focal"], b["box"], ok=okfull)
+        if len(bp) < 8:
+            continue
+        centre = [round(float(c), 3) for c in np.median(bp, axis=0)]
+        aim = dict(v["joints"])
+        if view is not None:
+            cx, cy = (b["box"][0] + b["box"][2]) / 2, (b["box"][1] + b["box"][3]) / 2
+            aim["base_yaw"], aim["wrist"] = view.recentre(
+                cx * view.width / w, cy * view.height / h, aim["base_yaw"], aim["wrist"])
+        things.append((b["label"], centre, {j: round(float(x), 1) for j, x in aim.items()}, bp))
+    return pts, cols, things
+
+
 def scan_room(arm, latest, why=""):
-    """Turn through the whole room and build its 3D model (perception/room3d.py): at
-    each still stop, the picture's depth becomes points and the vision model's boxes
-    become things, placed with the camera's own position from the body model. V works
-    quietly while it runs. Saved on the robot only: it's a picture of his room."""
+    """Turn through the whole room and build its 3D model (perception/room3d.py).
+    At each still stop: the picture's metric depth, and the vision model's boxes. Then
+    the camera's real tilt and each picture's depth scale are worked out from where the
+    overlapping pictures agree, and only then is anything placed: 60% accurate, he
+    said of the first version (2026-11-06), which trusted the body model's tilt and the
+    wrong focal length. Things become shapes from their own points. Quiet while it
+    runs. Saved on the robot only: it's a picture of his room."""
+    import numpy as np
     if not arm.survey_lock.acquire(blocking=False):
         return {"error": "the arm is busy with a survey or a scan"}
     arm.scanning = True
     started = time.time()
     start = arm.snapshot()
-    done, seen_at = 0, 0
     try:
         arm.note(f"room scan: starting ({why})")
         taught = load_taught() or {}
@@ -5010,11 +5127,10 @@ def scan_room(arm, latest, why=""):
         wrists = sorted({round(max(wlo, min(whi, base["wrist"] + d)), 1)
                          for d in ROOM_WRIST_ROWS})
         stops = room3d_mod.plan(arm.config.soft_limits("base_yaw"), wrists,
-                                _hfov(arm) * SWEEP_STEP_FRACTION)
+                                room_hfov() * ROOM_STEP_FRACTION)
         model = body_mod.load()
-        vox, things = room3d_mod.Voxels(), arm.room_things()
-        view = getattr(arm.roommap, "view", None)
-        for i, (yaw, wrist) in enumerate(stops):
+        views = []
+        for yaw, wrist in stops:
             if arm.engine.held():
                 arm.note("room scan: stopped by him")
                 break
@@ -5024,57 +5140,37 @@ def scan_room(arm, latest, why=""):
             if not arm.twin_allows(here, target):
                 continue
             arm.set_pose(target)
-            time.sleep(arrival_s(arm, here, margin=0.5))
+            time.sleep(arrival_s(arm, here, margin=0.6))
             _settle(latest, timeout=SWEEP_SETTLE_S)
-            frame, _ = _frame(latest)
-            if frame is None:
-                continue
-            h, w = frame.shape[:2]
-            focal = (view.focal * w / float(view.width)) if view is not None else \
-                (w / 2.0) / math.tan(math.radians(CAMERA_HFOV_DEG / 2.0))
-            joints = arm.snapshot()
-            lens = model.points(joints)["lens"]
-            az, el = model.azimuth(joints), aim_tilt_mod.elevation(model, joints)
-            depth = arm.depth_of(frame)
-            pts, cols = room3d_mod.backproject(depth, lens, az, el, focal, frame)
+            v = _stop_view(arm, latest, model, arm.snapshot())
+            if v is not None:
+                views.append(v)
+        if len(views) < 4:
+            arm.note(f"room scan: only {len(views)} views, kept the old model")
+            return {"error": "too few views"}
+        rviews = [room3d_mod.View(v["small"], v["lens"], v["az"], v["el"], v["focal"],
+                                  v["size"]) for v in views]
+        de, gain, scales, before, after = room3d_mod.calibrate(rviews, room_hfov())
+        cal = {"elevation_offset": de, "yaw_gain": gain, "focal_px": ROOM_FOCAL_PX,
+               "mismatch_before": round(before, 4), "mismatch_after": round(after, 4)}
+        vox, things = room3d_mod.Voxels(), room3d_mod.Things()
+        for v, sc in zip(views, scales):
+            pts, cols, found = _place(arm, v, cal, sc)
             vox.add(pts, cols)
-            with arm._vlm_lock:
-                arm._load_vlm()
-                text = arm.vlm.ask(ROOM_ASK, frame, max_new_tokens=600)
-            for b in room3d_mod.parse_boxes(text, w, h):
-                if PEOPLE_WORDS.search(b["label"]):
-                    continue                     # people aren't part of the room
-                where = room3d_mod.point_at(depth, lens, az, el, focal, b["box"])
-                if where is None:
-                    continue
-                cx, cy = (b["box"][0] + b["box"][2]) / 2, (b["box"][1] + b["box"][3]) / 2
-                aim = dict(joints)
-                if view is not None:
-                    ayaw, awrist = view.recentre(cx * view.width / w, cy * view.height / h,
-                                                 joints["base_yaw"], joints["wrist"])
-                    aim.update(base_yaw=ayaw, wrist=awrist)
-                things.seen(b["label"], where, {j: round(float(v), 1) for j, v in aim.items()})
-                seen_at += 1
-            done += 1
-        if done == len(stops):
-            things.finish_scan(started)
-        if done:
-            import numpy as np
-            os.makedirs(ROOM_DIR, exist_ok=True)
-            p, c = vox.arrays()
-            np.savez_compressed(os.path.join(ROOM_DIR, "points.npz"), points=p, colors=c)
-            with open(os.path.join(ROOM_DIR, "things.json"), "w", encoding="utf-8") as f:
-                json.dump(things.rows, f, indent=1)
-            meta = {"started": started, "ended": time.time(), "stops": len(stops),
-                    "done": done, "points": int(len(p)), "things": len(things.words(999)),
-                    "why": why}
-            with open(os.path.join(ROOM_DIR, "scan.json"), "w", encoding="utf-8") as f:
-                json.dump(meta, f, indent=1)
-            arm.note(f"room scan: {done}/{len(stops)} stops, {len(p)} points, "
-                     f"{meta['things']} things in {time.time() - started:.0f} s")
-            arm.bus.publish("room_scanned", {"things": things.words(25),
-                                             "stops": f"{done}/{len(stops)}"})
-        return {"done": done, "stops": len(stops), "sightings": seen_at}
+            for label, centre, aim, bp in found:
+                things.seen(label, centre, aim, points=bp)
+        p, c = vox.arrays()
+        save_room(p, c, things, dict(cal, started=started, ended=time.time(),
+                                     stops=len(stops), done=len(views), points=int(len(p)),
+                                     things=len(things.words(999)), why=why,
+                                     scale_range=[round(min(scales), 3), round(max(scales), 3)]))
+        arm.room_live = None                  # the updater reloads the fresh model
+        arm.note(f"room scan: {len(views)}/{len(stops)} stops, {len(p)} points, "
+                 f"{len(things.words(999))} things in {time.time() - started:.0f} s; tilt "
+                 f"{de:+.1f} deg, yaw x{gain:.3f}, mismatch {before:.3f} -> {after:.3f}")
+        arm.bus.publish("room_scanned", {"things": things.words(25),
+                                         "stops": f"{len(views)}/{len(stops)}"})
+        return {"done": len(views), "stops": len(stops), "calibration": cal}
     except Exception as exc:
         arm.note(f"room scan failed: {exc!r}")
         return {"error": repr(exc)}
@@ -5087,6 +5183,69 @@ def scan_room(arm, latest, why=""):
         finally:
             arm.scanning = False
             arm.survey_lock.release()
+
+
+def save_room(points, colours, things, meta):
+    import numpy as np
+    os.makedirs(ROOM_DIR, exist_ok=True)
+    np.savez_compressed(os.path.join(ROOM_DIR, "points.npz"), points=points, colors=colours)
+    with open(os.path.join(ROOM_DIR, "things.json"), "w", encoding="utf-8") as f:
+        json.dump(things.rows, f)
+    if meta is not None:
+        with open(os.path.join(ROOM_DIR, "scan.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=1)
+
+
+def room_update(arm, v):
+    """The live correction (he asked, 2026-11-06): a look V took for its own reasons,
+    with the scan's calibration, fixes the model where it looked. Things seen again
+    move to where they are now; things that should have been in view and weren't are
+    missed, and gone after two; the points in view are replaced, so a moved chair
+    doesn't leave a ghost. This look's depth scale comes from the model it agrees with."""
+    import numpy as np
+    meta = load_room_meta()
+    if not meta or "elevation_offset" not in meta:
+        return None
+    d = np.load(os.path.join(ROOM_DIR, "points.npz"))
+    old_p, old_c = d["points"].astype(np.float64), d["colors"]
+    things = arm.room_things()
+    cal = meta
+    w, h = v["size"]
+    rv = room3d_mod.View(v["small"], v["lens"], v["az"] * cal["yaw_gain"],
+                         v["el"] + cal["elevation_offset"], v["focal"], v["size"])
+    pu, pv, zf, inside = rv.project(old_p)
+    scale = 1.0
+    if inside.sum() > 200:
+        val, good = rv.depth_at(pu[inside], pv[inside])
+        if good.sum() > 200:
+            scale = float(np.clip(np.median(zf[inside][good] / val[good]),
+                                  *room3d_mod.SCALE_LIMIT))
+    pts, cols, found = _place(arm, v, cal, scale)
+    # Carve: model points in view now in front of what the camera sees are gone.
+    keep = np.ones(len(old_p), bool)
+    if inside.any():
+        val, good = rv.depth_at(pu[inside], pv[inside])
+        idx = np.nonzero(inside)[0]
+        freed = good & (zf[inside] < scale * val * (1.0 - CARVE_MARGIN))
+        keep[idx[freed]] = False
+    vox = room3d_mod.Voxels()
+    vox.add(old_p[keep], old_c[keep].astype(np.float64))
+    vox.add(pts, cols)
+    p, c = vox.arrays(min_count=1)
+    labels = []
+    for label, centre, aim, bp in found:
+        things.seen(label, centre, aim, points=bp)
+        labels.append(label)
+
+    def visible(where):
+        a, b, z, ins = rv.project(np.asarray([where], float))
+        if not ins[0]:
+            return False
+        val, good = rv.depth_at(a, b)
+        return bool(good[0] and z[0] <= scale * val[0] * 1.1)   # not hidden behind something
+    things.looked(visible, labels)
+    save_room(p, c, things, None)
+    return {"seen": labels, "scale": round(scale, 3), "points": int(len(p))}
 
 
 def room_json():
@@ -5104,7 +5263,7 @@ def room_json():
         things = []
     return {"points": [round(float(v), 3) for v in np.asarray(pts).ravel()],
             "colors": [int(v) for v in np.asarray(cols).ravel()],
-            "things": [{"label": r["label"], "where": r["where"],
+            "things": [{"label": r["label"], "where": r["where"], "shape": r.get("shape"),
                         "last_seen": r["last_seen"]} for r in things],
             "scan": load_room_meta()}
 
@@ -5264,6 +5423,8 @@ def search_for(arm, latest, thing):
         how = _found_here(arm, latest, thing, person, want, time.time())
         if how:
             arm.hold(LOOK_HOLD_S)
+            if hasattr(arm, "room_watch"):
+                arm.room_watch(f"found {thing}")
             return True, f"{how} at stop {i + 1} of {len(stops)}"
     here = arm.snapshot()
     if arm.twin_allows(here, start):
@@ -5459,6 +5620,7 @@ def find_object(arm, name, look=True, latest=None):
         if hit and hit.get("aim") and go_to_aim(arm, latest, hit["aim"]) \
                 and vlm_sure(arm, latest, name):
             log(f"find {name!r}: where the room model had it")
+            arm.room_watch(f"looked at the {name}")
             return {"say": f"There's your {name}.", "aim": None, "moved": True,
                     "in_view": True, "dark": False,
                     "known": [p.label for p, _ in arm.roommap.known()]}
@@ -6614,8 +6776,8 @@ def main():
                      name="attend", daemon=True).start()
     threading.Thread(target=arm.alarm_loop, args=(deadline,),
                      name="alarm", daemon=True).start()
-    threading.Thread(target=arm.room_loop, args=(deadline,),
-                     name="room", daemon=True).start()
+    threading.Thread(target=arm.room3d_loop, args=(deadline,),
+                     name="room3d", daemon=True).start()
     threading.Thread(target=arm.working_loop, args=(deadline,),
                      name="working", daemon=True).start()
     threading.Thread(target=arm.selfcheck_loop, args=(latest, deadline),
