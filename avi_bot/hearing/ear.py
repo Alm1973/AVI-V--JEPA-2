@@ -214,7 +214,10 @@ ECHO_WINDOW_S = 20.0
 def not_a_reply(text):
     """Noise Whisper turned into words: no reply to anything AVI said."""
     clean = " ".join(re.findall(r"[a-z']+", (text or "").lower()))
-    return bool(NOT_SPEECH.search(text or "") or clean in NOT_A_REPLY)
+    # "Shh", "Shhh!": what Whisper writes for a hiss or a fan. He's never said it to V,
+    # and taken as words it went quiet on him twice in one evening (2026-11-05).
+    return bool(NOT_SPEECH.search(text or "") or clean in NOT_A_REPLY
+                or re.fullmatch(r"(?:sh+ ?)+", clean))
 
 
 def echo_of(heard, said):

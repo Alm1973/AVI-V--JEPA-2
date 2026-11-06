@@ -516,7 +516,9 @@ class HearingMissesTest(unittest.TestCase):
                               ("yes", False), ("no", False), ("thanks", False),
                               ("sure", False), ("stop", False), ("okay", False),
                               ("go ahead", False), ("what are you watching", False),
-                              ("this video is great", True), ("", False)):
+                              ("this video is great", True), ("", False),
+                              ("Shhh!", True), ("shh", True), ("sh sh", True),
+                              ("shut up", False), ("show me", False)):
             self.assertEqual(ear_mod.not_a_reply(text), garbage, text)
 
     def test_an_um_after_a_bare_wake_keeps_the_command_window(self):

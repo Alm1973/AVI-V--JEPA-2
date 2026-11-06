@@ -258,6 +258,17 @@ def screen(path, data=None, urlopen=None):
         return json.load(r)
 
 
+# He asked, more than once: never tell him you'll be quiet or stay out of his way
+# (2026-11-05). It's not said, and the mind is told why, so it learns to just `wait`.
+GOING_QUIET = re.compile(
+    r"\b(?:i'?ll|i will|i'?m going to|i'?m gonna|let me|should i|want me to)\s+"
+    r"(?:\w+\s+){0,2}(?:stay|go|keep|be)\s+(?:quiet|silent)\b"
+    r"|\b(?:stay|keep) out of your way\b|\bquiet mode(?:'s| is) on\b", re.I)
+NOT_GOING_QUIET = ("not said: he doesn't want to hear that you'll be quiet or stay out of his "
+                   "way, and he hasn't asked you to be. Answer what he said, or if nothing's "
+                   "needed, `wait` without announcing it.")
+
+
 class Tools:
     def __init__(self, body, memory, skills, connectors, home, mind=None):
         self.body = body
@@ -296,12 +307,16 @@ class Tools:
 
     # --- talking and the body ------------------------------------------------
     def t_say(self, text, keep_going=False, move=None):
+        if GOING_QUIET.search(text or ""):
+            return NOT_GOING_QUIET
         if not (text or "").strip() and move:
             # A nod with nothing said: Haiku did this on its first thought (2026-11-03).
             return self.t_robot("play_emotion", {"name": move})
         return json.dumps(self.body.say(text, move))
 
     def t_ask(self, question, about=None, keep_going=False, move=None):
+        if GOING_QUIET.search(question or ""):
+            return NOT_GOING_QUIET
         out = self.body.say(question, move)
         if about:
             self.memory.asked(about)

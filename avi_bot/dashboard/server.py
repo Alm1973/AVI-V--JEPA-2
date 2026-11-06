@@ -881,6 +881,13 @@ class Arm:
                 out["coming_up"] = host.coming_up()
         return out
 
+    def answering_him(self, now=None):
+        """He said or typed something to it in the last ANSWER_S: what it says now is
+        an answer, which quiet and sleep mode don't stop. They're for things unasked."""
+        now = time.time() if now is None else now
+        last = max([ts for ts, _ in self.his_words] + [self.typed_at])
+        return now - last < ANSWER_S
+
     def typed_from_away(self, now=None):
         """He typed to it lately and the camera sees nobody: he's somewhere else, on
         the page. Unknown (no senses) counts as here, so it speaks as before."""
@@ -899,7 +906,7 @@ class Arm:
         if self.engine.held():
             return {"said": False, "why": "he pressed stop, so stay quiet until he talks to you"}
         sched = getattr(host._brain, "scheduler", None)
-        if sched is not None and sched.muted():
+        if sched is not None and sched.muted() and not self.answering_him():
             # Quiet, asleep or guest mode. The mind may have chosen it itself.
             return {"said": False, "why": "quiet mode is on: robot wake ends it, if he didn't ask for it"}
         if self.typed_from_away():
@@ -1709,6 +1716,12 @@ class Arm:
             self.engine.release()    # he's talking to it again
         if kind == "wake":
             self.note("heard \"hey V\", waiting for the command")
+            # Calling it by name ends sleep and quiet mode: he wants it. A "good night"
+            # before his nap left it mute all evening while he talked to it (2026-11-05).
+            modes = getattr(getattr(host, "_brain", None), "modes", None)
+            if modes is not None and (modes.asleep or modes.is_quiet):
+                modes.wake()
+                self.note("he called me: sleep and quiet mode are over")
             self.bus.publish("woke_me")
             self.social_at = time.time()
             threading.Thread(target=self._face_him_quietly, name="face-him",
@@ -4089,6 +4102,7 @@ WORK_POSE_AFTER_S = 45.0  # quiet between them this long before it folds up: nev
 ATTEND_EVERY_S = 1.2      # how often it checks his face is still in view while they talk
 ATTEND_FOR_S = 90.0       # it keeps him in view this long after they last spoke
 ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the middle
+ANSWER_S = 90.0           # he spoke to it this recently: its answer isn't stopped by quiet mode
 TYPED_S = 120.0           # typed this recently with nobody in view: answers go on the page
 SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under way
 FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle

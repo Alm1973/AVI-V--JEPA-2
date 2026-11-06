@@ -24,7 +24,7 @@ def arm_class(*names):
     picked = [n for n in arm.body if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in picked} == set(names), "missing from Arm"
     space = {"os": os, "time": time, "threading": threading, "ear_mod": ear_mod,
-             "SAY_WAIT_S": 0.3, "FACE_AGAIN_S": 3.0, "STAY_PUT_S": 600.0, "TYPED_S": 120.0,
+             "SAY_WAIT_S": 0.3, "FACE_AGAIN_S": 3.0, "STAY_PUT_S": 600.0, "TYPED_S": 120.0, "ANSWER_S": 90.0,
              "body_api_mod": B,
              "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
              "settings_mod": None}
@@ -243,9 +243,9 @@ if __name__ == "__main__":
 
 class SpeakingDoesntHoldTheMind(unittest.TestCase):
     def make(self, seconds):
-        Say = arm_class("body_say", "typed_from_away")
+        Say = arm_class("body_say", "typed_from_away", "answering_him")
         a = Say()
-        a.typed_at, a.senses = 0.0, None
+        a.typed_at, a.senses, a.his_words = 0.0, None, []
         spoken = []
 
         class Speaker:
@@ -273,6 +273,26 @@ class SpeakingDoesntHoldTheMind(unittest.TestCase):
         a, spoken = self.make(0.0)
         self.assertEqual(a.body_say("hi"), {"said": True})
         self.assertEqual(spoken, ["hi"])
+
+    def muted(self, a):
+        sched = type("Sched", (), {"muted": staticmethod(lambda: True)})()
+        a.brain_host._brain = type("Brain", (), {"scheduler": sched})()
+
+    def test_quiet_mode_doesnt_stop_an_answer_to_him(self):
+        # "Okay good night" before a nap put it to sleep, and that evening every answer
+        # to "you okay dude?" was stopped by sleep mode (2026-11-05).
+        a, spoken = self.make(0.0)
+        self.muted(a)
+        a.his_words = [(time.time() - 3, "you okay dude?")]
+        a.body_say("I'm fine")
+        self.assertEqual(spoken, ["I'm fine"])
+
+    def test_quiet_mode_still_stops_what_he_didnt_ask_for(self):
+        a, spoken = self.make(0.0)
+        self.muted(a)
+        a.his_words = [(time.time() - 600, "good night")]
+        self.assertFalse(a.body_say("by the way")["said"])
+        self.assertEqual(spoken, [])
 
     def room(self, a, present):
         a.senses = type("Loop", (), {"senses": type("S", (), {"present": present})()})()

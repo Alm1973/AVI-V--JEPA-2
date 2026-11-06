@@ -384,6 +384,16 @@ class Thinking(Base):
         m.tick()
         self.assertEqual(self.body.said, [])
 
+    def test_it_never_tells_him_it_will_stay_quiet(self):
+        # He never asked it to be quiet, and it kept telling him it would (2026-11-05).
+        for line in ("Okay, I hear you, I'll stay quiet.", "Good night, I'll go quiet now.",
+                     "I'll keep quiet until you need me.", "or should I stay quiet?",
+                     "Quiet mode's on, so I'll stay out of your way."):
+            self.assertEqual(tools_mod.GOING_QUIET.search(line) is not None, True, line)
+        for line in ("Is it quiet in there?", "You've been quiet today. All good?",
+                     "I'll keep it short.", "Want me to stay on this?"):
+            self.assertIsNone(tools_mod.GOING_QUIET.search(line), line)
+
     def test_it_does_not_say_it_twice(self):
         m = self.mind([_calls(("wait", {"minutes": 60}))])
         m.tick()
