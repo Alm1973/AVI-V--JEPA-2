@@ -61,14 +61,27 @@ class WhatsWhere(unittest.TestCase):
         self.assertEqual(len(t.rows), 1)
         self.assertEqual(t.find("bed")["n"], 2)
 
+    def test_once_isnt_enough_to_be_sure(self):
+        t = R.Things()
+        t.seen("chair", [1.0, 0.0, 0.0], {}, now=1.0)
+        t.seen("bed", [3.0, 0.0, 0.0], {}, now=1.0)
+        t.seen("bed", [3.1, 0.0, 0.0], {}, now=2.0)
+        self.assertEqual([r["label"] for r in t.sure()], ["bed"])
+        self.assertEqual(t.find("chair")["label"], "chair")     # still findable as a guess
+
+    def test_vague_labels_are_dropped(self):
+        text = '[{"label": "object", "bbox_2d": [0,0,9,9]}, {"label": "lamp", "bbox_2d": [0,0,9,9]}]'
+        self.assertEqual([b["label"] for b in R.parse_boxes(text, 100, 100)], ["lamp"])
+
     def test_things_move(self):
         # His things move: what a full scan didn't see again is gone from there,
         # and the newest place it was seen is where it is.
         t = R.Things()
         t.seen("guitar", [1.0, 0.0, 0.5], {}, now=10.0)
         t.seen("guitar", [0.0, 2.0, 0.5], {}, now=20.0)          # somewhere else now
+        t.seen("guitar", [0.0, 2.05, 0.5], {}, now=21.0)
         t.finish_scan(started=15.0)
-        self.assertEqual(t.find("guitar")["where"], [0.0, 2.0, 0.5])
+        self.assertEqual(t.find("guitar")["where"][1], 2.025)
         self.assertEqual([r["gone"] for r in t.rows], [True, False])
         self.assertEqual(len(t.words()), 1)
 

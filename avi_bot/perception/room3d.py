@@ -30,6 +30,9 @@ MAX_DEPTH_M = 6.0             # past this a small room has no walls: noise
 KEEP_SIGHTINGS = 6            # a place is the average of this many recent sightings
 SHAPE_POINTS = 600            # points kept for a thing's shape
 MISSES_GONE = 2               # looked at its place this often without it: it moved
+SURE_SIGHTINGS = 2            # seen this often before it's a thing in the room
+VAGUE = re.compile(r"^(object|objects|item|items|thing|things|furniture|piece of furniture|"
+                   r"stuff|unknown|something|structure|surface)$")
 SAME_THING_M = 1.0            # the same label this close: the same thing (a bed is 2 m long)
 WORDS = re.compile(r"[a-z]+")
 
@@ -306,6 +309,8 @@ def parse_boxes(text, width, height):
         if not isinstance(it, dict):
             continue
         label = " ".join(WORDS.findall(str(it.get("label") or "").lower()))[:40]
+        if VAGUE.match(label):
+            continue                      # "object", "furniture": nothing to find by
         b = it.get("bbox_2d") or it.get("bbox") or it.get("box")
         if not label or not isinstance(b, (list, tuple)) or len(b) != 4:
             continue
@@ -423,15 +428,20 @@ class Things:
             if r["last_seen"] < started:
                 r["gone"] = True
 
+    def sure(self):
+        """Things two looks agree on. The views overlap so much that anything real is
+        seen at least twice; once is how the vision model's mistakes look."""
+        return [r for r in self.rows if not r.get("gone") and r.get("n", 1) >= SURE_SIGHTINGS]
+
     def find(self, name):
-        """The most recent place `name` was seen, or None."""
+        """The most recent place `name` was seen, sure things first, or None."""
         hits = [r for r in self.rows if same_name(r["label"], name)]
-        here = [r for r in hits if not r.get("gone")] or hits
-        return max(here, key=lambda r: r["last_seen"]) if here else None
+        here = ([r for r in hits if not r.get("gone") and r.get("n", 1) >= SURE_SIGHTINGS]
+                or [r for r in hits if not r.get("gone")] or hits)
+        return max(here, key=lambda r: (r.get("n", 1), r["last_seen"])) if here else None
 
     def words(self, limit=40):
-        live = sorted((r for r in self.rows if not r.get("gone")),
-                      key=lambda r: -r["last_seen"])
+        live = sorted(self.sure(), key=lambda r: -r["last_seen"])
         return [f"{r['label']} at {r['where']}" for r in live[:limit]]
 
 

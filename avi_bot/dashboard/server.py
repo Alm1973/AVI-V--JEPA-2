@@ -5258,7 +5258,7 @@ def room_json():
         pts, cols = np.zeros((0, 3)), np.zeros((0, 3))
     try:
         with open(os.path.join(ROOM_DIR, "things.json"), encoding="utf-8") as f:
-            things = [r for r in json.load(f) if not r.get("gone")]
+            things = room3d_mod.Things(json.load(f)).sure()
     except (OSError, ValueError):
         things = []
     return {"points": [round(float(v), 3) for v in np.asarray(pts).ravel()],
