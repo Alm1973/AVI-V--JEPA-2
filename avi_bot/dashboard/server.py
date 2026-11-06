@@ -1449,6 +1449,13 @@ class Arm:
         vision model's lock, so the two never load at the same time."""
         import latent_log
         with self._vlm_lock:
+            if self.vlm is None:
+                # The vision model gets the card first. With V-JEPA there before it, the
+                # 4B's load took the whole body down (2026-11-06, 16:38).
+                try:
+                    self._load_vlm()
+                except Exception as exc:
+                    self.note(f"couldn't load the vision model first: {exc!r}")
             return latent_log.Encoder(
                 device=gpu_mod.jepa_device(self.vlm is not None))
 
