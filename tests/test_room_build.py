@@ -15,7 +15,7 @@ from avi_bot.perception import room3d as R
 
 HAVE = importlib.util.find_spec("cv2") is not None
 SRC = Path(__file__).resolve().parents[1] / "avi_bot" / "dashboard" / "server.py"
-NAMES = ("build_room", "_place", "save_room", "room_hfov", "room_json", "load_room_meta", "_finite", "_views_id", "archive_dots", "load_dot_sets")
+NAMES = ("build_room", "_place", "save_room", "room_hfov", "room_json", "load_room_meta", "_finite", "_views_id", "room_group", "archive_dots", "load_dot_sets")
 
 
 @unittest.skipUnless(HAVE, "needs cv2")
@@ -82,6 +82,18 @@ class Building(unittest.TestCase):
         with open(meta, "w", encoding="utf-8") as f:
             json.dump(m, f)
         json.loads(json.dumps(ns["room_json"](), allow_nan=False))     # a browser can read it
+
+    def test_a_live_look_finds_its_arm_shape(self):
+        """Scan shapes grew a third field, and the live corrections' lookup broke on it
+        every run for an hour (2026-11-07)."""
+        ns = dict(ROOM_SHAPES=(("A", (0.0,), True), ("B", (0.0,), False)),
+                  load_taught=lambda: {"A": {"shoulder": 30, "elbow": 130},
+                                       "B": {"shoulder": 84, "elbow": 95}},
+                  poses=type("P", (), {"POSES": {}}))
+        exec(compile(ast.Module(body=[n for n in ast.parse(SRC.read_text(encoding="utf-8")).body
+                                      if isinstance(n, ast.FunctionDef) and n.name == "room_group"],
+                                type_ignores=[]), str(SRC), "exec"), ns)
+        self.assertEqual(ns["room_group"]({"shoulder": 82, "elbow": 97}), 1)
 
 
 if __name__ == "__main__":

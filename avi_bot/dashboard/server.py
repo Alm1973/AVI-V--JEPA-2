@@ -5073,7 +5073,7 @@ def room_group(joints):
     """Which of the scan's arm shapes a pose is nearest, for its tilt correction."""
     taught = load_taught() or {}
     best, far = 0, float("inf")
-    for g, (name, _) in enumerate(ROOM_SHAPES):
+    for g, (name, *_) in enumerate(ROOM_SHAPES):
         shape = taught.get(name) or poses.POSES.get(name)
         if not shape:
             continue
