@@ -296,7 +296,8 @@ SEARCH_S = 180.0
 # "Sorry, my last few lines got cut off": over and over, about itself (he asked it to
 # stop, 2026-11-06). Asking him to repeat what HE said is still fine.
 OWN_LINES = re.compile(
-    r"\b(?:my|i)\b[^.?!]{0,40}\b(?:cut off|cutting off|cut myself off|got cut|garbled|glitch|tangled|jumbled|scrambled|mixed up|messed up|came out wrong)"
+    r"\b(?:my|i)\b[^.?!]{0,40}\b(?:cut off|cutting off|cut myself off|got cut|garbled|glitch|tangled|jumbled|scrambled|mixed up|messed up|came out wrong|muddled|rambl\w*|bouncing between)"
+    r"|\b(?:odd|weird|strange)\s+(?:messages?|remarks?|lines?|bits?)\b"
     r"|\b(?:last|earlier|few)\s+(?:few\s+)?(?:lines?|repl(?:y|ies))\b[^.?!]{0,30}"
     r"\b(?:cut|garbled|didn'?t fit|wrong)", re.I)
 NOT_ABOUT_YOUR_LINES = ("not said: don't talk about your own lines being cut off or garbled; "

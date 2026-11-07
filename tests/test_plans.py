@@ -156,8 +156,11 @@ class NotAboutItself(Base):
         m = self.mind()
         for line in ("Sorry, my last few lines got cut off.", "My lines came out garbled earlier.",
                      "Sorry about that last line, it didn't fit what you said.",
-                     "I cut myself off there.", "Sorry my last lines came out tangled."):
+                     "I cut myself off there.", "Sorry my last lines came out tangled.",
+                     "Sorry about the odd messages earlier, I got a bit muddled.",
+                     "Sorry, I've been rambling this morning.",
+                     "I've been bouncing between asleep and awake."):
             self.assertTrue(m.tools.run("say", {"text": line}).startswith("not said"), line)
         for line in ("You got cut off, could you say that again?", "I lost that, say it again?",
-                     "Your essay's last line is great."):
+                     "Your essay's last line is great.", "That's an odd one, what's it for?"):
             self.assertFalse(m.tools.run("say", {"text": line}).startswith("not said"), line)

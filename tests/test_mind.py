@@ -1074,6 +1074,15 @@ class SmallerThoughts(Base):
         old = {"kind": "reply", "ts": now, "detail": {"text": "hi"}}
         self.assertIn("He just said to you", m._his_words([old], [], now))
 
+    def test_its_troubles_stay_out_of_a_conversation_unless_he_asks(self):
+        trouble = [{"ts": BASE - 60, "what": "robot find_object", "args": "{}",
+                    "out": "failed: the vision model ran out of memory"}]
+        for words, shown in (("look up", False), ("you good?", True)):
+            self.setUp()
+            self.memory.put("troubles", trouble)
+            msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))], words)
+            self.assertEqual("What went wrong for you lately" in msgs[1]["content"], shown, words)
+
     def test_only_a_reply_is_thought_quickly(self):
         """He's waiting: no hidden reasoning first. Its own time keeps it."""
         for spoken, want in (("bye", [True]), (None, [False])):

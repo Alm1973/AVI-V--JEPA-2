@@ -90,6 +90,9 @@ INTRODUCED = re.compile(r"\b(I'?m|I am|my name is|name's|call me|called)\s+V\b",
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 SAT_DOWN_S = 45.0           # at his desk this long, face in view: settled, a good moment
 NEW_DAY_GAP_S = 3 * 3600.0  # not seen up and about this long, then a new date: his day starts
+ASKS_ABOUT_IT = re.compile(r"\b(you (good|ok|okay|alright|all right)|what'?s wrong|what happened|"
+                           r"anything (to share|you want|wrong)|how are you|are you (ok|okay|good)|"
+                           r"everything (ok|okay|good|alright|fine)|what'?s up with you|problem)", re.I)
 TROUBLE_S = 6 * 3600.0      # how far back it's shown what went wrong for it
 TROUBLE = re.compile(r"^(failed|it failed|error)|\berror\b|\"(found|looked|ok)\": false|"
                      r"couldn'?t|can'?t recognise|traceback|timed out", re.I)
@@ -424,7 +427,12 @@ class Mind:
         if plans:
             lines.append("Plans you made (`plan` done: id when done):\n" + "\n".join(
                 "- " + cut(p) for p in plans))
-        troubles = self.troubles(2 if talking else 5)
+        # While he talks, its own troubles only when he asks how it is: they were tacked
+        # onto four replies in a row one morning ("Also, my bed search keeps failing",
+        # 2026-11-06), and "sorry about the garbled lines" ran for an hour.
+        troubles = self.troubles(2 if talking else 5) if not talking or any(
+            ASKS_ABOUT_IT.search((e.get("detail") or {}).get("text") or "")
+            for e in words) else []
         if troubles:
             lines.append("What went wrong for you lately:\n" + "\n".join(
                 "- " + cut(t) for t in troubles))
