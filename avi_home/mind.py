@@ -820,7 +820,7 @@ class Mind:
                 break
             messages.append({"role": "assistant", "content": message.get("content") or "",
                              "tool_calls": calls})
-            spoke, tried = False, False
+            spoke, tried, failed = False, False, None
             for call in calls:
                 name = call["function"]["name"]
                 if name not in tools_mod.CORE_NAMES or name == "workshop":
@@ -833,6 +833,11 @@ class Mind:
                     out = "those arguments weren't valid JSON"
                 elif spoke and name in tools_mod.SPOKEN:
                     out = "not said: you just spoke, so give him a moment to react"
+                elif failed and name in tools_mod.SPOKEN:
+                    # Written in the same breath as the tool, before its answer: "Saved
+                    # it" can't be said over a save that failed (2026-11-07).
+                    out = (f"not said: {failed} didn't work, and that was written before "
+                           "you knew. Tell him what actually happened.")
                 elif name in tools_mod.SPOKEN and self.echoes_him(
                         args.get("text") or args.get("question")):
                     out = "not said: those are his own words. Answer him, don't repeat him."
@@ -845,6 +850,9 @@ class Mind:
                     out = self.tools.run(name, args)
                     self.log(f"  -> {str(out)[:120]}")
                     self.note_trouble(name, args, out)
+                    if name not in tools_mod.SPOKEN and name != "wait" and TROUBLE.search(
+                            str(out)[:400]):
+                        failed = name if name != "robot" else f"robot {args.get('name')}"
                     said_any = said_any or name in tools_mod.SPOKEN
                     if name in tools_mod.SPOKEN:
                         spoken.append(str(args.get("text") or args.get("question") or ""))

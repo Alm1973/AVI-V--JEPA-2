@@ -425,6 +425,21 @@ class Thinking(Base):
         self.assertEqual(self.body.said, ["one"])
         self.assertEqual(m.next_think, BASE + 420)
 
+    def test_a_claim_over_a_failed_tool_is_held_back(self):
+        """"Saved it" written in the same breath as a save that failed (2026-11-07)."""
+        m = self.mind([_calls(("robot", {"name": "nudge", "args": {"direction": "up"}}),
+                              ("say", {"text": "Done, looking up now."})),
+                       _calls(("say", {"text": "I couldn't move up, my arm is held."}))])
+        self.body.tool = lambda name, args=None: {"ok": False, "error": "the arm is held"}
+        m.tick()
+        self.assertEqual(self.body.said, ["I couldn't move up, my arm is held."])
+
+    def test_a_claim_over_a_tool_that_worked_is_said(self):
+        m = self.mind([_calls(("robot", {"name": "nudge", "args": {"direction": "up"}}),
+                              ("say", {"text": "Looking up."}))])
+        m.tick()
+        self.assertEqual(self.body.said, ["Looking up."])
+
     def test_it_does_not_parrot_him(self):
         m = self.mind([_calls(("wait", {"minutes": 60}))])
         m.tick()
