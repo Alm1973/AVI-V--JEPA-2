@@ -256,3 +256,15 @@ class Shapes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhotosForHim(unittest.TestCase):
+    """The photos he exports for another 3D tool: repeats and dark ones left out."""
+
+    def test_repeats_and_dark_photos_are_left_out(self):
+        rng = np.random.default_rng(3)
+        a = rng.uniform(40, 220, (36, 64))
+        b = rng.uniform(40, 220, (36, 64))
+        near_a = a + rng.normal(0, 2, a.shape)          # the same view, a little noise
+        dark = np.full((36, 64), 8.0)
+        self.assertEqual(R.distinct_photos([a, near_a, None, dark, b, a]), [0, 4])

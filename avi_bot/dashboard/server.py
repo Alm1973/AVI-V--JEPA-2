@@ -5129,6 +5129,7 @@ def _stop_view(arm, latest, model, joints, ask=True):
             "depth": depth.astype(np.float16),
             "small": cv2.resize(depth, (gw, gh), interpolation=cv2.INTER_AREA),
             "colour": cv2.resize(frame, (DENSE[0], DENSE[1]), interpolation=cv2.INTER_AREA),
+            "jpg": cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes(),
             "boxes": boxes}
 
 
@@ -5216,6 +5217,8 @@ def scan_room(arm, latest, why=""):
         if len(views) < 4:
             arm.note(f"room scan: only {len(views)} views, kept the old model")
             return {"error": "too few views"}
+        kept = save_photos(views)
+        arm.note(f"room scan: {kept} photos saved, repeats and dark ones left out")
         save_views(views)
         out = build_room(arm, views, why, started, len(stops))
         return out
@@ -5233,6 +5236,28 @@ def scan_room(arm, latest, why=""):
         finally:
             arm.scanning = False
             arm.survey_lock.release()
+
+
+def save_photos(views):
+    """Each stop's full picture, for him to hand to another 3D tool (2026-11-06: "export
+    all the photos ... cut out repeats"). A stop that looks like one already kept, or is
+    too dark to show anything, is left out. Takes the pictures out of the views, so
+    views.pkl stays small. Only the latest scan's photos are kept, on the robot."""
+    import shutil
+    import cv2
+    import numpy as np
+    folder = os.path.join(ROOM_DIR, "photos")
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, exist_ok=True)
+    jpgs = [v.pop("jpg", None) for v in views]
+    thumbs = [None if j is None else cv2.resize(cv2.imdecode(
+        np.frombuffer(j, np.uint8), cv2.IMREAD_GRAYSCALE), room3d_mod.PHOTO_THUMB,
+        interpolation=cv2.INTER_AREA) for j in jpgs]
+    keep = room3d_mod.distinct_photos(thumbs)
+    for n, k in enumerate(keep, 1):
+        with open(os.path.join(folder, f"room_{n:02d}.jpg"), "wb") as f:
+            f.write(jpgs[k])
+    return len(keep)
 
 
 def save_views(views):

@@ -617,3 +617,27 @@ def plan(yaw_range, wrists, step):
         row = yaws if i % 2 == 0 else yaws[::-1]
         out += [(y, round(w, 1)) for y in row]
     return out
+
+
+# --- photos for him -------------------------------------------------------------------
+PHOTO_THUMB = (64, 36)      # what two photos are compared at
+PHOTO_SAME = 6.0            # mean grey difference (0-255) under which two are repeats
+PHOTO_DARK = 25.0           # mean grey under which a photo shows nothing
+
+
+def distinct_photos(thumbs, same=PHOTO_SAME, dark=PHOTO_DARK):
+    """Indices of the photos worth keeping, in order: not dark, and not a repeat of one
+    already kept. Thumbs are small grey images; None is a missing photo."""
+    kept, out = [], []
+    for i, t in enumerate(thumbs):
+        if t is None:
+            continue
+        t = np.asarray(t, dtype=np.float32)
+        if t.mean() < dark:
+            continue
+        if any(np.abs(t - k).mean() < same for k in kept):
+            continue
+        kept.append(t)
+        out.append(i)
+    return out
+
