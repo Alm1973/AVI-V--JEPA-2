@@ -477,8 +477,11 @@ class Mind:
         if not talking or any(WAKE_TALK.search((e.get("detail") or {}).get("text") or "")
                               for e in words):
             wake = self.state.get("wake_alarm_next")
-            lines.append(f"His wake-up alarm next rings: {wake}." if wake
-                         else "His wake-up alarm isn't set to ring this week.")
+            lines.append((f"His wake-up alarm next rings: {wake}." if wake
+                          else "His wake-up alarm isn't set to ring this week.")
+                         # At 3 AM on a Saturday "wake me up at 7 tomorrow" went to Sunday.
+                         + (" Past midnight, before he's slept, his \"tomorrow\" is this "
+                            "morning." if talking else ""))
         alarms = self.alarms.words()
         if alarms:
             lines.append("Alarms set (each starts its skill as a job then): " + "; ".join(alarms))
