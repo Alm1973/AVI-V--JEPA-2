@@ -561,3 +561,25 @@ class FoldsUpToWork(unittest.TestCase):
         a.set_working("a plan of its own", True)
         a.working_loop(time.time() + 0.1)
         self.assertEqual(moves, [])
+
+
+class OverheardOrAsked(unittest.TestCase):
+    """At his desk everything he said reached V, and it answered his calls, videos and
+    half-sentences (2026-11-05/06). Requests and questions still count without its name."""
+
+    def test_requests_and_questions_are_for_it_and_fragments_are_not(self):
+        import re
+        from pathlib import Path
+        src = (Path(__file__).resolve().parents[1] / "avi_bot" / "dashboard" / "server.py").read_text(
+            encoding="utf-8")
+        i = src.index("ASKS = re.compile(")
+        j = src.index("re.I)", i) + 5
+        ns = {"re": re}
+        exec(src[i:j], ns)
+        for t in ("Look at my bed", "What time is it?", "Can you wake me up at 7?",
+                  "Go ahead and make a new doc", "Then save it as bed view",
+                  "No, I said look in my bed", "Is everything good?"):
+            self.assertTrue(ns["ASKS"].search(t), t)
+        for t in ("Blue skies", "Snip", "How was the trip?", "Jordan",
+                  "Hello everyone, welcome back to another video", "The bus was late again"):
+            self.assertFalse(ns["ASKS"].search(t), t)

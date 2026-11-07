@@ -1923,7 +1923,15 @@ class Arm:
             # short path below, and so does everything if the mind can't think.
             if kind == "command" and host is not None and host.speaker is not None:
                 host.speaker.chirp_later("curious")
-            self.bus.publish("reply", {"text": text})
+            # Whether he called it, or was answering it, or it only overheard him: at his
+            # desk everything he said reached it, and it answered his calls, his videos
+            # and half-sentences ("Snip?", "a question to someone else", 2026-11-05/06).
+            since_v = (round(time.time() - speaker.last_at, 1)
+                       if speaker is not None and getattr(speaker, "last_at", 0) else None)
+            self.bus.publish("reply", {"text": text,
+                                       "called": kind == "command" or bool(
+                                           NAMES_V.search(text) or ASKS.search(text)),
+                                       "since_v": since_v})
             # It turns to him and shows it heard while it thinks of an answer.
             threading.Thread(target=self._acknowledge, name="acknowledge",
                              daemon=True).start()
@@ -4328,6 +4336,14 @@ WORK_POSE_AFTER_S = 45.0  # quiet between them this long before it folds up: nev
 ATTEND_EVERY_S = 1.2      # how often it checks his face is still in view while they talk
 ATTEND_FOR_S = 90.0       # it keeps him in view this long after they last spoke
 ATTEND_DRIFT = 0.22       # share of the picture his face may drift from the middle
+NAMES_V = re.compile(r"\b(V|AVI|Vee)\b")    # said its name somewhere in the sentence
+# Worded as a request or a question: at his desk, that's for it even without its name.
+ASKS = re.compile(r"^\W*(please\s+|ok(ay)?,?\s+|so,?\s+|and\s+|now\s+|then\s+|no,?\s+i\s+said\s+)?"
+                  r"((can|could|would|will|do|did)"
+                  r"\s+you|look|turn|find|show|set|wake|tell|remind|play|stop|start|go\s+ahead|"
+                  r"come|face|search|check|read|add|make|save|open|send|put|move|nod|dance|"
+                  r"what('?s)?|when|where|who|why|how\s+(do|does|did|much|many|long|far|is|are)|"
+                  r"is\s+(it|there|my|everything|that|this)|are\s+(you|there)|keep|let'?s)\b", re.I)
 ON_A_CALL = re.compile(r"\b(on (a|the) (phone )?call|on call|on the phone|on facetime|"
                        r"in a (meeting|call))\b", re.I)
 CALL_MIN = 60.0              # saying he's on a call: only "hey V" for this long

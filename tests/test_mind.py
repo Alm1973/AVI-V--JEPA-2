@@ -1057,6 +1057,23 @@ class SmallerThoughts(Base):
         self.assertEqual(sorted(names), sorted(tools_mod.TALK_NAMES))
         self.assertNotIn("lesson", names)
 
+    def test_words_it_only_overheard_are_framed_as_overheard(self):
+        _ = self.thought([_calls(("wait", {"minutes": 5}))])
+        m = self.mind([])
+        now = BASE
+        heard = {"kind": "reply", "ts": now, "detail": {"text": "Snip", "called": False,
+                                                        "since_v": 900.0}}
+        text = m._his_words([heard], [], now)
+        self.assertIn("You heard him say", text)
+        self.assertNotIn("waiting for your answer", text)
+        called = {"kind": "reply", "ts": now, "detail": {"text": "look up", "called": True}}
+        self.assertIn("He just said to you", m._his_words([called], [], now))
+        answer = {"kind": "reply", "ts": now, "detail": {"text": "yeah", "called": False,
+                                                         "since_v": 8.0}}
+        self.assertIn("He just said to you", m._his_words([answer], [], now))
+        old = {"kind": "reply", "ts": now, "detail": {"text": "hi"}}
+        self.assertIn("He just said to you", m._his_words([old], [], now))
+
     def test_only_a_reply_is_thought_quickly(self):
         """He's waiting: no hidden reasoning first. Its own time keeps it."""
         for spoken, want in (("bye", [True]), (None, [False])):

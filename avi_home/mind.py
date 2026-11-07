@@ -489,6 +489,21 @@ class Mind:
         return ("Faces in view, and what you know about each (get to know anyone new, and "
                 "`remember` what they tell you as \"face_N ...\"):\n" + "\n".join(rows))
 
+    ANSWERING_S = 45.0          # his words this soon after it spoke are an answer
+
+    def _addressed(self, e, did, now):
+        """Did he speak to it: called it ("hey V", its name), answered it, or typed it?
+        Events from before the body said so count as spoken to it."""
+        d = e.get("detail") or {}
+        if "called" not in d or d.get("called") or d.get("typed"):
+            return True
+        since = d.get("since_v")
+        if since is not None and since < self.ANSWERING_S:
+            return True
+        ts = e.get("ts") or now
+        return any(a["kind"] in tools_mod.SPOKEN and 0 <= ts - a["ts"] < self.ANSWERING_S
+                   for a in did)
+
     def _his_words(self, words, did, now):
         """What he said to it. Words more than STALE_S old are given as old: he isn't
         waiting on them the way he is on something just said, and whether they still
@@ -503,6 +518,12 @@ class Mind:
                 + ". He may have moved on: decide whether it still matters before you answer."
                 + (" You told him at the time that you were out of thinking."
                    if self.told_at is not None and self.told_at >= old[0]["ts"] else ""))
+        if new and not any(self._addressed(e, did, now) for e in new):
+            out.append("You heard him say: " + " / ".join(
+                json.dumps((e.get("detail") or {}).get("text") or "") for e in new)
+                + " (not to you by name, and not an answer to you: a half-sentence or "
+                  "something for someone else, a call or a video, you let pass)")
+            return "\n".join(out)
         if new:
             line = ("He just said to you, oldest first: " if len(new) > 1
                     else "He just said to you: ") + " / ".join(
