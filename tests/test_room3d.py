@@ -149,6 +149,22 @@ class SelfCalibration(unittest.TestCase):
         self.assertLess(c["mismatch_after"], c["mismatch_before"])
 
 
+class HeightsThatDisagree(unittest.TestCase):
+    def test_a_second_height_the_body_model_has_wrong_is_noticed(self):
+        views = TwoHeights().views((10.0, 4.0), 1.0)
+        for v in views:
+            if v.group == 1:                 # its camera really points 8 degrees off
+                v.azimuth += 8.0
+        c = R.calibrate(views, hfov_deg=60.0)
+        self.assertFalse(R.heights_agree(c))
+
+    def test_the_metric_scale_stays_put_when_it_cant_be_seen(self):
+        views = SelfCalibration().views(0.0)
+        for k, v in enumerate(views):
+            v.group = k % 2                  # two "heights" at the same place
+        self.assertEqual(R.calibrate(views, hfov_deg=60.0)["metric"], 1.0)
+
+
 class TwoHeights(unittest.TestCase):
     """From two lens positions the depth model's metres can be checked: only the true
     scale makes the two heights' views agree."""

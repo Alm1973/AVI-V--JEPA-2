@@ -4412,8 +4412,10 @@ addEventListener("resize", () => { cam.aspect = innerWidth/innerHeight; cam.upda
 ROOM_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "room3d")
 ROOM_SHAPE = "ATTENTIVE"         # shoulder and elbow held through a scan, from this pose
 ROOM_WRIST_ROWS = (-45.0, -25.0, -5.0, 15.0, 35.0)   # tilt rows, from that pose's wrist
-ROOM_SHAPES = ((ROOM_SHAPE, ROOM_WRIST_ROWS),         # the two heights a scan looks from
-               ("OBSERVE", (-40.0, -15.0, 10.0)))
+# The heights a scan looks from. A second (OBSERVE, rows -40/-15/+10) was tried on
+# 2026-11-06: its views disagreed with the first by 36% against 19%, since the body
+# model has the camera wrong there, and it gave nothing. Add it back once that's fixed.
+ROOM_SHAPES = ((ROOM_SHAPE, ROOM_WRIST_ROWS),)
 ROOM_STEP_FRACTION = 0.4         # of the picture's width between stops: lots of overlap
 ROOM_FOCAL_PX = 1302.0           # MEASURED 2026-11-06 at 1280 wide (a 6 deg wrist tilt moved
                                  # the picture 141 px); [horizon]'s 48.6 deg said 1509
@@ -5254,13 +5256,24 @@ def build_room(arm, views, why, started=None, n_stops=None):
     rviews = [room3d_mod.View(v["small"], v["lens"], v["az"], v["el"], v["focal"],
                               v["size"], group=v.get("group", 0)) for v in views]
     calib = room3d_mod.calibrate(rviews, room_hfov())
+    dropped = 0
+    if not room3d_mod.heights_agree(calib):
+        # The second height's views don't fit the first: the body model has its camera
+        # wrong there. A model from the first height alone is better than a blurred one.
+        keep = [k for k, rv in enumerate(rviews) if rv.group == 0]
+        dropped = len(views) - len(keep)
+        arm.note(f"room scan: the second height disagrees ({calib['mismatch_cross']:.2f} vs "
+                 f"{calib['mismatch_within']:.2f}); building from the first alone")
+        views, rviews = [views[k] for k in keep], [rviews[k] for k in keep]
+        calib = room3d_mod.calibrate(rviews, room_hfov())
     scales, gain = calib["scales"], calib["yaw_gain"]
     before, after = calib["mismatch_before"], calib["mismatch_after"]
     cal = {"elevation_offset": calib["elevation_offset"], "yaw_gain": gain,
            "focal_px": ROOM_FOCAL_PX,
            "group_offsets": {str(g): round(o, 2) for g, o in calib["group_offsets"].items()},
            "metric": round(calib["metric"], 3),
-           "mismatch_before": round(before, 4), "mismatch_after": round(after, 4)}
+           "mismatch_before": round(before, 4), "mismatch_after": round(after, 4),
+           "dropped_views": dropped}
     vox, things = room3d_mod.Voxels(), room3d_mod.Things()
     for v, sc in zip(views, scales):
         pts, cols, _ = _place(arm, v, dict(cal, boxes=False), sc)

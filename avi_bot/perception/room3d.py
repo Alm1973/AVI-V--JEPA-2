@@ -27,6 +27,8 @@ EDGE_RATIO = 0.06             # depth changing faster than this across a sample:
 DE_RANGE = (-30.0, 30.0)      # how far off the body model's tilt may be, degrees
 SCALE_LIMIT = (0.75, 1.33)    # how far one picture's depth scale may be from the rest
 METRIC_RANGE = (0.7, 1.4)     # how far the depth model's metres may be from true ones
+METRIC_GAIN_NEEDED = 0.15     # a metric scale must cut the cross-height mismatch this much
+HEIGHTS_AGREE = 1.5           # cross-height mismatch this many times within-height is fine
 TSDF_VOXEL_M = 0.04           # surface detail
 TSDF_TRUNC_M = 0.12           # how far from a surface a voxel still counts as near it
 TSDF_MAX_W = 20.0             # a voxel's memory: new looks can still move it
@@ -309,16 +311,34 @@ def calibrate(views, hfov_deg, de_range=DE_RANGE):
     cross = [(i, j) for i, j in pairs if views[i].group != views[j].group]
     if len(groups) > 1 and cross:
         # Only between two lens positions does the scale show; between views from one
-        # place every scale agrees equally.
-        metric = float(min(np.arange(METRIC_RANGE[0], METRIC_RANGE[1] + 0.001, 0.02),
-                           key=lambda m: mismatch(views, cross, de, yaw_gain=gain, sample=1500,
-                                                  metric=m)))
+        # place every scale agrees equally. Kept only if it clearly helps and isn't
+        # pinned at the edge of the range: on this arm, 12 cm apart, it was noise that
+        # drifted to x1.40 and blew the room up (2026-11-06).
+        at_one = mismatch(views, cross, de, yaw_gain=gain, sample=1500)
+        found = float(min(np.arange(METRIC_RANGE[0], METRIC_RANGE[1] + 0.001, 0.02),
+                          key=lambda m: mismatch(views, cross, de, yaw_gain=gain, sample=1500,
+                                                 metric=m)))
+        edge = min(found - METRIC_RANGE[0], METRIC_RANGE[1] - found) < 0.05
+        if not edge and mismatch(views, cross, de, yaw_gain=gain, sample=1500,
+                                 metric=found) < at_one * (1 - METRIC_GAIN_NEEDED):
+            metric = found
     scales = depth_scales(views, pairs, de, gain, metric)
     after = mismatch(views, pairs, de, scales, gain, metric=metric)
+    within = [(i, j) for i, j in pairs if views[i].group == views[j].group]
     out.update(elevation_offset=float(np.mean(list(de.values()))), group_offsets=de,
                yaw_gain=gain, metric=metric, scales=[sc * metric for sc in scales],
-               mismatch_after=after)
+               mismatch_after=after,
+               mismatch_within=mismatch(views, within, de, scales, gain, metric=metric),
+               mismatch_cross=(mismatch(views, cross, de, scales, gain, metric=metric)
+                               if cross else None))
     return out
+
+
+def heights_agree(cal):
+    """Do the views from different arm heights agree about as well as views from one?
+    If not, the body model doesn't know the second height's camera well enough."""
+    cross, within = cal.get("mismatch_cross"), cal.get("mismatch_within")
+    return cross is None or (within and cross <= within * HEIGHTS_AGREE)
 
 
 # --- solid surfaces -------------------------------------------------------------------
