@@ -163,13 +163,18 @@ CORE = [s for s in SCHEMAS if s["function"]["name"] in CORE_NAMES]
 # While he's talking to it, a thought is sent fewer tools, said shorter: the same tools,
 # without the ones for its own time, and `wait` without its list of events. Every
 # thought is a slice of a small free allowance, and he's waiting.
-TALK_NAMES = ("say", "wait", "robot", "look", "remember", "workshop", "ask_claude", "plan")
+# google too: his Docs and mail were the commonest asks that went through workshop
+# first, a whole extra thought of waiting (2026-11-07).
+TALK_NAMES = ("say", "wait", "robot", "look", "remember", "workshop", "ask_claude", "plan",
+              "google")
 TALK_WORDS = {
     "say": "Say it out loud, or ask him. That ends this thought; keep_going to do more "
            "right away.",
     "wait": "Do nothing for now. Say when to think again.",
     "ask_claude": "A change he asks for to your own code: Claude makes, tests and installs it.",
     "plan": "Do or tell him something later: at a time, or when_he_sits_down.",
+    "google": "His Gmail, Drive, Calendar (read) and your own Docs. action: gmail_search, "
+              "gmail_read, drive_search, drive_read, calendar, me, doc_create, doc_append.",
     "workshop": "Open your other tools (shell, python, files, web, email, skills, goals) for "
                 "the rest of this thought.",
 }
@@ -183,7 +188,7 @@ def _talk(schema):
         props = {k: v for k, v in props.items() if k != "done"}   # done in its own time
     if f["name"] == "say":
         props = dict(props, move=dict(props["move"], description="an arm move to fit the words"))
-    if f["name"] in ("plan", "remember"):
+    if f["name"] in ("plan", "remember", "google"):
         # Their names say it; the descriptions are for its own time.
         props = {k: ({"type": v["type"], "description": "local YYYY-MM-DD HH:MM"} if k == "at"
                      else {"type": v["type"]}) for k, v in props.items()}

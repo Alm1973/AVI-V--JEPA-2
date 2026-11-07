@@ -1194,7 +1194,10 @@ class SmallerThoughts(Base):
 
     def test_a_first_step_for_a_reply_is_under_about_two_thousand_tokens(self):
         msgs, tools = self.thought([_calls(("wait", {"minutes": 5}))], "what are you up to?")
-        self.assertLess(self.size(msgs, tools), 2000)
+        # 2150 since the google tool joined replies (2026-11-07): its Docs and mail asks went
+        # through workshop first, a whole extra thought, and the tools and system prompt are
+        # cached, so these tokens cost little time.
+        self.assertLess(self.size(msgs, tools), 2150)
 
     def test_a_reply_costs_well_under_a_thought_in_its_own_time(self):
         talk = self.size(*self.thought([_calls(("wait", {"minutes": 5}))], "what are you up to?"))
