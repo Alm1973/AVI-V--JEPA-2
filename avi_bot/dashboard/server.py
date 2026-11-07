@@ -1335,7 +1335,7 @@ class Arm:
                 return {"ok": False, "error": "no faces yet"}
             out = loop.faces.merge(str(a.get("face") or ""), str(a.get("is") or ""))
             if "merged" in out:
-                loop.store.save("faces", loop.faces.saved())
+                loop.faces_changed = True          # the senses thread saves it
                 self.note(f"faces: {out['merged']} is {out['into']}, {out['looks']} looks now")
             return {"ok": "merged" in out, "data": out}
         if name == "alarm":

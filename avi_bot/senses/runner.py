@@ -327,6 +327,10 @@ class Loop:
             vec_due["face_blend"] = mono + VECTOR_EVERY["face_blend"]
 
     def _face_ids(self, eyes, frame, ts):
+        if getattr(self, "faces_changed", False):
+            # Merged from another thread (same_person); the store is this thread's.
+            self.faces_changed = False
+            self.store.save("faces", self.faces.saved())
         found = eyes.face_vectors(frame)
         ids = self.tracks.assign(ts, [box for box, _ in found])
         for track, (_, vec) in zip(ids, found):
