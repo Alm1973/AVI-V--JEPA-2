@@ -45,7 +45,7 @@ class DeskVLM:
         # bf16, as the weights are stored: asking for fp16 made the load hold both
         # copies at once, 17.5 GB of the MSI's 26 GB for half a minute (2026-11-07).
         self.model = AutoModelForImageTextToText.from_pretrained(
-            model_id, dtype=torch.bfloat16, device_map="auto",
+            model_id, dtype=torch.bfloat16, device_map={"": 0},
             quantization_config=BitsAndBytesConfig(
                 load_in_4bit=True, bnb_4bit_compute_dtype=torch.bfloat16,
                 bnb_4bit_quant_type="nf4"))
