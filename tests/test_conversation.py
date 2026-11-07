@@ -29,6 +29,8 @@ def arm_class(*names):
              "ON_A_CALL": __import__("re").compile(r"\b(on (a|the) (phone )?call|on call)\b",
                                                    __import__("re").I),
              "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
+             "NAMES_V": __import__("re").compile(r"\b(V|AVI|Vee)\b"),
+             "ASKS": __import__("re").compile(r"^\W*(look|what|can you)\b", __import__("re").I),
              "settings_mod": None, "wake_alarm_mod": __import__("avi_bot.wake_alarm",
                                                                 fromlist=["x"])}
     exec(compile(ast.Module(body=picked, type_ignores=[]), str(SRC), "exec"), space)

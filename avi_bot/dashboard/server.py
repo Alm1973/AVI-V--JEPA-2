@@ -987,7 +987,7 @@ class Arm:
                     continue
                 if not calibrated or not lit or self.scanning:
                     continue
-                if why is None and free and now - last_idle > ROOM_IDLE_LOOK_S \
+                if why is None and free and away and now - last_idle > ROOM_IDLE_LOOK_S \
                         and now - self.social_at > 120:
                     why, last_idle = "a look of its own", now
                 if why is None or now - last_update < ROOM_WATCH_EVERY_S:
@@ -1958,7 +1958,11 @@ class Arm:
             self.note(f"my own voice, not him: {text!r}")
             return
         self.hearing_commands += 1
-        self.last_heard_at = self.social_at = self.spoke_to_me_at = t0
+        self.last_heard_at = self.social_at = t0
+        if kind == "command" or NAMES_V.search(text) or ASKS.search(text):
+            # Only words for it lift his stop: "Let me." to himself set the arm looking
+            # around again an hour after "stop moving" (2026-11-07).
+            self.spoke_to_me_at = t0
         self.his_words.append((t0, text))
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
         alarm = self.wake_alarm() if hasattr(self, "wake_alarm") else None
