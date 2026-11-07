@@ -4411,14 +4411,21 @@ addEventListener("resize", () => { cam.aspect = innerWidth/innerHeight; cam.upda
 """
 ROOM_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "room3d")
 ROOM_SHAPE = "ATTENTIVE"         # shoulder and elbow held through a scan, from this pose
-# Tilt rows, from that pose's wrist. Every pass overlaps the last by at least 60%, his
-# ask (2026-11-06): the picture is 31 deg tall, so rows 11.4 deg apart (they were 20, 35%).
-ROOM_WRIST_ROWS = (-45.0, -33.6, -22.1, -10.7, 0.7, 12.1, 23.6, 35.0)
+# Tilt rows, from that pose's wrist. Every pass overlaps the last by 70-80%, his ask
+# (2026-11-06): the picture is 31 deg tall, so rows 8.9 deg apart (71%; they were 20).
+ROOM_WRIST_ROWS = (-45.0, -36.1, -27.2, -18.3, -9.4, -0.6, 8.3, 17.2, 26.1, 35.0)
+# A close-up pass over the desk from a second place: OBSERVE puts the lens 12 cm further
+# forward, looking down (his ask: "capture additional close-up passes"). Its views give
+# the photos a second viewpoint; the model keeps them only if they agree with the first
+# place (heights_agree), and the vision model isn't asked at them, to keep the scan short.
+# Not LOW: that sweeps the folded arm low across a cluttered desk.
+ROOM_CLOSE_SHAPE = "OBSERVE"
+ROOM_CLOSE_ROWS = (-60.0, -51.1, -42.2, -33.3, -24.4)
 # The heights a scan looks from. A second (OBSERVE, rows -40/-15/+10) was tried on
 # 2026-11-06: its views disagreed with the first by 36% against 19%, since the body
 # model has the camera wrong there, and it gave nothing. Add it back once that's fixed.
-ROOM_SHAPES = ((ROOM_SHAPE, ROOM_WRIST_ROWS),)
-ROOM_STEP_FRACTION = 0.4         # of the picture's width between stops: 60% overlap
+ROOM_SHAPES = ((ROOM_SHAPE, ROOM_WRIST_ROWS, True), (ROOM_CLOSE_SHAPE, ROOM_CLOSE_ROWS, False))
+ROOM_STEP_FRACTION = 0.3         # of the picture's width between stops: 70% overlap
 ROOM_FOCAL_PX = 1302.0           # MEASURED 2026-11-06 at 1280 wide (a 6 deg wrist tilt moved
                                  # the picture 141 px); [horizon]'s 48.6 deg said 1509
 DENSE = (320, 180)               # points placed from each look
@@ -5180,6 +5187,7 @@ def scan_room(arm, latest, why=""):
     wrong focal length. Things become shapes from their own points. Quiet while it
     runs. Saved on the robot only: it's a picture of his room."""
     import numpy as np
+    locked = None
     if not arm.survey_lock.acquire(blocking=False):
         return {"error": "the arm is busy with a survey or a scan"}
     arm.scanning = True
@@ -5192,15 +5200,16 @@ def scan_room(arm, latest, why=""):
         stops = []
         # Two heights: the second lens position, about 12 cm from the first, is what
         # lets the views check the depth model's metres (he chose this, 2026-11-06).
-        for group, (name, rows) in enumerate(ROOM_SHAPES):
+        for group, (name, rows, ask) in enumerate(ROOM_SHAPES):
             shape = taught.get(name) or poses.POSES.get(name) or start
             base = {j: float(shape[j]) for j in poses.JOINTS}
             wrists = sorted({round(max(wlo, min(whi, base["wrist"] + d)), 1) for d in rows})
-            stops += [(group, base, yaw, wrist) for yaw, wrist in room3d_mod.plan(
+            stops += [(group, base, yaw, wrist, ask) for yaw, wrist in room3d_mod.plan(
                 arm.config.soft_limits("base_yaw"), wrists, room_hfov() * ROOM_STEP_FRACTION)]
         model = body_mod.load()
         views = []
-        for group, base, yaw, wrist in stops:
+        locked = lock_camera(arm, latest, stops[len(stops) // 2] if stops else None)
+        for group, base, yaw, wrist, ask in stops:
             if arm.engine.held():
                 arm.note("room scan: stopped by him")
                 break
@@ -5212,10 +5221,12 @@ def scan_room(arm, latest, why=""):
             arm.set_pose(target)
             time.sleep(arrival_s(arm, here, margin=0.6))
             _settle(latest, timeout=SWEEP_SETTLE_S)
-            v = _stop_view(arm, latest, model, arm.snapshot())
+            v = _stop_view(arm, latest, model, arm.snapshot(), ask=ask)
             if v is not None:
                 v["group"] = group
                 views.append(v)
+        unlock_camera(arm, latest, locked)
+        locked = None
         if len(views) < 4:
             arm.note(f"room scan: only {len(views)} views, kept the old model")
             return {"error": "too few views"}
@@ -5230,6 +5241,8 @@ def scan_room(arm, latest, why=""):
         log(traceback.format_exc())
         return {"error": repr(exc)}
     finally:
+        if locked:
+            unlock_camera(arm, latest, locked)
         try:
             here = arm.snapshot()
             if arm.twin_allows(here, start):
@@ -5238,6 +5251,62 @@ def scan_room(arm, latest, why=""):
         finally:
             arm.scanning = False
             arm.survey_lock.release()
+
+
+# Locked for a scan, so every photo has the same exposure, focus and colour (his ask,
+# 2026-11-06: "lock camera focus and exposure"). DirectShow: 0 holds the current value,
+# 1 hands it back to the camera.
+CAMERA_LOCKS = (("exposure", "CAP_PROP_AUTO_EXPOSURE"), ("focus", "CAP_PROP_AUTOFOCUS"),
+                ("white balance", "CAP_PROP_AUTO_WB"))
+LOCK_BRIGHTNESS = (0.75, 1.33)   # a lock that changes the picture this much is undone
+
+
+def _brightness(latest):
+    frame, _ = _frame(latest)
+    return None if frame is None else float(frame.mean())
+
+
+def lock_camera(arm, latest, stop=None):
+    """Meter at a middle stop, then hold exposure, focus and white balance. Returns what
+    was locked, for unlock_camera. A camera that ignores it, or whose picture jumps when
+    locked, is left on auto: a scan of dark photos is worse than one of uneven ones."""
+    import cv2
+    if stop is not None:
+        group, base, yaw, wrist = stop[:4]
+        here, target = arm.snapshot(), dict(base, base_yaw=yaw, wrist=wrist)
+        if arm.twin_allows(here, target):
+            arm.set_pose(target)
+            time.sleep(arrival_s(arm, here, margin=0.6) + 1.5)    # auto settles here
+    before = _brightness(latest)
+
+    def hold(cap):
+        return {name: bool(cap.set(getattr(cv2, prop), 0)) for name, prop in CAMERA_LOCKS}
+
+    done = latest.on_camera(hold) if hasattr(latest, "on_camera") else None
+    if not isinstance(done, dict) or "error" in done or not any(done.values()):
+        arm.note(f"room scan: the camera can't lock ({done}); photos stay on auto")
+        return None
+    time.sleep(1.0)
+    after = _brightness(latest)
+    if before and after and not LOCK_BRIGHTNESS[0] <= after / before <= LOCK_BRIGHTNESS[1]:
+        unlock_camera(arm, latest, done)
+        arm.note(f"room scan: locking changed the picture ({before:.0f} -> {after:.0f}); "
+                 "photos stay on auto")
+        return None
+    arm.note("room scan: camera locked: " + ", ".join(k for k, v in done.items() if v))
+    return done
+
+
+def unlock_camera(arm, latest, locked):
+    import cv2
+    if not locked:
+        return
+
+    def free(cap):
+        return {name: bool(cap.set(getattr(cv2, prop), 1)) for name, prop in CAMERA_LOCKS
+                if locked.get(name)}
+
+    latest.on_camera(free)
 
 
 def save_photos(views):

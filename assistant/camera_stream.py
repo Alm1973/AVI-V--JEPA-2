@@ -54,6 +54,28 @@ class Latest:
         self.seq = 0
         self.lock = threading.Condition()
         self.stop = threading.Event()
+        self.requests = []
+
+    def on_camera(self, fn, timeout=3.0):
+        """Run fn(cap) on the grabber's own thread (DirectShow wants the device used from
+        the thread that opened it). Its result, or None if the camera didn't answer."""
+        box, done = {}, threading.Event()
+        with self.lock:
+            self.requests.append((fn, box, done))
+        if not done.wait(timeout):
+            return None
+        return box.get("out")
+
+    def run_requests(self, cap):
+        with self.lock:
+            todo, self.requests = self.requests, []
+        for fn, box, done in todo:
+            try:
+                box["out"] = fn(cap)
+            except Exception as exc:
+                box["out"] = {"error": repr(exc)}
+            finally:
+                done.set()
 
     def put(self, jpeg):
         with self.lock:
@@ -207,6 +229,8 @@ def grab_frames(cap, latest, args, deadline):
     last_frame = time.time()
     while not latest.stop.is_set() and time.time() < deadline:
         t0 = time.time()
+        if latest.requests:
+            latest.run_requests(cap)
         ok, frame = read_fresh(cap)
         if not ok or frame is None:
             if t0 - last_frame > NO_FRAMES_S:

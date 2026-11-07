@@ -271,7 +271,7 @@ class PhotosForHim(unittest.TestCase):
 
 
 class ScanOverlap(unittest.TestCase):
-    """His ask: every camera pass overlaps the last by at least 50-60%."""
+    """His ask: every camera pass overlaps the last by 70-80%."""
 
     def test_rows_and_stops_overlap_by_sixty_percent(self):
         import ast
@@ -280,13 +280,16 @@ class ScanOverlap(unittest.TestCase):
         values = {}
         for node in ast.parse(src.read_text(encoding="utf-8")).body:
             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and \
-                    node.targets[0].id in ("ROOM_WRIST_ROWS", "ROOM_STEP_FRACTION", "ROOM_FOCAL_PX"):
+                    node.targets[0].id in ("ROOM_WRIST_ROWS", "ROOM_STEP_FRACTION", "ROOM_FOCAL_PX",
+                                           "ROOM_CLOSE_ROWS"):
                 values[node.targets[0].id] = ast.literal_eval(node.value)
         rows = values["ROOM_WRIST_ROWS"]
+        close = values["ROOM_CLOSE_ROWS"]
         tall = 2 * math.degrees(math.atan(360.0 / values["ROOM_FOCAL_PX"]))
-        for a, b in zip(rows, rows[1:]):
-            self.assertGreaterEqual(1 - (b - a) / tall, 0.6)
-        self.assertGreaterEqual(1 - values["ROOM_STEP_FRACTION"], 0.6)
+        for line in (rows, close):
+            for a, b in zip(line, line[1:]):
+                self.assertGreaterEqual(1 - (b - a) / tall, 0.7)
+        self.assertGreaterEqual(1 - values["ROOM_STEP_FRACTION"], 0.7)
 
 
 class NearAgainstFar(unittest.TestCase):
