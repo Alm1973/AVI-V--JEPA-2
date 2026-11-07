@@ -331,3 +331,64 @@ class NearAgainstFar(unittest.TestCase):
         b = R.bend(d, [0.1, 0.0, 0.0])
         np.testing.assert_allclose(b[0, :2], d[0, :2] * math.exp(0.1), rtol=1e-6)
         np.testing.assert_allclose(b[0, 2:], d[0, 2:], rtol=1e-6)
+
+
+class RoomPlanes(unittest.TestCase):
+    """Walls, floor and ceiling as planes, their holes filled (torn walls, 2026-11-06)."""
+
+    def box_points(self, hole=True):
+        rng = np.random.default_rng(2)
+        pts = []
+        for axis, value in ((0, -1.0), (0, 4.0), (1, -2.5), (1, 2.5), (2, -0.8), (2, 1.7)):
+            q = rng.uniform([-1, -2.5, -0.8], [4, 2.5, 1.7], (6000, 3))
+            q[:, axis] = value + rng.normal(0, 0.03, len(q))
+            if hole and axis == 0 and value == 4.0:      # a 1 m hole in the far wall
+                q = q[~((np.abs(q[:, 1]) < 0.5) & (np.abs(q[:, 2] - 0.4) < 0.5))]
+            pts.append(q)
+        table = rng.uniform([1.5, -1.0, -0.05], [2.5, 0.0, -0.05], (3000, 3))
+        return np.concatenate(pts + [table])
+
+    def test_the_six_sides_are_found_and_the_table_is_not_a_floor(self):
+        planes = R.room_planes(self.box_points(), floor_z=-0.8, origin=(0, 0, 0.3))
+        kinds = sorted(p["kind"] for p in planes)
+        self.assertEqual(kinds, ["ceiling", "floor", "wall", "wall", "wall", "wall"])
+        floor = [p for p in planes if p["kind"] == "floor"][0]
+        self.assertAlmostEqual(-floor["d"], -0.8, delta=0.05)
+
+    def test_a_hole_in_a_wall_is_filled(self):
+        planes = R.room_planes(self.box_points(), floor_z=-0.8, origin=(0, 0, 0.3))
+        far = [p for p in planes if p["kind"] == "wall" and p["normal"][0] < -0.9][0]
+        self.assertTrue(R.plane_covers(far, [[4.0, 0.0, 0.4]])[0])
+        self.assertFalse(R.plane_covers(far, [[4.0, 6.0, 0.4]])[0])
+
+    def test_inside_the_room(self):
+        planes = R.room_planes(self.box_points(), floor_z=-0.8, origin=(0, 0, 0.3))
+        self.assertEqual(list(R.inside_room(planes, [[1, 0, 0], [6, 0, 0]])), [True, False])
+
+
+class TidyThings(unittest.TestCase):
+    def test_one_bed_seen_at_both_ends_is_one_bed_and_a_misread_goes(self):
+        t = R.Things()
+        rng = np.random.default_rng(0)
+        bed = rng.uniform([1, 1, -0.5], [3, 2.4, -0.1], (300, 3))
+        for _ in range(3):
+            t.seen("bed", [1.4, 1.7, -0.3], {}, points=bed[bed[:, 0] < 2])
+            t.seen("bed", [2.6, 1.7, -0.3], {}, points=bed[bed[:, 0] >= 2])
+        t.seen("doothbrush", [0.5, 0.2, 0.0], {})
+        t.seen("doothbrush", [0.5, 0.2, 0.0], {})
+        t.tidy(min_n=3)
+        self.assertEqual([r["label"] for r in t.rows], ["bed"])
+        self.assertEqual(t.rows[0]["n"], 6)
+
+
+class SmoothAndTruncation(unittest.TestCase):
+    def test_smoothing_keeps_a_flat_sheet_flat(self):
+        xs, ys = np.meshgrid(np.arange(5.0), np.arange(5.0))
+        v = np.c_[xs.ravel(), ys.ravel(), np.zeros(25)]
+        f = np.array([[r * 5 + c, r * 5 + c + 1, (r + 1) * 5 + c] for r in range(4) for c in range(4)])
+        out = R.smooth(v, f)
+        self.assertTrue(np.allclose(out[:, 2], 0.0))
+
+    def test_a_far_look_counts_for_less_than_a_near_one(self):
+        t = R.TSDF([-1, -1, -1], [5, 1, 1], voxel=0.1)
+        self.assertAlmostEqual(t.trunc / max(t.trunc, t.fraction * 4.0), 0.375, places=3)

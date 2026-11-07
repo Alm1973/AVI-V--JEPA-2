@@ -15,8 +15,8 @@ from avi_bot.perception import room3d as R
 
 HAVE = all(importlib.util.find_spec(m) for m in ("cv2", "skimage"))
 SRC = Path(__file__).resolve().parents[1] / "avi_bot" / "dashboard" / "server.py"
-NAMES = ("build_room", "_place", "save_room", "save_surfaces", "room_hfov", "mesh_bytes",
-         "room_json", "load_room_meta")
+NAMES = ("build_room", "_place", "save_room", "save_surfaces", "load_surfaces", "room_hfov",
+         "mesh_bytes", "room_json", "load_room_meta")
 
 
 @unittest.skipUnless(HAVE, "needs cv2 and scikit-image")
@@ -44,7 +44,8 @@ class Building(unittest.TestCase):
         room = tempfile.mkdtemp()
         notes = []
         ns = {"np": np, "math": math, "os": os, "json": json, "time": __import__("time"),
-              "room3d_mod": R, "DENSE": (320, 180), "ROOM_FOCAL_PX": 1302.0, "ROOM_DIR": room}
+              "room3d_mod": R, "DENSE": (320, 180), "ROOM_FOCAL_PX": 1302.0, "ROOM_DIR": room,
+              "ROOM_SURE_AFTER_SCAN": 3}
         exec(compile(ast.Module(body=fns, type_ignores=[]), str(SRC), "exec"), ns)
         arm = type("Arm", (), {})()
         arm.roommap = type("M", (), {"view": None})()
@@ -69,9 +70,13 @@ class Building(unittest.TestCase):
         self.assertIn("calibration", out, notes)
         for g, off in out["calibration"]["group_offsets"].items():
             self.assertAlmostEqual(off, 10.0, delta=1.5)        # the tilt error it was given
-        for name in ("points.npz", "things.json", "scan.json", "tsdf.npz", "mesh.npz"):
+        for name in ("points.npz", "things.json", "scan.json", "tsdf.npz", "tsdf_near.npz",
+                     "planes.pkl", "mesh.npz"):
             self.assertTrue(os.path.exists(os.path.join(room, name)), name)
         self.assertGreater(len(ns["mesh_bytes"]()), 1000)
+        tsdf, near, planes = ns["load_surfaces"]()
+        self.assertIsNotNone(near)
+        self.assertTrue(any(p["kind"] == "wall" for p in planes), [p["kind"] for p in planes])
         self.assertGreater(len(ns["room_json"]()["points"]), 1000)
 
 

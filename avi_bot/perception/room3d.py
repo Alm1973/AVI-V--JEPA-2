@@ -32,6 +32,26 @@ HEIGHTS_AGREE = 1.5           # cross-height mismatch this many times within-hei
 TSDF_VOXEL_M = 0.04           # surface detail
 TSDF_TRUNC_M = 0.12           # how far from a surface a voxel still counts as near it
 TSDF_MAX_W = 20.0             # a voxel's memory: new looks can still move it
+# Views still disagree by about 10% of the distance, 30-40 cm at a far wall, and a 12 cm
+# truncation left those walls torn with holes (2026-11-06). Past 1.5 m it grows with
+# distance; a far look also counts for less than a near one.
+TSDF_TRUNC_FRACTION = 0.08
+MESH_MIN_WEIGHT = 1.0         # one near look, or about three far ones
+# The space around V, in finer detail: 4 cm voxels made the desk a smear.
+NEAR_R_M = 1.1
+NEAR_Z_M = (-0.35, 0.7)
+NEAR_VOXEL_M = 0.015
+NEAR_TRUNC_M = 0.03
+# The room's own planes: walls, floor and ceiling, fitted and filled where views left
+# holes. Only planes with (almost) all of the room on one side: a closet's front isn't.
+PLANE_FIT_M = 0.12
+PLANE_MIN_SHARE = 0.03
+PLANE_MAX = 8
+PLANE_OUTSIDE = 0.03          # at most this share of the room may be behind a boundary
+PLANE_CELL_M = 0.10
+PLANE_HOLE_M2 = 2.0           # holes up to this size are filled
+PLANE_BAND_M = 0.15
+SMOOTH_ROUNDS = 4
 MAX_DEPTH_M = 6.0             # past this a small room has no walls: noise
 KEEP_SIGHTINGS = 6            # a place is the average of this many recent sightings
 SHAPE_POINTS = 600            # points kept for a thing's shape
@@ -465,13 +485,15 @@ class TSDF:
     every view saw it. Where that crosses zero is the surface. A view also clears what
     it sees through, so a moved chair's old surface fades out."""
 
-    def __init__(self, lo, hi, voxel=TSDF_VOXEL_M, trunc=TSDF_TRUNC_M):
+    def __init__(self, lo, hi, voxel=TSDF_VOXEL_M, trunc=TSDF_TRUNC_M,
+                 fraction=TSDF_TRUNC_FRACTION):
         self.lo = np.asarray(lo, float)
-        self.voxel, self.trunc = voxel, trunc
+        self.voxel, self.trunc, self.fraction = voxel, trunc, fraction
         self.shape = tuple(np.maximum(2, np.ceil((np.asarray(hi) - self.lo) / voxel).astype(int)))
         n = int(np.prod(self.shape))
         self.sdf = np.ones(n, np.float32)
         self.weight = np.zeros(n, np.float32)
+        self.cweight = np.zeros(n, np.float32)
         self.colour = np.zeros((n, 3), np.float32)
         idx = np.indices(self.shape).reshape(3, -1).T
         self.centres = (self.lo + (idx + 0.5) * voxel).astype(np.float32)
@@ -484,37 +506,66 @@ class TSDF:
         idx = np.nonzero(inside)[0]
         val, good = view.depth_at(pu[idx], pv[idx])
         idx, val, zf_in = idx[good], scale * val[good], zf[idx][good]
-        d = val - zf_in                                  # + in front of the surface
-        near = d > -self.trunc
-        idx, d = idx[near], np.minimum(1.0, d[near] / self.trunc)
+        pu_, pv_ = pu[idx], pv[idx]
+        trunc = np.maximum(self.trunc, self.fraction * val)
+        d = val - zf_in                                  # metres, + in front of the surface
+        near = d > -trunc
+        idx, d, trunc, pu_, pv_ = idx[near], d[near], trunc[near], pu_[near], pv_[near]
+        d = np.minimum(d, trunc)
+        wn = (self.trunc / trunc).astype(np.float32)     # a near look counts for more
         w_old = self.weight[idx]
-        self.sdf[idx] = (self.sdf[idx] * w_old + d) / (w_old + 1.0)
+        total = w_old + wn
+        self.sdf[idx] = (self.sdf[idx] * w_old + d * wn) / total
         if colours is not None:
             h, w = view.depth.shape
-            cu = np.clip((pu[idx] / w * colours.shape[1]).astype(int), 0, colours.shape[1] - 1)
-            cv_ = np.clip((pv[idx] / h * colours.shape[0]).astype(int), 0, colours.shape[0] - 1)
+            cu = np.clip((pu_ / w * colours.shape[1]).astype(int), 0, colours.shape[1] - 1)
+            cv_ = np.clip((pv_ / h * colours.shape[0]).astype(int), 0, colours.shape[0] - 1)
             c = colours[cv_, cu][:, ::-1].astype(np.float32)          # BGR -> RGB
-            self.colour[idx] = (self.colour[idx] * w_old[:, None] + c) / (w_old[:, None] + 1.0)
-        self.weight[idx] = np.minimum(w_old + 1.0, max_w)
+            # Colour from a look straight at the surface, not past it: in front of it only.
+            cw = wn * (np.abs(d) < trunc * 0.5)
+            cw_old = self.cweight[idx]
+            ok = cw > 0
+            self.colour[idx[ok]] = ((self.colour[idx[ok]] * cw_old[ok, None] + c[ok] * cw[ok, None])
+                                    / (cw_old[ok, None] + cw[ok, None]))
+            self.cweight[idx] = np.minimum(cw_old + cw, max_w)
+        self.weight[idx] = np.minimum(total, max_w)
 
-    def mesh(self, min_weight=2.0):
-        """(vertices, faces, colours) of the surfaces, or None if there aren't any."""
+    def mesh(self, min_weight=MESH_MIN_WEIGHT, planes=(), keep=None):
+        """(vertices, faces, colours) of the surfaces, or None if there aren't any.
+        `planes`: the room's walls, floor and ceiling (room_planes), laid over what the
+        views saw within PLANE_BAND_M of them, holes filled. `keep(points)`: which
+        triangles to keep, by their middles."""
         from skimage.measure import marching_cubes
-        sdf = self.sdf.reshape(self.shape)
-        seen = self.weight.reshape(self.shape) >= min_weight
+        sdf = self.sdf.copy()
+        seen = self.weight >= min_weight
+        colour = self.colour.copy()
+        for pl in planes or ():
+            dist = self.centres @ np.asarray(pl["normal"], np.float32) + np.float32(pl["d"])
+            band = np.nonzero(np.abs(dist) < PLANE_BAND_M)[0]
+            band = band[plane_covers(pl, self.centres[band])]
+            sdf[band] = dist[band]
+            fresh = band[~seen[band] | (self.cweight[band] <= 0)]
+            colour[fresh] = pl.get("colour", (200, 200, 200))
+            seen[band] = True
+        sdf, seen = sdf.reshape(self.shape), seen.reshape(self.shape)
         if not seen.any() or sdf[seen].min() > 0 or sdf[seen].max() < 0:
             return None
         vol = np.where(seen, sdf, 1.0)
         verts, faces, _, _ = marching_cubes(vol, level=0.0, mask=seen)
         cell = np.clip(np.floor(verts).astype(int), 0, np.array(self.shape) - 1)
         flat = np.ravel_multi_index(cell.T, self.shape)
-        cols = np.clip(self.colour[flat], 0, 255).astype(np.uint8)
-        return (self.lo + (verts + 0.5) * self.voxel).astype(np.float32), faces.astype(np.uint32), cols
+        cols = np.clip(colour[flat], 0, 255).astype(np.uint8)
+        verts = (self.lo + (verts + 0.5) * self.voxel).astype(np.float32)
+        if keep is not None and len(faces):
+            faces = faces[keep(verts[faces].mean(axis=1))]
+        return verts, faces.astype(np.uint32), cols
 
     def save(self, path):
         np.savez_compressed(path, lo=self.lo, voxel=self.voxel, trunc=self.trunc,
+                            fraction=self.fraction, metres=True,
                             shape=np.array(self.shape), sdf=self.sdf.astype(np.float16),
                             weight=self.weight.astype(np.float16),
+                            cweight=self.cweight.astype(np.float16),
                             colour=self.colour.astype(np.uint8))
 
     @classmethod
@@ -522,13 +573,181 @@ class TSDF:
         d = np.load(path)
         t = cls.__new__(cls)
         t.lo, t.voxel, t.trunc = d["lo"], float(d["voxel"]), float(d["trunc"])
+        t.fraction = float(d["fraction"]) if "fraction" in d else TSDF_TRUNC_FRACTION
         t.shape = tuple(int(v) for v in d["shape"])
         t.sdf = d["sdf"].astype(np.float32)
+        if "metres" not in d:                   # saved before: in units of the truncation
+            t.sdf *= t.trunc
         t.weight = d["weight"].astype(np.float32)
+        t.cweight = d["cweight"].astype(np.float32) if "cweight" in d else t.weight.copy()
         t.colour = d["colour"].astype(np.float32)
         idx = np.indices(t.shape).reshape(3, -1).T
         t.centres = (t.lo + (idx + 0.5) * t.voxel).astype(np.float32)
         return t
+
+
+def near_box(origin=(0.0, 0.0, 0.0)):
+    """The space around V that gets the fine surfaces: (lo, hi)."""
+    o = np.asarray(origin, float)
+    return (o + [-NEAR_R_M, -NEAR_R_M, NEAR_Z_M[0]], o + [NEAR_R_M, NEAR_R_M, NEAR_Z_M[1]])
+
+
+def in_box(points, box):
+    p = np.asarray(points)
+    return np.all((p >= box[0]) & (p <= box[1]), axis=1)
+
+
+# --- the room's planes ------------------------------------------------------------------
+def _plane_axes(n):
+    n = np.asarray(n, float)
+    a = np.array([0.0, 0.0, 1.0]) if abs(n[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    e1 = np.cross(n, a)
+    e1 /= np.linalg.norm(e1)
+    return e1, np.cross(n, e1)
+
+
+def _grow(mask, r):
+    out = mask.copy()
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            out |= np.roll(np.roll(mask, dy, 0), dx, 1)
+    return out
+
+
+def _shrink(mask, r):
+    return ~_grow(~mask, r)
+
+
+def _outline(uv, cell=PLANE_CELL_M, hole_m2=PLANE_HOLE_M2):
+    """Where on a plane its points are, as filled cells: (lo, grid)."""
+    from skimage.measure import label
+    lo = uv.min(axis=0) - 3 * cell
+    ij = np.floor((uv - lo) / cell).astype(int)
+    grid = np.zeros(tuple(ij.max(axis=0) + 4), bool)
+    grid[ij[:, 0], ij[:, 1]] = True
+    grid = _shrink(_grow(grid, 2), 2)                    # close gaps of up to 40 cm
+    holes = label(~grid, connectivity=1)
+    edge = set(np.unique(np.r_[holes[0], holes[-1], holes[:, 0], holes[:, -1]]))
+    sizes = np.bincount(holes.ravel())
+    small = [k for k in range(1, len(sizes))
+             if k not in edge and sizes[k] * cell * cell <= hole_m2]
+    if small:
+        grid |= np.isin(holes, small)
+    return lo, grid
+
+
+def plane_covers(pl, points):
+    """Which points lie over the plane's filled outline."""
+    p = np.asarray(points, float) - np.asarray(pl["origin"])
+    uv = np.c_[p @ np.asarray(pl["e1"]), p @ np.asarray(pl["e2"])]
+    ij = np.floor((uv - np.asarray(pl["lo"])) / pl["cell"]).astype(int)
+    grid = np.asarray(pl["grid"], bool)
+    ok = np.all((ij >= 0) & (ij < grid.shape), axis=1)
+    out = np.zeros(len(p), bool)
+    out[ok] = grid[ij[ok, 0], ij[ok, 1]]
+    return out
+
+
+def room_planes(points, colours=None, origin=(0.0, 0.0, 0.0), floor_z=None, seed=0,
+                iters=300):
+    """The room's walls, floor and ceiling as planes: found by RANSAC among the points,
+    upright or level only, each with (nearly) the whole room on its inside. Each has
+    its outline with holes filled, and its colour."""
+    rng = np.random.default_rng(seed)
+    p = np.asarray(points, float)
+    cols = None if colours is None else np.asarray(colours, float)
+    if len(p) > 60000:
+        pick = rng.choice(len(p), 60000, replace=False)
+        p = p[pick]
+        cols = None if cols is None else cols[pick]
+    o = np.asarray(origin, float)
+    left = np.arange(len(p))
+    out = []
+    while len(out) < PLANE_MAX and len(left) > 500:
+        q = p[left]
+        best = None
+        for _ in range(iters):
+            a, b, c = q[rng.choice(len(q), 3, replace=False)]
+            n = np.cross(b - a, c - a)
+            nn = np.linalg.norm(n)
+            if nn < 1e-9:
+                continue
+            n = n / nn
+            if not (abs(n[2]) > 0.97 or abs(n[2]) < 0.1):
+                continue
+            cnt = int(np.count_nonzero(np.abs(q @ n - n @ a) < PLANE_FIT_M))
+            if best is None or cnt > best[0]:
+                best = (cnt, n, a)
+        if best is None or best[0] < PLANE_MIN_SHARE * len(p):
+            break
+        _, n, a = best
+        on = np.abs(q @ n - n @ a) < PLANE_FIT_M
+        cen = q[on].mean(axis=0)
+        n = np.array([0.0, 0.0, 1.0]) if abs(n[2]) > 0.5 else np.array([n[0], n[1], 0.0])
+        n /= np.linalg.norm(n)
+        d = -float(n @ np.median(q[on], axis=0))
+        if n @ o + d < 0:
+            n, d = -n, -d                                  # + toward V: the room's inside
+        on = np.abs(q @ n + d) < PLANE_FIT_M
+        outside = float(np.mean(p @ n + d < -PLANE_FIT_M))
+        left_next = left[~on]
+        if outside <= PLANE_OUTSIDE and on.sum() >= PLANE_MIN_SHARE * len(p):
+            kind = "wall" if abs(n[2]) < 0.5 else ("floor" if n[2] > 0 else "ceiling")
+            if kind == "floor" and floor_z is not None and abs(-d - floor_z) > 0.25:
+                kind = None                                # a desk or a bed, not the floor
+            if kind:
+                e1, e2 = _plane_axes(n)
+                pts = q[on] - cen
+                lo, grid = _outline(np.c_[pts @ e1, pts @ e2])
+                colour = ([int(v) for v in np.median(cols[left[on]], axis=0)]
+                          if cols is not None else [200, 200, 200])
+                out.append({"kind": kind, "normal": n.tolist(), "d": d, "origin": cen.tolist(),
+                            "e1": e1.tolist(), "e2": e2.tolist(), "lo": lo.tolist(),
+                            "cell": PLANE_CELL_M, "grid": grid, "colour": colour,
+                            "points": int(on.sum())})
+        left = left_next
+    return out
+
+
+def inside_room(planes, points, margin=0.3):
+    """Which points are on the room's side of every wall, floor and ceiling."""
+    p = np.asarray(points, float)
+    ok = np.ones(len(p), bool)
+    for pl in planes:
+        ok &= p @ np.asarray(pl["normal"]) + pl["d"] > -margin
+    return ok
+
+
+def smooth(verts, faces, rounds=SMOOTH_ROUNDS, lam=0.5, mu=-0.53):
+    """Taubin smoothing: the voxel staircase rounded off without shrinking the room."""
+    v = np.asarray(verts, np.float64).copy()
+    f = np.asarray(faces, np.int64)
+    if not len(f):
+        return verts
+    a = np.r_[f[:, 0], f[:, 1], f[:, 2], f[:, 1], f[:, 2], f[:, 0]]
+    b = np.r_[f[:, 1], f[:, 2], f[:, 0], f[:, 0], f[:, 1], f[:, 2]]
+    deg = np.bincount(a, minlength=len(v)).astype(np.float64)
+    deg[deg == 0] = 1.0
+    for _ in range(rounds):
+        for k in (lam, mu):
+            s_ = np.zeros_like(v)
+            np.add.at(s_, a, v[b])
+            v += k * (s_ / deg[:, None] - v)
+    return v.astype(np.float32)
+
+
+def join_meshes(*meshes):
+    """Several (verts, faces, colours) as one."""
+    meshes = [m for m in meshes if m is not None and len(m[1])]
+    if not meshes:
+        return None
+    vs, fs, cs, at = [], [], [], 0
+    for v, f, c in meshes:
+        vs.append(v)
+        fs.append(f + at)
+        cs.append(c)
+        at += len(v)
+    return np.concatenate(vs), np.concatenate(fs).astype(np.uint32), np.concatenate(cs)
 
 
 def room_bounds(points, pad=0.3, most=(8.0, 8.0, 4.0)):
@@ -695,6 +914,48 @@ class Things:
             r["missed"] = r.get("missed", 0) + 1
             if r["missed"] >= MISSES_GONE:
                 r["gone"], r["gone_at"] = True, now
+
+    def tidy(self, planes=(), min_n=None):
+        """After a scan: one thing per real thing. The same name where the shapes touch,
+        or closer than half the bigger one's length (one bed seen at both ends is still
+        one bed), becomes one; a thing outside the room's walls goes; and a thing seen
+        fewer than `min_n` times goes (a misread like "doothbrush", 2026-11-06)."""
+        min_n = SURE_SIGHTINGS if min_n is None else min_n
+        rows = [r for r in self.rows if not r.get("gone")]
+        if planes:
+            ok = inside_room(planes, [r["where"] for r in rows]) if rows else []
+            rows = [r for r, k in zip(rows, ok) if k]
+
+        def reach(r):
+            size = (r.get("shape") or {}).get("size") or [0, 0, 0]
+            return max(size[:2]) / 2.0
+
+        merged = True
+        while merged:
+            merged = False
+            for i, a in enumerate(rows):
+                for b in rows[i + 1:]:
+                    if same_name(a["label"], b["label"]) and _dist(a["where"], b["where"]) < max(
+                            SAME_THING_M, reach(a) + reach(b)):
+                        na, nb = a.get("n", 1), b.get("n", 1)
+                        a["where"] = [round((x * na + y * nb) / (na + nb), 3)
+                                      for x, y in zip(a["where"], b["where"])]
+                        a["n"] = na + nb
+                        a["last_seen"] = max(a["last_seen"], b["last_seen"])
+                        if na < nb:
+                            a["label"], a["aim"] = b["label"], b["aim"]
+                        pts = [x for x in (a.get("points"), b.get("points")) if x]
+                        if pts:
+                            both = np.concatenate([np.asarray(x) for x in pts])
+                            keep = np.random.default_rng(0).permutation(len(both))[:SHAPE_POINTS]
+                            a["points"] = np.round(both[keep], 3).tolist()
+                            a["shape"] = shape_of(both)
+                        rows.remove(b)
+                        merged = True
+                        break
+                if merged:
+                    break
+        self.rows = [r for r in rows if r.get("n", 1) >= min_n]
 
     def finish_scan(self, started):
         """Things this scan should have seen again but didn't have moved: gone from there."""

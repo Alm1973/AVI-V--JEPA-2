@@ -4436,6 +4436,7 @@ ROOM_RESCAN_S = 6 * 3600.0       # his things move: a fresh scan this often
 ROOM_IDLE_S = 600.0              # nobody talking to it this long before one starts
 ROOM_LIT = 45                    # the pictures need some light
 ROOM_TICK_S = 60.0
+ROOM_SURE_AFTER_SCAN = 3          # sightings a thing needs to stay after a full scan
 DEPTH_MODEL = "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"  # Base ran Windows out of memory (2026-11-06)
 DEPTH_GPU_FREE = 700 * 1024 ** 2  # on the graphics card only with this much spare
 SURE_MARGIN = 2.0            # yes over no, in the model's scores, for "it's there"
@@ -5386,9 +5387,17 @@ def build_room(arm, views, why, started=None, n_stops=None):
             things.seen(label, centre, aim, points=bp)
     lo, hi = room3d_mod.room_bounds(points)
     tsdf = room3d_mod.TSDF(lo, hi)
+    nb = room3d_mod.near_box()
+    near = room3d_mod.TSDF(nb[0], nb[1], voxel=room3d_mod.NEAR_VOXEL_M,
+                           trunc=room3d_mod.NEAR_TRUNC_M)
     for v, bv in zip(views, bviews):
         tsdf.integrate(bv, calib["group_offsets"], 1.0, gain, colours=v["colour"])
-    save_surfaces(tsdf)
+        near.integrate(bv, calib["group_offsets"], 1.0, gain, colours=v["colour"])
+    planes = room3d_mod.room_planes(points, colours, origin=(0.0, 0.0, 0.25),
+                                    floor_z=cal["floor_z"])
+    cal["planes"] = [f"{pl['kind']} ({pl['points']} points)" for pl in planes]
+    things.tidy(planes, ROOM_SURE_AFTER_SCAN)
+    save_surfaces(tsdf, near, planes)
     save_room(points, colours, things, dict(
         cal, started=started, ended=time.time(), stops=n_stops or len(views),
         done=len(views), points=int(len(points)), things=len(things.words(999)), why=why,
@@ -5404,14 +5413,45 @@ def build_room(arm, views, why, started=None, n_stops=None):
     return {"done": len(views), "calibration": cal}
 
 
-def save_surfaces(tsdf):
-    """The surfaces' volume, for live updates, and their mesh, for the page."""
+def load_surfaces():
+    """(main volume, fine volume around V or None, planes), or None before any scan."""
+    import pickle
+    try:
+        tsdf = room3d_mod.TSDF.load(os.path.join(ROOM_DIR, "tsdf.npz"))
+    except (OSError, ValueError, KeyError):
+        return None
+    try:
+        near = room3d_mod.TSDF.load(os.path.join(ROOM_DIR, "tsdf_near.npz"))
+    except (OSError, ValueError, KeyError):
+        near = None
+    try:
+        with open(os.path.join(ROOM_DIR, "planes.pkl"), "rb") as f:
+            planes = pickle.load(f)
+    except (OSError, ValueError, EOFError, pickle.UnpicklingError):
+        planes = []
+    return tsdf, near, planes
+
+
+def save_surfaces(tsdf, near=None, planes=()):
+    """The surfaces' volumes, for live updates, and one mesh for the page: the room in
+    4 cm voxels, the space around V in 1.5 cm, walls, floor and ceiling laid flat and
+    their holes filled, then smoothed."""
+    import pickle
     import numpy as np
     os.makedirs(ROOM_DIR, exist_ok=True)
     tsdf.save(os.path.join(ROOM_DIR, "tsdf.npz"))
-    m = tsdf.mesh()
+    if near is not None:
+        near.save(os.path.join(ROOM_DIR, "tsdf_near.npz"))
+    with open(os.path.join(ROOM_DIR, "planes.pkl"), "wb") as f:
+        pickle.dump(list(planes or ()), f, protocol=4)
+    box = (near.lo, near.lo + np.asarray(near.shape) * near.voxel) if near is not None else None
+    main = tsdf.mesh(planes=planes, keep=(lambda c: ~room3d_mod.in_box(c, box)) if box else None)
+    fine = (near.mesh(planes=planes, keep=lambda c: room3d_mod.in_box(c, box))
+            if near is not None else None)
+    m = room3d_mod.join_meshes(main, fine)
     if m is not None:
         verts, faces, cols = m
+        verts = room3d_mod.smooth(verts, faces)
         np.savez_compressed(os.path.join(ROOM_DIR, "mesh.npz"), verts=verts, faces=faces,
                             colors=cols)
 
@@ -5490,15 +5530,17 @@ def room_update(arm, v):
         return bool(good[0] and z[0] <= scale * val[0] * 1.1)   # not hidden behind something
     things.looked(visible, labels)
     save_room(p, c, things, None)
-    tpath = os.path.join(ROOM_DIR, "tsdf.npz")
-    if os.path.exists(tpath):
-        tsdf = room3d_mod.TSDF.load(tpath)
+    surfaces = load_surfaces()
+    if surfaces is not None:
+        tsdf, near, planes = surfaces
         groups = {int(k): float(x) for k, x in (cal.get("group_offsets") or {}).items()}
         rv_raw = room3d_mod.View(v["small"], v["lens"], v["az"], v["el"], v["focal"],
                                  v["size"], group=int(v.get("group", 0)))
-        tsdf.integrate(rv_raw, groups or cal["elevation_offset"], scale, cal["yaw_gain"],
-                       colours=v["colour"])
-        save_surfaces(tsdf)
+        for vol in (tsdf, near):
+            if vol is not None:
+                vol.integrate(rv_raw, groups or cal["elevation_offset"], scale,
+                              cal["yaw_gain"], colours=v["colour"])
+        save_surfaces(tsdf, near, planes)
     return {"seen": labels, "scale": round(scale, 3), "points": int(len(p))}
 
 
