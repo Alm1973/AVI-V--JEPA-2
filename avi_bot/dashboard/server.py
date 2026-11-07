@@ -3522,6 +3522,11 @@ def make_handler(st):
                 self._json(settings_mod.load(path))
             elif self.path == "/room_scan":
                 self._json(arm.start_room_scan("asked from the page"))
+            elif self.path == "/room_rebuild":
+                threading.Thread(target=lambda: arm.note(str(build_room(
+                    arm, load_views(), "rebuilt from the last scan's views"))[:200]),
+                    name="room-rebuild", daemon=True).start()
+                self._json({"rebuilding": True})
             elif self.path == "/resume":
                 arm.engine.release()
                 self._json({"held_s": 0})
@@ -5209,44 +5214,13 @@ def scan_room(arm, latest, why=""):
         if len(views) < 4:
             arm.note(f"room scan: only {len(views)} views, kept the old model")
             return {"error": "too few views"}
-        rviews = [room3d_mod.View(v["small"], v["lens"], v["az"], v["el"], v["focal"],
-                                  v["size"], group=v["group"]) for v in views]
-        c = room3d_mod.calibrate(rviews, room_hfov())
-        de, gain, scales = c["elevation_offset"], c["yaw_gain"], c["scales"]
-        before, after = c["mismatch_before"], c["mismatch_after"]
-        cal = {"elevation_offset": de, "yaw_gain": gain, "focal_px": ROOM_FOCAL_PX,
-               "group_offsets": {str(g): round(o, 2) for g, o in c["group_offsets"].items()},
-               "metric": round(c["metric"], 3),
-               "mismatch_before": round(before, 4), "mismatch_after": round(after, 4)}
-        vox, things = room3d_mod.Voxels(), room3d_mod.Things()
-        for v, sc in zip(views, scales):
-            pts, cols, _ = _place(arm, v, dict(cal, boxes=False), sc)
-            vox.add(pts, cols)
-        p, c = vox.arrays()
-        cal["floor_z"] = room3d_mod.floor_height(p)
-        for v, sc in zip(views, scales):
-            for label, centre, aim, bp in _place(arm, v, cal, sc, cal["floor_z"])[2]:
-                things.seen(label, centre, aim, points=bp)
-        # Solid surfaces from all the views at once (perception/room3d.py TSDF).
-        lo, hi = room3d_mod.room_bounds(p)
-        tsdf = room3d_mod.TSDF(lo, hi)
-        for v, rv, sc in zip(views, rviews, scales):
-            tsdf.integrate(rv, c["group_offsets"], sc, gain, colours=v["colour"])
-        save_surfaces(tsdf)
-        save_room(p, c, things, dict(cal, started=started, ended=time.time(),
-                                     stops=len(stops), done=len(views), points=int(len(p)),
-                                     things=len(things.words(999)), why=why,
-                                     scale_range=[round(min(scales), 3), round(max(scales), 3)]))
-        arm.room_live = None                  # the updater reloads the fresh model
-        arm.note(f"room scan: {len(views)}/{len(stops)} stops, {len(p)} points, "
-                 f"{len(things.words(999))} things in {time.time() - started:.0f} s; tilt "
-                 f"{cal['group_offsets']} deg, yaw x{gain:.3f}, metres x{c['metric']:.2f}, "
-                 f"mismatch {before:.3f} -> {after:.3f}")
-        arm.bus.publish("room_scanned", {"things": things.words(25),
-                                         "stops": f"{len(views)}/{len(stops)}"})
-        return {"done": len(views), "stops": len(stops), "calibration": cal}
+        save_views(views)
+        out = build_room(arm, views, why, started, len(stops))
+        return out
     except Exception as exc:
+        import traceback
         arm.note(f"room scan failed: {exc!r}")
+        log(traceback.format_exc())
         return {"error": repr(exc)}
     finally:
         try:
@@ -5257,6 +5231,62 @@ def scan_room(arm, latest, why=""):
         finally:
             arm.scanning = False
             arm.survey_lock.release()
+
+
+def save_views(views):
+    """What a scan captured, so the model can be rebuilt without moving the arm again."""
+    import pickle
+    os.makedirs(ROOM_DIR, exist_ok=True)
+    with open(os.path.join(ROOM_DIR, "views.pkl"), "wb") as f:
+        pickle.dump(views, f, protocol=4)
+
+
+def load_views():
+    import pickle
+    with open(os.path.join(ROOM_DIR, "views.pkl"), "rb") as f:
+        return pickle.load(f)
+
+
+def build_room(arm, views, why, started=None, n_stops=None):
+    """From a scan's views to the model: calibrate, place points and things, fuse
+    surfaces, save. Separate from the capture so a fix can be rebuilt from the same views."""
+    started = time.time() if started is None else started
+    rviews = [room3d_mod.View(v["small"], v["lens"], v["az"], v["el"], v["focal"],
+                              v["size"], group=v.get("group", 0)) for v in views]
+    calib = room3d_mod.calibrate(rviews, room_hfov())
+    scales, gain = calib["scales"], calib["yaw_gain"]
+    before, after = calib["mismatch_before"], calib["mismatch_after"]
+    cal = {"elevation_offset": calib["elevation_offset"], "yaw_gain": gain,
+           "focal_px": ROOM_FOCAL_PX,
+           "group_offsets": {str(g): round(o, 2) for g, o in calib["group_offsets"].items()},
+           "metric": round(calib["metric"], 3),
+           "mismatch_before": round(before, 4), "mismatch_after": round(after, 4)}
+    vox, things = room3d_mod.Voxels(), room3d_mod.Things()
+    for v, sc in zip(views, scales):
+        pts, cols, _ = _place(arm, v, dict(cal, boxes=False), sc)
+        vox.add(pts, cols)
+    points, colours = vox.arrays()
+    cal["floor_z"] = room3d_mod.floor_height(points)
+    for v, sc in zip(views, scales):
+        for label, centre, aim, bp in _place(arm, v, cal, sc, cal["floor_z"])[2]:
+            things.seen(label, centre, aim, points=bp)
+    lo, hi = room3d_mod.room_bounds(points)
+    tsdf = room3d_mod.TSDF(lo, hi)
+    for v, rv, sc in zip(views, rviews, scales):
+        tsdf.integrate(rv, calib["group_offsets"], sc, gain, colours=v["colour"])
+    save_surfaces(tsdf)
+    save_room(points, colours, things, dict(
+        cal, started=started, ended=time.time(), stops=n_stops or len(views),
+        done=len(views), points=int(len(points)), things=len(things.words(999)), why=why,
+        scale_range=[round(min(scales), 3), round(max(scales), 3)]))
+    arm.room_live = None
+    arm.note(f"room scan: {len(views)}/{n_stops or len(views)} stops, {len(points)} points, "
+             f"{len(things.words(999))} things in {time.time() - started:.0f} s; tilt "
+             f"{cal['group_offsets']} deg, yaw x{gain:.3f}, metres x{calib['metric']:.2f}, "
+             f"mismatch {before:.3f} -> {after:.3f}")
+    arm.bus.publish("room_scanned", {"things": things.words(25),
+                                     "stops": f"{len(views)}/{n_stops or len(views)}"})
+    return {"done": len(views), "calibration": cal}
 
 
 def save_surfaces(tsdf):

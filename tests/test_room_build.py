@@ -1,0 +1,79 @@
+"""The scan's build step, the real code from server.py, run end to end on a simulated
+room: a name clash in it once crashed a 15-minute scan at the very end (2026-11-06)."""
+import ast
+import importlib.util
+import json
+import math
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from avi_bot.perception import room3d as R
+
+HAVE = all(importlib.util.find_spec(m) for m in ("cv2", "skimage"))
+SRC = Path(__file__).resolve().parents[1] / "avi_bot" / "dashboard" / "server.py"
+NAMES = ("build_room", "_place", "save_room", "save_surfaces", "room_hfov", "mesh_bytes",
+         "room_json", "load_room_meta")
+
+
+@unittest.skipUnless(HAVE, "needs cv2 and scikit-image")
+class Building(unittest.TestCase):
+    def setUp(self):
+        # Other tests put a stand-in cv2 in sys.modules; this one needs the real thing.
+        import sys
+        self.stand_in = sys.modules.pop("cv2", None)
+        import cv2
+        if not hasattr(cv2, "INTER_AREA"):
+            self.skipTest("no real cv2")
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        import sys
+        if self.stand_in is not None:
+            sys.modules["cv2"] = self.stand_in
+
+    def test_a_scans_views_become_a_saved_model(self):
+        import cv2
+        from tests.test_room3d import render
+        tree = ast.parse(SRC.read_text(encoding="utf-8"))
+        fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in NAMES]
+        self.assertEqual({f.name for f in fns}, set(NAMES))
+        room = tempfile.mkdtemp()
+        notes = []
+        ns = {"np": np, "math": math, "os": os, "json": json, "time": __import__("time"),
+              "room3d_mod": R, "DENSE": (320, 180), "ROOM_FOCAL_PX": 1302.0, "ROOM_DIR": room}
+        exec(compile(ast.Module(body=fns, type_ignores=[]), str(SRC), "exec"), ns)
+        arm = type("Arm", (), {})()
+        arm.roommap = type("M", (), {"view": None})()
+        arm.note = notes.append
+        arm.bus = type("Bus", (), {"publish": staticmethod(lambda *a, **k: None)})()
+        views = []
+        for group, (lz, els) in enumerate(((0.25, (-35.0, -10.0, 15.0)), (0.34, (-30.0, -5.0)))):
+            for el in els:
+                for az in (-60.0, -30.0, 0.0, 30.0, 60.0):
+                    lens = [0.0, 0.0, lz]
+                    full = render(lens, az, el, 1302.0, 1280, 720).astype(np.float16)
+                    views.append({
+                        "joints": {"base_yaw": 90.0, "shoulder": 29.5, "elbow": 131.0,
+                                   "wrist": 114.0},
+                        "lens": lens, "az": az, "el": el - 10.0, "focal": 1302.0,
+                        "size": (1280, 720), "depth": full, "group": group,
+                        "small": cv2.resize(full.astype(np.float32), (160, 90),
+                                            interpolation=cv2.INTER_AREA),
+                        "colour": np.full((180, 320, 3), 128, np.uint8),
+                        "boxes": [{"label": "bed", "box": (400.0, 300.0, 800.0, 600.0)}]})
+        out = ns["build_room"](arm, views, "a test")
+        self.assertIn("calibration", out, notes)
+        for g, off in out["calibration"]["group_offsets"].items():
+            self.assertAlmostEqual(off, 10.0, delta=1.5)        # the tilt error it was given
+        for name in ("points.npz", "things.json", "scan.json", "tsdf.npz", "mesh.npz"):
+            self.assertTrue(os.path.exists(os.path.join(room, name)), name)
+        self.assertGreater(len(ns["mesh_bytes"]()), 1000)
+        self.assertGreater(len(ns["room_json"]()["points"]), 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()

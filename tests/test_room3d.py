@@ -173,7 +173,7 @@ class TwoHeights(unittest.TestCase):
         self.assertAlmostEqual(float(np.mean(c["scales"])) * 1.2, 1.0, delta=0.06)
 
 
-@unittest.skipUnless(__import__("importlib").util.find_spec("skimage"), "needs scikit-image")
+@unittest.skipUnless(__import__("importlib.util").util.find_spec("skimage"), "needs scikit-image")
 class Surfaces(unittest.TestCase):
     def test_the_rooms_walls_come_out_where_they_are(self):
         views = SelfCalibration().views(0.0)
