@@ -69,6 +69,8 @@ TALK_LESSONS = 3
 TALK_BELIEFS = 4
 TALK_EVENTS = 4
 TALK_LINE = 160             # and the longest a line of it runs
+CONVO_S = 600.0             # while he talks, the last this-many seconds of talk are shown
+CONVO_TURNS = 8
 # prompt.md marks the parts that are only for its own time between these lines.
 OWN_TIME = re.compile(r"^<!--quiet-->\n.*?^<!--/quiet-->\n", re.S | re.M)
 MARKS = re.compile(r"^<!--/?quiet-->\n", re.M)
@@ -456,6 +458,10 @@ class Mind:
                 for a in did[-(TALK_ACTIONS if talking else 10):]))
             if not words:
                 lines.append(self._his_silence(now, did))
+        if talking:
+            convo = self._conversation(now, did, words)
+            if convo:
+                lines.append(convo)
         jobs = self.jobs.words()
         if jobs:
             lines.append("Jobs you have running: " + "; ".join(jobs))
@@ -624,6 +630,29 @@ class Mind:
             # "no I'm good" still got quiet (2026-11-06).
             out.append(line + " (he's waiting for your answer)")
         return "\n".join(out)
+
+    def _conversation(self, now, did, words):
+        """The last few minutes of talk, his lines and its own, in order: it couldn't
+        follow "the other action of the LED you mentioned" with only his newest words and
+        its own lines cut short (2026-11-05)."""
+        his = [(ts, "him", d.get("text") or "") for ts, _, d in
+               self.memory.events(since=now - CONVO_S, kinds=("reply",))
+               if (d.get("text") or "").strip()]
+        current = {(e.get("detail") or {}).get("text") for e in words}
+        his = [h for h in his if h[2] not in current]
+        mine = []
+        for a in did:
+            if a["kind"] in tools_mod.SPOKEN and now - a["ts"] <= CONVO_S:
+                try:
+                    args = json.loads(a["detail"])
+                except ValueError:
+                    args = {}
+                mine.append((a["ts"], "you", args.get("text") or args.get("question") or ""))
+        turns = sorted(his + mine)[-CONVO_TURNS:]
+        if len(turns) < 2 or not any(w == "him" for _, w, _ in turns):
+            return None
+        return "This conversation so far, oldest first:\n" + "\n".join(
+            f"- {who}: {json.dumps(text[:TALK_LINE])}" for _, who, text in turns)
 
     @staticmethod
     def _did(a):

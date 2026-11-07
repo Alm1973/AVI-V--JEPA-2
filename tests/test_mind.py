@@ -1083,6 +1083,18 @@ class SmallerThoughts(Base):
             msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))], words)
             self.assertEqual("What went wrong for you lately" in msgs[1]["content"], shown, words)
 
+    def test_while_talking_it_sees_the_conversation_so_far(self):
+        m = self.mind()
+        self.memory.event({"seq": 1, "ts": BASE - 120, "kind": "reply",
+                           "detail": {"text": "look at my bed"}})
+        did = [{"kind": "say", "ts": BASE - 60,
+                "detail": json.dumps({"text": "Turning to your bed. Want the LED on?"})}]
+        words = [{"kind": "reply", "ts": BASE, "detail": {"text": "the LED you mentioned"}}]
+        text = m._conversation(BASE, did, words)
+        self.assertIn('him: "look at my bed"', text)
+        self.assertIn('you: "Turning to your bed. Want the LED on?"', text)
+        self.assertNotIn("the LED you mentioned", text)          # shown as his newest words
+
     def test_a_second_welcome_back_is_discouraged(self):
         m = self.mind()
         self.memory.action("say", json.dumps({"text": "Welcome back, Shaurya."}))
