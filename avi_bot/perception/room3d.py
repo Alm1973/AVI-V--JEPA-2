@@ -40,14 +40,15 @@ MESH_MIN_WEIGHT = 1.0         # one near look, or about three far ones
 # The space around V, in finer detail: 4 cm voxels made the desk a smear.
 NEAR_R_M = 1.1
 NEAR_Z_M = (-0.35, 0.7)
-NEAR_VOXEL_M = 0.015
-NEAR_TRUNC_M = 0.03
+NEAR_VOXEL_M = 0.02
+NEAR_TRUNC_M = 0.05           # near views still disagree by 5-6 cm: tighter tore the desk
 # The room's own planes: walls, floor and ceiling, fitted and filled where views left
 # holes. Only planes with (almost) all of the room on one side: a closet's front isn't.
 PLANE_FIT_M = 0.12
 PLANE_MIN_SHARE = 0.03
 PLANE_MAX = 8
-PLANE_OUTSIDE = 0.03          # at most this share of the room may be behind a boundary
+PLANE_OUTSIDE = 0.05          # at most this share of the room may be behind a boundary,
+PLANE_BEHIND_M = 0.4          # counting only what's this far behind: walls are 30 cm fuzzy
 PLANE_CELL_M = 0.10
 PLANE_HOLE_M2 = 2.0           # holes up to this size are filled
 PLANE_BAND_M = 0.15
@@ -62,6 +63,11 @@ SURE_SIGHTINGS = 2            # seen this often before it's a thing in the room
 VAGUE = re.compile(r"^(object|objects|item|items|thing|things|furniture|piece of furniture|"
                    r"stuff|unknown|something|structure|surface)$")
 SAME_THING_M = 1.0            # the same label this close: the same thing (a bed is 2 m long)
+# How far apart two sightings of one big thing can be: a shape only covers the side V
+# saw, so one bed came out as two 1.1 m apart and one closet as two 1.5 m apart.
+BIG_THINGS_M = {"bed": 2.2, "couch": 2.2, "sofa": 2.2, "closet": 1.8, "wardrobe": 1.8,
+                "cabinet": 1.4, "dresser": 1.4, "desk": 1.6, "shelf": 1.4, "bookshelf": 1.4,
+                "door": 1.2}
 WORDS = re.compile(r"[a-z]+")
 
 
@@ -521,8 +527,9 @@ class TSDF:
             cu = np.clip((pu_ / w * colours.shape[1]).astype(int), 0, colours.shape[1] - 1)
             cv_ = np.clip((pv_ / h * colours.shape[0]).astype(int), 0, colours.shape[0] - 1)
             c = colours[cv_, cu][:, ::-1].astype(np.float32)          # BGR -> RGB
-            # Colour from a look straight at the surface, not past it: in front of it only.
-            cw = wn * (np.abs(d) < trunc * 0.5)
+            # Colour mostly from looks right at the surface; every look gives a little,
+            # so nothing is left black.
+            cw = wn * (0.2 + 0.8 * (np.abs(d) < trunc * 0.5))
             cw_old = self.cweight[idx]
             ok = cw > 0
             self.colour[idx[ok]] = ((self.colour[idx[ok]] * cw_old[ok, None] + c[ok] * cw[ok, None])
@@ -686,15 +693,22 @@ def room_planes(points, colours=None, origin=(0.0, 0.0, 0.0), floor_z=None, seed
         n = np.array([0.0, 0.0, 1.0]) if abs(n[2]) > 0.5 else np.array([n[0], n[1], 0.0])
         n /= np.linalg.norm(n)
         d = -float(n @ np.median(q[on], axis=0))
+        wide = np.abs(q @ n + d) < PLANE_BEHIND_M         # where a fuzzy wall really is
+        d = -float(np.median(q[wide] @ n))
         if n @ o + d < 0:
             n, d = -n, -d                                  # + toward V: the room's inside
         on = np.abs(q @ n + d) < PLANE_FIT_M
-        outside = float(np.mean(p @ n + d < -PLANE_FIT_M))
+        outside = float(np.mean(p @ n + d < -PLANE_BEHIND_M))
         left_next = left[~on]
         if outside <= PLANE_OUTSIDE and on.sum() >= PLANE_MIN_SHARE * len(p):
             kind = "wall" if abs(n[2]) < 0.5 else ("floor" if n[2] > 0 else "ceiling")
-            if kind == "floor" and floor_z is not None and abs(-d - floor_z) > 0.25:
-                kind = None                                # a desk or a bed, not the floor
+            if kind == "floor":
+                # From a desk the floor hardly shows, and the desk itself passed for it
+                # and was filled in as one slab over everything on it (2026-11-06).
+                kind = None
+            if kind and any(np.dot(pl["normal"], n) > 0.95 and abs(pl["d"] - d) < PLANE_BEHIND_M
+                            for pl in out):
+                kind = None                                # the same wall, found twice
             if kind:
                 e1, e2 = _plane_axes(n)
                 pts = q[on] - cen
@@ -930,13 +944,17 @@ class Things:
             size = (r.get("shape") or {}).get("size") or [0, 0, 0]
             return max(size[:2]) / 2.0
 
+        def big(label):
+            words = WORDS.findall(label.lower())
+            return max([BIG_THINGS_M.get(w.rstrip("s"), 0.0) for w in words] + [0.0])
+
         merged = True
         while merged:
             merged = False
             for i, a in enumerate(rows):
                 for b in rows[i + 1:]:
                     if same_name(a["label"], b["label"]) and _dist(a["where"], b["where"]) < max(
-                            SAME_THING_M, reach(a) + reach(b)):
+                            SAME_THING_M, reach(a) + reach(b), big(a["label"])):
                         na, nb = a.get("n", 1), b.get("n", 1)
                         a["where"] = [round((x * na + y * nb) / (na + nb), 3)
                                       for x, y in zip(a["where"], b["where"])]

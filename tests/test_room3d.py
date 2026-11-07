@@ -348,12 +348,12 @@ class RoomPlanes(unittest.TestCase):
         table = rng.uniform([1.5, -1.0, -0.05], [2.5, 0.0, -0.05], (3000, 3))
         return np.concatenate(pts + [table])
 
-    def test_the_six_sides_are_found_and_the_table_is_not_a_floor(self):
+    def test_walls_and_ceiling_are_found_and_no_floor_is_filled(self):
         planes = R.room_planes(self.box_points(), floor_z=-0.8, origin=(0, 0, 0.3))
         kinds = sorted(p["kind"] for p in planes)
-        self.assertEqual(kinds, ["ceiling", "floor", "wall", "wall", "wall", "wall"])
-        floor = [p for p in planes if p["kind"] == "floor"][0]
-        self.assertAlmostEqual(-floor["d"], -0.8, delta=0.05)
+        self.assertEqual(kinds, ["ceiling", "wall", "wall", "wall", "wall"])
+        ceiling = [p for p in planes if p["kind"] == "ceiling"][0]
+        self.assertAlmostEqual(ceiling["d"], 1.7, delta=0.05)
 
     def test_a_hole_in_a_wall_is_filled(self):
         planes = R.room_planes(self.box_points(), floor_z=-0.8, origin=(0, 0, 0.3))
@@ -392,3 +392,15 @@ class SmoothAndTruncation(unittest.TestCase):
     def test_a_far_look_counts_for_less_than_a_near_one(self):
         t = R.TSDF([-1, -1, -1], [5, 1, 1], voxel=0.1)
         self.assertAlmostEqual(t.trunc / max(t.trunc, t.fraction * 4.0), 0.375, places=3)
+
+
+class BigThings(unittest.TestCase):
+    def test_one_closet_seen_low_and_high_is_one_but_two_doors_stay_two(self):
+        t = R.Things()
+        for _ in range(3):
+            t.seen("closet", [2.03, 3.5, 0.96], {})
+            t.seen("closet", [2.55, 3.78, 2.33], {})
+            t.seen("door", [1.08, -1.41, 1.21], {})
+            t.seen("door", [4.74, 1.15, 2.2], {})
+        t.tidy(min_n=3)
+        self.assertEqual(sorted(r["label"] for r in t.rows), ["closet", "door", "door"])
