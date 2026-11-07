@@ -150,6 +150,23 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(self.logging, [False, True])
         self.assertTrue(self.m.may_log)
 
+    def test_guest_mode_for_two_hours_ends_by_itself(self):
+        """"Turn on guest mode for the next two hours" (2026-11-07) had no end."""
+        _, data = self.m.guest_mode(True, minutes=120)
+        self.assertEqual(data, {"guest": True, "minutes": 120.0})
+        self.assertFalse(self.m.may_log)
+        self.clock.tick(119 * 60)
+        self.assertTrue(self.m.guest)
+        self.clock.tick(2 * 60)
+        self.assertFalse(self.m.guest)
+        self.assertTrue(self.m.may_log)
+        self.assertEqual(self.logging[-1], True)
+
+    def test_guest_mode_without_minutes_stays_until_turned_off(self):
+        self.m.guest_mode(True)
+        self.clock.tick(10 * 3600)
+        self.assertTrue(self.m.guest)
+
     def test_waking_does_not_quietly_undo_guest_mode(self):
         self.m.guest_mode(True)
         self.m.sleep()

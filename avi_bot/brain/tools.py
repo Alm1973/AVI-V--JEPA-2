@@ -163,8 +163,8 @@ TOOLS = [
     _tool("wake", "Wake up from sleep (good morning, rise and shine)."),
     _tool("quiet", "Nonverbal only for a while.", {"minutes": MINUTES}),
     _tool("guest_mode", "Someone else is here (a friend is coming over): "
-          "stop logging. on=false when they have gone.",
-          {"on": {"type": "boolean"}}),
+          "stop logging. on=false when they have gone; minutes if he says for how long.",
+          {"on": {"type": "boolean"}, "minutes": MINUTES}),
     _tool("set_demeanor", "How you carry yourself from now on: it changes how "
           "your moves look.", {"emotion": {"type": "string", "enum": [
               "content", "happy", "excited", "curious", "bored", "sulky", "sad",

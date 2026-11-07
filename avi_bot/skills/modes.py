@@ -23,7 +23,8 @@ class Modes:
         self.on_logging = on_logging or (lambda enabled: None)
         self.policy = policy            # brain.speech.SpeechPolicy, optional
         self.asleep = False
-        self.guest = False
+        self._guest = False
+        self.guest_until = 0.0
         self.quiet_until = 0.0
 
     # --- sleep / wake ----------------------------------------------------
@@ -76,11 +77,29 @@ class Modes:
         return was
 
     # --- guest -----------------------------------------------------------
-    def guest_mode(self, on=None):
-        """Toggle unless told. Logging stops; nothing is written."""
+    @property
+    def guest(self):
+        """Guest mode, ending by itself after its minutes ("for the next two hours" was
+        ignored: it had no end, 2026-11-07)."""
+        if self._guest and self.guest_until and self.clock() >= self.guest_until:
+            self._guest, self.guest_until = False, 0.0
+            self.on_logging(not self.asleep)
+        return self._guest
+
+    @guest.setter
+    def guest(self, on):
+        self._guest = bool(on)
+        if not on:
+            self.guest_until = 0.0
+
+    def guest_mode(self, on=None, minutes=None):
+        """Toggle unless told; for `minutes` if given. Logging stops; nothing is written."""
         self.guest = (not self.guest) if on is None else bool(on)
+        self.guest_until = (self.clock() + float(minutes) * 60.0
+                            if self.guest and minutes else 0.0)
         self.on_logging(not self.guest and not self.asleep)
-        return None, {"guest": self.guest}
+        return None, {"guest": self.guest,
+                      **({"minutes": float(minutes)} if self.guest and minutes else {})}
 
     @property
     def may_log(self):
@@ -98,5 +117,5 @@ def make(modes):
         "wake": lambda: modes.wake(),
         "quiet": lambda minutes=None: modes.quiet(minutes),
         # on=None toggles: "guest mode on" said twice switched it off.
-        "guest_mode": lambda on=None: modes.guest_mode(on),
+        "guest_mode": lambda on=None, minutes=None: modes.guest_mode(on, minutes),
     }
