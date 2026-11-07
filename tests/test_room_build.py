@@ -13,13 +13,12 @@ import numpy as np
 
 from avi_bot.perception import room3d as R
 
-HAVE = all(importlib.util.find_spec(m) for m in ("cv2", "skimage"))
+HAVE = importlib.util.find_spec("cv2") is not None
 SRC = Path(__file__).resolve().parents[1] / "avi_bot" / "dashboard" / "server.py"
-NAMES = ("build_room", "_place", "save_room", "save_surfaces", "room_hfov",
-         "mesh_bytes", "room_json", "load_room_meta", "_finite", "_views_id", "archive_dots", "load_dot_sets")
+NAMES = ("build_room", "_place", "save_room", "room_hfov", "room_json", "load_room_meta", "_finite", "_views_id", "archive_dots", "load_dot_sets")
 
 
-@unittest.skipUnless(HAVE, "needs cv2 and scikit-image")
+@unittest.skipUnless(HAVE, "needs cv2")
 class Building(unittest.TestCase):
     def setUp(self):
         # Other tests put a stand-in cv2 in sys.modules; this one needs the real thing.
@@ -71,9 +70,8 @@ class Building(unittest.TestCase):
         self.assertIn("calibration", out, notes)
         for g, off in out["calibration"]["group_offsets"].items():
             self.assertAlmostEqual(off, 10.0, delta=1.5)        # the tilt error it was given
-        for name in ("points.npz", "things.json", "scan.json", "mesh.npz"):
+        for name in ("points.npz", "things.json", "scan.json"):
             self.assertTrue(os.path.exists(os.path.join(room, name)), name)
-        self.assertGreater(len(ns["mesh_bytes"]()), 1000)
         self.assertTrue(any(p.startswith("wall") for p in out["calibration"]["planes"]),
                         out["calibration"]["planes"])
         self.assertGreater(len(ns["room_json"]()["points"]), 1000)

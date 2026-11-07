@@ -3327,13 +3327,6 @@ def make_handler(st):
                 self._json({"items": arm.did_today()})
             elif self.path == "/curves":
                 self._json({"rows": arm.load_curves()})
-            elif self.path == "/room3d_mesh.bin":
-                data = mesh_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
             elif self.path == "/room3d.json":
                 self._json(room_json())
             elif self.path == "/room":
@@ -4342,7 +4335,7 @@ button{pointer-events:auto;margin-top:6px}</style>
 <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js",
 "three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script></head><body>
 <div id="info"><b>V's 3D room model</b> <span id="meta">loading...</span><br>
-<button id="scan">Scan again</button> <button id="view">Show points</button></div><div id="tags"></div>
+<button id="scan">Scan again</button></div><div id="tags"></div>
 <script type="module">
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -4364,26 +4357,6 @@ g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
 g.setAttribute("color", new THREE.BufferAttribute(col, 3));
 const cloud = new THREE.Points(g, new THREE.PointsMaterial({size: 0.025, vertexColors: true}));
 scene.add(cloud);
-// Solid surfaces: [nverts, nfaces] then float32 xyz, RGBA bytes, uint32 faces.
-let surf = null;
-const buf = await (await fetch("/room3d_mesh.bin")).arrayBuffer();
-if (buf.byteLength > 8) {
-  const [nv, nf] = new Uint32Array(buf, 0, 2);
-  const vin = new Float32Array(buf, 8, nv * 3), cin = new Uint8Array(buf, 8 + nv * 12, nv * 4);
-  const fin = new Uint32Array(buf, 8 + nv * 16, nf * 3);
-  const vp = new Float32Array(nv * 3), vc = new Float32Array(nv * 3);
-  for (let i = 0; i < nv; i++) { vp[3*i] = vin[3*i]; vp[3*i+1] = vin[3*i+2]; vp[3*i+2] = -vin[3*i+1];
-    vc[3*i] = cin[4*i]/255; vc[3*i+1] = cin[4*i+1]/255; vc[3*i+2] = cin[4*i+2]/255; }
-  const mg = new THREE.BufferGeometry();
-  mg.setAttribute("position", new THREE.BufferAttribute(vp, 3));
-  mg.setAttribute("color", new THREE.BufferAttribute(vc, 3));
-  mg.setIndex(new THREE.BufferAttribute(fin, 1));
-  surf = new THREE.Mesh(mg, new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide}));
-  scene.add(surf); cloud.visible = false;
-} else { document.getElementById("view").style.display = "none"; }
-document.getElementById("view").onclick = (e) => { if (!surf) return;
-  surf.visible = !surf.visible; cloud.visible = !surf.visible;
-  e.target.textContent = surf.visible ? "Show points" : "Show surfaces"; };
 const v = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshBasicMaterial({color: 0x33ccff}));
 scene.add(v); scene.add(new THREE.GridHelper(6, 12, 0x444444, 0x222222));
 cam.position.set(-2.5, 2.2, 2.5);
@@ -5348,8 +5321,9 @@ def load_views():
 
 def build_room(arm, views, why, started=None, n_stops=None, scan_id=None):
     """From a scan's views to the model: calibrate, place points and things, combine
-    with every earlier scan's dots, build surfaces, save. Separate from the capture so a
-    fix can be rebuilt from the same views."""
+    with every earlier scan's dots, save. Dots only: he found every kind of surface built
+    from them worse than the dots (2026-11-07). Separate from the capture so a fix can be
+    rebuilt from the same views."""
     import numpy as np
     started = time.time() if started is None else started
     scan_id = scan_id or _views_id()
@@ -5399,8 +5373,7 @@ def build_room(arm, views, why, started=None, n_stops=None, scan_id=None):
     for v, sc, b in zip(views, scales, bends):
         for label, centre, aim, bp in _place(arm, v, cal, sc, cal["floor_z"], bend=b)[2]:
             things.seen(label, centre, aim, points=bp)
-    planes = room3d_mod.room_planes(points, colours, origin=(0.0, 0.0, 0.25),
-                                    floor_z=cal["floor_z"])
+    planes = room3d_mod.room_planes(points, origin=(0.0, 0.0, 0.25))
     cal["planes"] = [f"{pl['kind']} ({pl['points']} points)" for pl in planes]
     things.tidy(planes, ROOM_SURE_AFTER_SCAN)
     archive_dots(f"scan_{scan_id}", points, colours)
@@ -5412,7 +5385,6 @@ def build_room(arm, views, why, started=None, n_stops=None, scan_id=None):
     arm.note("room scan: combined dots: " + "; ".join(
         f"{n} {how}" + (f" ({b:.2f} -> {a:.2f} m)" if how != "base" else "")
         for n, how, b, a in merged))
-    save_surfaces(points, colours)
     save_room(points, colours, things, dict(
         cal, started=started, ended=time.time(), stops=n_stops or len(views),
         done=len(views), points=int(len(points)), things=len(things.words(999)), why=why,
@@ -5467,42 +5439,6 @@ def load_dot_sets(first=None):
         except (OSError, ValueError, KeyError):
             continue
     return out
-
-
-def save_surfaces(points, colours):
-    """The page's surfaces, built from the dots themselves (2026-11-06: "the dots look
-    amazing ... the surface generation is where it all goes wrong"): the room in 4 cm
-    cells, the space around V in 2.5 cm, in the dots' own colours."""
-    import numpy as np
-    p, c = np.asarray(points, float), np.asarray(colours)
-    if len(p) < 50:
-        return
-    ok = room3d_mod.in_box(p, room3d_mod.room_bounds(p))
-    p, c = p[ok], c[ok]
-    box = room3d_mod.near_box()
-    main = room3d_mod.mesh_from_dots(p, c, keep=lambda m: ~room3d_mod.in_box(m, box))
-    close = room3d_mod.in_box(p, (box[0] - 0.2, box[1] + 0.2))
-    fine = room3d_mod.mesh_from_dots(p[close], c[close], voxel=room3d_mod.DOTS_NEAR_VOXEL_M,
-                                     keep=lambda m: room3d_mod.in_box(m, box))
-    m = room3d_mod.join_meshes(main, fine)
-    if m is not None:
-        os.makedirs(ROOM_DIR, exist_ok=True)
-        verts, faces, cols = m
-        np.savez_compressed(os.path.join(ROOM_DIR, "mesh.npz"), verts=verts, faces=faces,
-                            colors=cols)
-
-
-def mesh_bytes():
-    """The mesh for the page: counts, then float32 vertices, RGBA colours, uint32 faces."""
-    import numpy as np
-    try:
-        d = np.load(os.path.join(ROOM_DIR, "mesh.npz"))
-    except (OSError, ValueError):
-        return b""
-    v, f, c = d["verts"].astype("<f4"), d["faces"].astype("<u4"), d["colors"].astype(np.uint8)
-    rgba = np.c_[c, np.full(len(c), 255, np.uint8)]
-    return (np.array([len(v), len(f)], "<u4").tobytes() + v.tobytes() + rgba.tobytes()
-            + f.tobytes())
 
 
 def save_room(points, colours, things, meta):
@@ -5566,7 +5502,6 @@ def room_update(arm, v):
         return bool(good[0] and z[0] <= scale * val[0] * 1.1)   # not hidden behind something
     things.looked(visible, labels)
     save_room(p, c, things, None)
-    save_surfaces(p, c)
     return {"seen": labels, "scale": round(scale, 3), "points": int(len(p))}
 
 

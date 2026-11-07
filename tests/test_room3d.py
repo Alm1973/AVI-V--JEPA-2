@@ -189,30 +189,6 @@ class TwoHeights(unittest.TestCase):
         self.assertAlmostEqual(float(np.mean(c["scales"])) * 1.2, 1.0, delta=0.06)
 
 
-@unittest.skipUnless(__import__("importlib.util").util.find_spec("skimage"), "needs scikit-image")
-class Surfaces(unittest.TestCase):
-    def test_the_rooms_walls_come_out_where_they_are(self):
-        views = SelfCalibration().views(0.0)
-        t = R.TSDF((-1.2, -2.7, -1.0), (4.2, 2.7, 1.9), voxel=0.08, trunc=0.24)
-        for v in views:
-            t.integrate(v)
-        verts, faces, cols = t.mesh(min_weight=1.0)
-        self.assertGreater(len(faces), 200)
-        # every surface vertex is near a wall, the floor, the ceiling or the table
-        x, y, z = verts[:, 0], verts[:, 1], verts[:, 2]
-        near = (np.minimum.reduce([abs(x + 1), abs(x - 4), abs(y + 2.5), abs(y - 2.5),
-                                   abs(z + 0.8), abs(z - 1.7), abs(z + 0.05)]) < 0.2)
-        self.assertGreater(near.mean(), 0.9)
-
-    def test_it_survives_a_save(self):
-        import os
-        import tempfile
-        t = R.TSDF((0, 0, 0), (1, 1, 1), voxel=0.25)
-        p = os.path.join(tempfile.mkdtemp(), "t.npz")
-        t.save(p)
-        self.assertEqual(R.TSDF.load(p).shape, t.shape)
-
-
 class OffTheFloor(unittest.TestCase):
     def test_a_closets_floor_isnt_the_closet(self):
         # Looking down at a closet 2 m away, the bottom of its box shows the floor in
@@ -334,7 +310,7 @@ class NearAgainstFar(unittest.TestCase):
 
 
 class RoomPlanes(unittest.TestCase):
-    """Walls, floor and ceiling as planes, their holes filled (torn walls, 2026-11-06)."""
+    """The room's walls and ceiling as planes: what's beyond them isn't in the room."""
 
     def box_points(self, hole=True):
         rng = np.random.default_rng(2)
@@ -349,20 +325,14 @@ class RoomPlanes(unittest.TestCase):
         return np.concatenate(pts + [table])
 
     def test_walls_and_ceiling_are_found_and_no_floor_is_filled(self):
-        planes = R.room_planes(self.box_points(), floor_z=-0.8, origin=(0, 0, 0.3))
+        planes = R.room_planes(self.box_points(), origin=(0, 0, 0.3))
         kinds = sorted(p["kind"] for p in planes)
         self.assertEqual(kinds, ["ceiling", "wall", "wall", "wall", "wall"])
         ceiling = [p for p in planes if p["kind"] == "ceiling"][0]
         self.assertAlmostEqual(ceiling["d"], 1.7, delta=0.05)
 
-    def test_a_hole_in_a_wall_is_filled(self):
-        planes = R.room_planes(self.box_points(), floor_z=-0.8, origin=(0, 0, 0.3))
-        far = [p for p in planes if p["kind"] == "wall" and p["normal"][0] < -0.9][0]
-        self.assertTrue(R.plane_covers(far, [[4.0, 0.0, 0.4]])[0])
-        self.assertFalse(R.plane_covers(far, [[4.0, 6.0, 0.4]])[0])
-
     def test_inside_the_room(self):
-        planes = R.room_planes(self.box_points(), floor_z=-0.8, origin=(0, 0, 0.3))
+        planes = R.room_planes(self.box_points(), origin=(0, 0, 0.3))
         self.assertEqual(list(R.inside_room(planes, [[1, 0, 0], [6, 0, 0]])), [True, False])
 
 
@@ -380,20 +350,6 @@ class TidyThings(unittest.TestCase):
         self.assertEqual([r["label"] for r in t.rows], ["bed"])
         self.assertEqual(t.rows[0]["n"], 6)
 
-
-class SmoothAndTruncation(unittest.TestCase):
-    def test_smoothing_keeps_a_flat_sheet_flat(self):
-        xs, ys = np.meshgrid(np.arange(5.0), np.arange(5.0))
-        v = np.c_[xs.ravel(), ys.ravel(), np.zeros(25)]
-        f = np.array([[r * 5 + c, r * 5 + c + 1, (r + 1) * 5 + c] for r in range(4) for c in range(4)])
-        out = R.smooth(v, f)
-        self.assertTrue(np.allclose(out[:, 2], 0.0))
-
-    def test_a_far_look_counts_for_less_than_a_near_one(self):
-        t = R.TSDF([-1, -1, -1], [5, 1, 1], voxel=0.1)
-        self.assertAlmostEqual(t.trunc / max(t.trunc, t.fraction * 4.0), 0.375, places=3)
-
-
 class BigThings(unittest.TestCase):
     def test_one_closet_seen_low_and_high_is_one_but_two_doors_stay_two(self):
         t = R.Things()
@@ -404,27 +360,6 @@ class BigThings(unittest.TestCase):
             t.seen("door", [4.74, 1.15, 2.2], {})
         t.tidy(min_n=3)
         self.assertEqual(sorted(r["label"] for r in t.rows), ["closet", "door", "door"])
-
-
-class SurfacesFromDots(unittest.TestCase):
-    """He liked the dots, not the fused surfaces: the surfaces are drawn around the dots."""
-
-    def test_a_sheet_of_dots_becomes_a_surface_on_it_and_lone_dots_vanish(self):
-        rng = np.random.default_rng(1)
-        ys, zs = np.meshgrid(np.arange(-1, 1, 0.03), np.arange(0, 1.5, 0.03))
-        sheet = np.c_[np.full(ys.size, 2.0), ys.ravel(), zs.ravel()]
-        sheet = sheet[rng.random(len(sheet)) > 0.15]           # gaps between some dots
-        lone = rng.uniform([0, -1, 0], [1.5, 1, 1.5], (40, 3))
-        pts = np.concatenate([sheet, lone])
-        cols = np.concatenate([np.tile([200, 50, 50], (len(sheet), 1)), np.tile([0, 0, 255], (40, 1))])
-        v, f, c = R.mesh_from_dots(pts, cols)
-        self.assertGreater(len(f), 500)
-        self.assertLess(np.abs(v[:, 0] - 2.0).max(), 0.15)    # all of it on the sheet
-        self.assertTrue(np.all(np.abs(c.astype(int) - [200, 50, 50]).max(axis=1) < 40))
-
-    def test_too_few_dots_is_none(self):
-        self.assertIsNone(R.mesh_from_dots(np.zeros((10, 3)), np.zeros((10, 3))))
-
 
 class CombinedScans(unittest.TestCase):
     """Every scan's dots together, each lined up by shape first (calibrations differ)."""
