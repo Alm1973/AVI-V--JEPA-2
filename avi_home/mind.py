@@ -626,7 +626,8 @@ class Mind:
             out.append("You heard him say: " + " / ".join(
                 json.dumps((e.get("detail") or {}).get("text") or "") for e in new)
                 + " (not to you by name, and not an answer to you: a half-sentence or "
-                  "something for someone else, a call or a video, you let pass)")
+                  "something for someone else, a call or a video, you let pass. He's busy "
+                  "talking, so it's no moment to bring anything up either: `wait`)")
             return "\n".join(out)
         if new:
             line = ("He just said to you, oldest first: " if len(new) > 1
