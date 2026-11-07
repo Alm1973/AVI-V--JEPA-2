@@ -118,7 +118,7 @@ class Body:
     def vectors(self, kind, since=0.0, limit=500):
         return []
 
-    def model(self, messages, tools=None, prefer=None):
+    def model(self, messages, tools=None, prefer=None, quick=False):
         self.calls += 1
         self.seen = getattr(self, "seen", []) + [messages]
         time.sleep(self.model_s)
@@ -150,7 +150,7 @@ def run_mind(words, replies, model_s, busy_s=0.0, more=None):
         # Its own check-in, on a slow model, already under way when he speaks.
         real = body.model
 
-        def model(messages, tools=None, prefer=None):
+        def model(messages, tools=None, prefer=None, quick=False):
             if body.calls == 1:                   # the slow thought of its own
                 body.calls += 1
                 time.sleep(busy_s)

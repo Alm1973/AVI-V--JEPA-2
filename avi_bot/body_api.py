@@ -171,7 +171,7 @@ def plain(result):
     raise ValueError(f"unknown model result: {type(result).__name__}")
 
 
-def think(chain, thinking, messages, tools=None, prefer=None):
+def think(chain, thinking, messages, tools=None, prefer=None, quick=False):
     """One model call for the mind, through the same chain and keys as his
     commands. Refuses at the reserve, so the mind can't spend his last thoughts."""
     left = thinking.left()["thoughts_left"]
@@ -180,7 +180,8 @@ def think(chain, thinking, messages, tools=None, prefer=None):
     from avi_bot.brain.providers import ProviderError
     try:
         name, result = chain.ask(messages, tools=tools or None,
-                                 **({"prefer": prefer} if prefer else {}))
+                                 **({"prefer": prefer} if prefer else {}),
+                                 **({"quick": True} if quick else {}))
     except ProviderError as exc:
         out = {"error": "provider", "why": str(exc)[:300]}
         if hasattr(exc, "retry_s"):
@@ -380,7 +381,7 @@ class API:
         if path == "/model":
             return think(self.body["chain"], self.body["thinking"],
                          body.get("messages") or [], body.get("tools"),
-                         body.get("prefer"))
+                         body.get("prefer"), bool(body.get("quick")))
         if path == "/code_request" and "code" in self.body:
             out = self.body["code"].add(body.get("request"), self.body["his_words"]())
             if out.get("queued"):

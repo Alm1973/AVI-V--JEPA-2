@@ -392,6 +392,40 @@ class ToolSchemas(unittest.TestCase):
         self.assertIsNone(args)
 
 
+class QuickWhileHeWaits(unittest.TestCase):
+    """While he waits, Claude answers without hidden reasoning (a "Bye" went from about
+    2 s to 1.3 s), and its unchanging system prompt is marked for the cache."""
+
+    def test_the_system_prompt_is_cached_for_claude_only(self):
+        msgs = [{"role": "system", "content": "the prompt"}, {"role": "user", "content": "hi"}]
+        body = providers.Chain.shape("anthropic/claude-haiku-5.5", msgs, None)
+        self.assertEqual(body["messages"][0]["content"], [
+            {"type": "text", "text": "the prompt", "cache_control": {"type": "ephemeral"}}])
+        self.assertEqual(body["messages"][1], msgs[1])
+        self.assertNotIn("reasoning", body)
+        plain = providers.Chain.shape("openai/gpt-oss-20b", msgs, None, quick=True)
+        self.assertEqual(plain["messages"], msgs)
+        self.assertNotIn("reasoning", plain)
+
+    def test_quick_turns_reasoning_off(self):
+        body = providers.Chain.shape("anthropic/claude-haiku-5.5",
+                                     [{"role": "user", "content": "Bye"}], [{"x": 1}], quick=True)
+        self.assertEqual(body["reasoning"], {"enabled": False})
+        self.assertEqual(body["tools"], [{"x": 1}])
+
+    def test_quick_reaches_the_sender_only_when_asked(self):
+        seen = []
+
+        def send(name, url, model, messages, tool_list, **how):
+            seen.append(how)
+            return FakeResult(content="ok")
+
+        c = chain(send)
+        c.ask([{"role": "user", "content": "hi"}], prefer=("openrouter-haiku",))
+        c.ask([{"role": "user", "content": "hi"}], prefer=("openrouter-haiku",), quick=True)
+        self.assertEqual(seen, [{}, {"quick": True}])
+
+
 if __name__ == "__main__":
     unittest.main()
 

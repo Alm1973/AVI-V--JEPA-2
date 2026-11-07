@@ -516,7 +516,10 @@ class Mind:
             if any((e.get("detail") or {}).get("typed") for e in new):
                 line += (" (he typed this on his dashboard, so he may be somewhere else: "
                          "don't assume he's in the room)")
-            out.append(line)
+            # Thinking fast while he waits (no hidden reasoning), the model let a "Bye"
+            # go unanswered 3 times in 3; with this it said goodbye 3 in 3, and "shh" or
+            # "no I'm good" still got quiet (2026-11-06).
+            out.append(line + " (he's waiting for your answer)")
         return "\n".join(out)
 
     @staticmethod
@@ -839,7 +842,8 @@ class Mind:
 
         def call():
             try:
-                box["reply"] = self.body.model(messages, schemas, prefer=prefer)
+                box["reply"] = self.body.model(messages, schemas, prefer=prefer, **(
+                    {"quick": True} if prefer is FAST else {}))
             except Exception as exc:        # raised again below, on this thread
                 box["error"] = exc
             finally:

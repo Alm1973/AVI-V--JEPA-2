@@ -74,9 +74,11 @@ class Body:
     def self_check(self):
         return self._call("/self_check", {}, timeout=180.0)
 
-    def model(self, messages, tools=None, prefer=MODELS):
+    def model(self, messages, tools=None, prefer=MODELS, quick=False):
+        """`quick`: he's waiting, so the answer comes without hidden reasoning first."""
         return self._call("/model", {"messages": messages, "tools": tools,
-                                     "prefer": list(prefer or ())}, timeout=120.0)
+                                     "prefer": list(prefer or ()),
+                                     **({"quick": True} if quick else {})}, timeout=120.0)
 
     def feed(self, kind, text):
         return self._call("/feed", {"kind": kind, "text": text}, timeout=10.0)

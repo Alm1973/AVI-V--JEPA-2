@@ -85,7 +85,7 @@ class FakeBody:
     def vectors(self, kind, since=0.0, limit=500):
         return []
 
-    def model(self, messages, tools=None, prefer=None):
+    def model(self, messages, tools=None, prefer=None, quick=False):
         self.prefers = getattr(self, "prefers", []) + [prefer]
         self.seen.append(json.loads(json.dumps(messages)))
         return self.replies.pop(0) if self.replies else _text("nothing to do")
@@ -152,7 +152,7 @@ class Thinking(Base):
         m = self.mind([_calls(("wait", {"minutes": 5}))])
         seen = []
         model = self.body.model
-        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        self.body.model = lambda msgs, tools=None, prefer=None, quick=False: (seen.append(tools), model(msgs, tools))[1]
         m.tick()
         self.assertEqual(seen, [tools_mod.CORE])
 
@@ -160,7 +160,7 @@ class Thinking(Base):
         m = self.mind([_calls(("workshop", {})), _calls(("wait", {"minutes": 5}))])
         seen = []
         model = self.body.model
-        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        self.body.model = lambda msgs, tools=None, prefer=None, quick=False: (seen.append(tools), model(msgs, tools))[1]
         m.tick()
         self.assertEqual(seen, [tools_mod.CORE, tools_mod.SCHEMAS])
 
@@ -483,7 +483,7 @@ class ListeningWhileThinking(Base):
         """The model call during which he speaks, and how often the model was asked."""
         model, asked = self.body.model, []
 
-        def slow(messages, tools=None, prefer=None):
+        def slow(messages, tools=None, prefer=None, quick=False):
             asked.append(prefer)
             if len(asked) == words_at_call:
                 self.body.events_out.append({"seq": 9, "ts": self.now[0], "kind": "reply",
@@ -656,6 +656,7 @@ class WhatItSaid(Base):
         text = self.context(m)
         self.assertIn('He just said to you: "yeah go ahead" (right after you said: '
                       '"Would you like me to read your schedule for today?")', text)
+        self.assertIn("(he's waiting for your answer)", text)
 
     def test_an_old_question_is_not_what_he_is_answering(self):
         self.said(60, "Would you like your schedule?", kind="ask")
@@ -1036,7 +1037,7 @@ class SmallerThoughts(Base):
         self.body.state_now.update(thinking={"thoughts_left": 40}, **state)
         calls = []
         model = self.body.model
-        self.body.model = lambda msgs, tools=None, prefer=None: (
+        self.body.model = lambda msgs, tools=None, prefer=None, quick=False: (
             calls.append((json.loads(json.dumps(msgs)), tools)), model(msgs, tools, prefer))[1]
         if spoken:
             self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
@@ -1055,6 +1056,26 @@ class SmallerThoughts(Base):
         names = [t["function"]["name"] for t in tools]
         self.assertEqual(sorted(names), sorted(tools_mod.TALK_NAMES))
         self.assertNotIn("lesson", names)
+
+    def test_only_a_reply_is_thought_quickly(self):
+        """He's waiting: no hidden reasoning first. Its own time keeps it."""
+        for spoken, want in (("bye", [True]), (None, [False])):
+            self.setUp()
+            seen = []
+            self.populate()
+            m = self.mind([_calls(("wait", {"minutes": 5}))])
+            model = self.body.model
+            m.seen_bus = True
+            self.body.state_now.update(thinking={"thoughts_left": 40})
+            self.body.model = lambda msgs, tools=None, prefer=None, quick=False: (
+                seen.append(quick), model(msgs, tools, prefer))[1]
+            if spoken:
+                self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                             "detail": {"text": spoken}})
+            else:
+                m.next_think = 0
+            m.tick()
+            self.assertEqual(seen[:1], want, spoken)
 
     def test_its_own_time_keeps_the_core_list(self):
         msgs, tools = self.thought([_calls(("wait", {"minutes": 5}))])
@@ -1161,7 +1182,7 @@ class SmallerThoughts(Base):
         seen = []
         m = self.mind([_calls(("workshop", {})), _calls(("wait", {"minutes": 5}))])
         model = self.body.model
-        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        self.body.model = lambda msgs, tools=None, prefer=None, quick=False: (seen.append(tools), model(msgs, tools))[1]
         m.seen_bus = True
         self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "hi"}})
         m.tick()
@@ -1172,7 +1193,7 @@ class SmallerThoughts(Base):
         m = self.mind([_calls(("ask", {"question": "What are you reading?"})),
                        _calls(("wait", {"minutes": 5}))])
         model = self.body.model
-        self.body.model = lambda msgs, tools=None, prefer=None: (seen.append(tools), model(msgs, tools))[1]
+        self.body.model = lambda msgs, tools=None, prefer=None, quick=False: (seen.append(tools), model(msgs, tools))[1]
         m.seen_bus = True
         self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply", "detail": {"text": "hi"}})
         m.tick()

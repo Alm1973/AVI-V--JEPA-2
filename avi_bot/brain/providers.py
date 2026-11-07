@@ -310,8 +310,9 @@ class Chain:
             raise ProviderError(name, f"no answer in the reply: {str(result)[:160]}")
         return result
 
-    def ask(self, messages, tools=None, prefer=None):
+    def ask(self, messages, tools=None, prefer=None, quick=False):
         """First provider that answers, `prefer` tried first. Returns (name, result).
+        `quick`: he's waiting, so Claude answers without its hidden reasoning (see shape).
 
         Raises ProviderError only if EVERY provider is unusable, because at
         that point there is nothing left to fall back to and the caller owes
@@ -319,6 +320,7 @@ class Chain:
         """
         self.tried = []
         safe = [{**m, "content": redact(m.get("content"))} for m in messages]
+        how = {"quick": True} if quick else {}
         last = None
         for name, url, model, per_day, per_min in self._in_order(prefer):
             if not self.have_key(name):
@@ -333,7 +335,7 @@ class Chain:
                 continue
             try:
                 try:
-                    result = self._answer(name, self.send(name, url, model, safe, tools))
+                    result = self._answer(name, self.send(name, url, model, safe, tools, **how))
                 except ProviderError as exc:
                     wait = retry_after(exc.why)
                     if wait is not None and wait > self.RETRY_MAX_WAIT_S:
@@ -348,7 +350,7 @@ class Chain:
                     self.tried.append((name, f"rate limited; retried after "
                                              f"{wait:.1f}s"))
                     self.sleep(wait + 0.3)
-                    result = self._answer(name, self.send(name, url, model, safe, tools))
+                    result = self._answer(name, self.send(name, url, model, safe, tools, **how))
             except ProviderError as exc:
                 self.budget.note(name, failed=True)
                 self.tried.append((name, exc.why))
@@ -370,7 +372,27 @@ class Chain:
         raise gone from last
 
     # --- the real network call, kept small and last ---------------------
-    def _real_send(self, name, url, model, messages, tools):
+    @staticmethod
+    def shape(model, messages, tools, quick=False):
+        """The request body. For Claude, the system prompt carries a cache mark: it's the
+        same on every thought, so after the first it's read back at a tenth of the price
+        instead of paid for again (3,140 of a reply's 4,156 tokens, measured 2026-11-06).
+        `quick`, for when he's waiting: no hidden reasoning first. A "Bye" spent 120-410
+        tokens reasoning and took 1.6-2.5 s; without, 1.1-1.5 s, and in tests of looking,
+        alarms, finding and "turn left" it picked the same tools."""
+        if str(model).startswith("anthropic/"):
+            messages = [{**m, "content": [{"type": "text", "text": m["content"],
+                                            "cache_control": {"type": "ephemeral"}}]}
+                        if m.get("role") == "system" and isinstance(m.get("content"), str)
+                        and m["content"] else m for m in messages]
+        body = {"model": model, "messages": messages}
+        if tools:
+            body["tools"] = tools
+        if quick and str(model).startswith("anthropic/"):
+            body["reasoning"] = {"enabled": False}
+        return body
+
+    def _real_send(self, name, url, model, messages, tools, quick=False):
         if name == "local":
             raise ProviderError(
                 "local", "the local fallback is not a chat provider; the "
@@ -379,18 +401,18 @@ class Chain:
         try:
             from openai import OpenAI
         except ImportError:
-            return self._http_send(name, url, model, messages, tools)
+            return self._http_send(name, url, model, messages, tools, quick)
         client = OpenAI(base_url=url, api_key=self.env.get(KEY_ENV[name]),
                         timeout=20.0)
         try:
-            kwargs = {"model": model, "messages": messages}
-            if tools:
-                kwargs["tools"] = tools
-            return client.chat.completions.create(**kwargs)
+            kwargs = self.shape(model, messages, tools, quick)
+            extra = {"reasoning": kwargs.pop("reasoning")} if "reasoning" in kwargs else {}
+            return client.chat.completions.create(**kwargs, **(
+                {"extra_body": extra} if extra else {}))
         except Exception as exc:
             raise ProviderError(name, f"{type(exc).__name__}: {exc}")
 
-    def _http_send(self, name, url, model, messages, tools):
+    def _http_send(self, name, url, model, messages, tools, quick=False):
         """The same call over plain HTTPS, when the openai SDK is absent.
 
         The MSI's venv has no openai package, so every question the local
@@ -403,9 +425,7 @@ class Chain:
         import json as _json
         import urllib.error
         import urllib.request
-        body = {"model": model, "messages": messages}
-        if tools:
-            body["tools"] = tools
+        body = self.shape(model, messages, tools, quick)
         req = urllib.request.Request(
             url.rstrip("/") + "/chat/completions",
             data=_json.dumps(body).encode(),
