@@ -64,6 +64,10 @@ FOLLOW_MORE_S = 12.0
 PRESENT_S = 20.0             # someone seen this recently: no wake word needed
 FOLLOW_CAP_S = 45.0
 STOP_MAX_WORDS = 5           # longer is talk that happens to contain "stop"
+# The careful model's hint: its name, his, and the words he uses with it most. "Look at
+# my bed" came out "look at my dad", "bed view" "bad news", and Shaurya "Shari" and
+# "Shara" (2026-11-06). Short, so it can't talk the model into hearing them in noise.
+CAREFUL_HINT = "Hey V. Shaurya: look at my bed, my desk, wake me up, the alarm."
 SPOT_MODEL = "tiny.en"
 ASR_MODEL = "small.en"
 MICS = ("respeaker", "microphone array", "c270")

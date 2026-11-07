@@ -1797,7 +1797,7 @@ class Arm:
                 self.hearing = {"state": "off", "why": "no microphone"}
                 return
             spot = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey V")
-            careful = ear_mod.load_asr(ear_mod.ASR_MODEL, hint="Hey V")
+            careful = ear_mod.load_asr(ear_mod.ASR_MODEL, hint=ear_mod.CAREFUL_HINT)
         except Exception as exc:
             self.hearing = {"state": "broken", "why": repr(exc)[:160]}
             self.note(f"hearing: {exc!r}")
