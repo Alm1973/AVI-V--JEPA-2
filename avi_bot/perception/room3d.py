@@ -905,7 +905,7 @@ def merge_dots(sets, fits=ALIGN_FITS_M):
         if after <= fits:
             pts.append(p @ Rm.T + t)
             cols.append(np.asarray(c))
-            report.append((name, "kept", round(before, 3), round(after, 3)))
+            report.append((name, "kept", round(min(before, 99.0), 3), round(after, 3)))
         else:
             report.append((name, "left out", round(min(before, 99.0), 3),
                            round(min(after, 99.0), 3)))

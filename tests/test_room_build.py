@@ -16,7 +16,7 @@ from avi_bot.perception import room3d as R
 HAVE = all(importlib.util.find_spec(m) for m in ("cv2", "skimage"))
 SRC = Path(__file__).resolve().parents[1] / "avi_bot" / "dashboard" / "server.py"
 NAMES = ("build_room", "_place", "save_room", "save_surfaces", "room_hfov",
-         "mesh_bytes", "room_json", "load_room_meta", "_views_id", "archive_dots", "load_dot_sets")
+         "mesh_bytes", "room_json", "load_room_meta", "_finite", "_views_id", "archive_dots", "load_dot_sets")
 
 
 @unittest.skipUnless(HAVE, "needs cv2 and scikit-image")
@@ -77,6 +77,13 @@ class Building(unittest.TestCase):
         self.assertTrue(any(p.startswith("wall") for p in out["calibration"]["planes"]),
                         out["calibration"]["planes"])
         self.assertGreater(len(ns["room_json"]()["points"]), 1000)
+        meta = os.path.join(room, "scan.json")
+        with open(meta, encoding="utf-8") as f:
+            m = json.load(f)
+        m["combined"] = [["a", "kept", float("inf"), 0.09]]
+        with open(meta, "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        json.loads(json.dumps(ns["room_json"](), allow_nan=False))     # a browser can read it
 
 
 if __name__ == "__main__":

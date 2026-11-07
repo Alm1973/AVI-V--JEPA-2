@@ -5570,6 +5570,18 @@ def room_update(arm, v):
     return {"seen": labels, "scale": round(scale, 3), "points": int(len(p))}
 
 
+def _finite(x):
+    """JSON a browser can read: an infinity or NaN in the scan's notes left the room page
+    stuck on "loading" (2026-11-07)."""
+    if isinstance(x, float) and not math.isfinite(x):
+        return None
+    if isinstance(x, dict):
+        return {k: _finite(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_finite(v) for v in x]
+    return x
+
+
 def room_json():
     """The model for the page: points (x, y, z in metres, z up), colours, things."""
     import numpy as np
@@ -5587,7 +5599,7 @@ def room_json():
             "colors": [int(v) for v in np.asarray(cols).ravel()],
             "things": [{"label": r["label"], "where": r["where"], "shape": r.get("shape"),
                         "last_seen": r["last_seen"]} for r in things],
-            "scan": load_room_meta()}
+            "scan": _finite(load_room_meta())}
 
 
 def sweep_plan(start_yaw, start_wrist, yaw_range, wrist_range, step, rows=None):
