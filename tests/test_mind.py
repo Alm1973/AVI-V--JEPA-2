@@ -394,6 +394,22 @@ class Thinking(Base):
                      "I'll keep it short.", "Want me to stay on this?"):
             self.assertIsNone(tools_mod.GOING_QUIET.search(line), line)
 
+    def test_when_he_asks_for_quiet_it_may_say_okay(self):
+        """"Guest mode for the next two hours" got silence: its "I'll keep quiet" was
+        refused as if he hadn't asked (2026-11-07)."""
+        for words, said in (("be quiet for two hours", ["Got it, I'll keep quiet."]),
+                            ("how was school", [])):
+            self.setUp()
+            m = self.mind([_calls(("wait", {"minutes": 60}))])
+            m.tick()
+            self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                         "detail": {"text": words}})
+            self.body.replies.extend([
+                _calls(("say", {"text": "Got it, I'll keep quiet."})),
+                _calls(("wait", {"minutes": 5}))])
+            m.tick()
+            self.assertEqual(self.body.said, said, words)
+
     def test_it_does_not_say_it_twice(self):
         m = self.mind([_calls(("wait", {"minutes": 60}))])
         m.tick()

@@ -319,6 +319,10 @@ NOT_ABOUT_YOUR_LINES = ("not said: don't talk about your own lines being cut off
 SAY_WORDS = 30
 TOO_LONG = ("not said: that's too long to say out loud. Say it in a sentence or two, the "
             "way you'd talk to a friend; anything longer goes in a doc for him.")
+# He asked for it: then a short "okay, quiet for two hours" is an answer, not a habit.
+# Refused at 07:04 on 2026-11-07, he got silence after "guest mode for two hours".
+ASKED_QUIET = re.compile(r"\b(quiet|silent|silence|shh+|guest mode|be still|stop talking|"
+                         r"leave me alone|don'?t talk|mute)\b", re.I)
 NOT_GOING_QUIET = ("not said: he doesn't want to hear that you'll be quiet or stay out of his "
                    "way, and he hasn't asked you to be. Answer what he said, or if nothing's "
                    "needed, `wait` without announcing it.")
@@ -363,7 +367,7 @@ class Tools:
 
     # --- talking and the body ------------------------------------------------
     def _spoken_check(self, text):
-        if GOING_QUIET.search(text or ""):
+        if GOING_QUIET.search(text or "") and not self._he_asked_quiet():
             return NOT_GOING_QUIET
         if OWN_LINES.search(text or ""):
             return NOT_ABOUT_YOUR_LINES
@@ -374,6 +378,17 @@ class Tools:
         if len((text or "").split()) > SAY_WORDS:
             return TOO_LONG
         return None
+
+    def _he_asked_quiet(self):
+        """His newest words, still fresh, asked for quiet."""
+        mind = self.mind
+        if mind is None:
+            return False
+        events = list(getattr(mind, "thinking_about", []) or []) + list(
+            getattr(mind, "pending", []) or [])
+        return any(e.get("kind") == "reply" and mind.fresh(e)
+                   and ASKED_QUIET.search((e.get("detail") or {}).get("text") or "")
+                   for e in events)
 
     def _clock(self):
         return self.mind.clock() if self.mind is not None else time.time()

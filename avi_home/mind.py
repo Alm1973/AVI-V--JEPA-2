@@ -732,6 +732,7 @@ class Mind:
         messages = [{"role": "system", "content": self.system(hurry)},
                     {"role": "user", "content": self.context(trigger, features)}]
         woke_for, self.pending = self.pending, []
+        self.thinking_about = woke_for          # what this thought answers, for the tools
         self.waited = False
         acted, steps, ended, retries, said_any = False, 0, "done", 0, False
         schemas = tools_mod.TALK if hurry else tools_mod.CORE
