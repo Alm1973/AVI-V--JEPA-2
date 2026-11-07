@@ -26,6 +26,10 @@ GRID = (160, 90)              # depth samples across and down each picture
 EDGE_RATIO = 0.06             # depth changing faster than this across a sample: an edge
 DE_RANGE = (-30.0, 30.0)      # how far off the body model's tilt may be, degrees
 SCALE_LIMIT = (0.75, 1.33)    # how far one picture's depth scale may be from the rest
+METRIC_RANGE = (0.7, 1.4)     # how far the depth model's metres may be from true ones
+TSDF_VOXEL_M = 0.04           # surface detail
+TSDF_TRUNC_M = 0.12           # how far from a surface a voxel still counts as near it
+TSDF_MAX_W = 20.0             # a voxel's memory: new looks can still move it
 MAX_DEPTH_M = 6.0             # past this a small room has no walls: noise
 KEEP_SIGHTINGS = 6            # a place is the average of this many recent sightings
 SHAPE_POINTS = 600            # points kept for a thing's shape
@@ -149,7 +153,8 @@ class View:
     """One still stop of a scan: its depth (downsampled), where the lens was and where
     the body model says it looked, and the picture's size and focal length."""
 
-    def __init__(self, depth, lens, azimuth, elevation, focal, size, base_yaw=None):
+    def __init__(self, depth, lens, azimuth, elevation, focal, size, base_yaw=None, group=0):
+        self.group = group
         self.full_w, self.full_h = size
         self.depth = np.asarray(depth, float)
         h, w = self.depth.shape
@@ -213,22 +218,30 @@ def _pairs(views, hfov_deg):
     return out
 
 
-def mismatch(views, pairs, de=0.0, scales=None, yaw_gain=1.0, sample=1500, seed=0):
+def _de(de, view):
+    """A tilt offset for this view: one number, or one per arm shape."""
+    return de.get(view.group, 0.0) if isinstance(de, dict) else de
+
+
+def mismatch(views, pairs, de=0.0, scales=None, yaw_gain=1.0, sample=1500, seed=0,
+             metric=1.0):
     """How badly the views disagree: the median |log| ratio between where one view puts
-    a surface and the depth another view saw at that same spot. 0 is perfect."""
+    a surface and the depth another view saw at that same spot. 0 is perfect. `metric`
+    scales every depth: from two lens positions, only the true metres agree."""
     rng = np.random.default_rng(seed)
-    scales = scales if scales is not None else [1.0] * len(views)
+    scales = [s_ * metric for s_ in (scales if scales is not None else [1.0] * len(views))]
     errs = []
     for i, j in pairs:
         a, b = views[i], views[j]
+        dea, deb = _de(de, a), _de(de, b)
         if len(b.z) == 0:
             continue
         pick = rng.choice(len(b.z), size=min(sample, len(b.z)), replace=False)
         sub = View.__new__(View)
         sub.__dict__.update(b.__dict__)
         sub.uu, sub.vv, sub.z = b.uu[pick], b.vv[pick], b.z[pick]
-        pts = sub.world(de, scales[j], az=b.azimuth * yaw_gain)
-        pu, pv, zf, inside = a.project(pts, de, az=a.azimuth * yaw_gain)
+        pts = sub.world(deb, scales[j], az=b.azimuth * yaw_gain)
+        pu, pv, zf, inside = a.project(pts, dea, az=a.azimuth * yaw_gain)
         if inside.sum() < 30:
             continue
         val, good = a.depth_at(pu[inside], pv[inside])
@@ -239,7 +252,7 @@ def mismatch(views, pairs, de=0.0, scales=None, yaw_gain=1.0, sample=1500, seed=
     return float(np.median(np.concatenate(errs))) if errs else float("inf")
 
 
-def depth_scales(views, pairs, de=0.0, yaw_gain=1.0):
+def depth_scales(views, pairs, de=0.0, yaw_gain=1.0, metric=1.0):
     """Each view's depth scale relative to the others (a depth model's scale wanders
     from picture to picture), solved over every overlapping pair, mean log 0. For a
     pair, b's points seen by a: log s_a - log s_b = median log(b's depth / a's depth)."""
@@ -247,15 +260,15 @@ def depth_scales(views, pairs, de=0.0, yaw_gain=1.0):
     rows, rhs = [], []
     for i, j in pairs:
         a, b = views[i], views[j]
-        pts = b.world(de, 1.0, az=b.azimuth * yaw_gain)
-        pu, pv, zf, inside = a.project(pts, de, az=a.azimuth * yaw_gain)
+        pts = b.world(_de(de, b), metric, az=b.azimuth * yaw_gain)
+        pu, pv, zf, inside = a.project(pts, _de(de, a), az=a.azimuth * yaw_gain)
         if inside.sum() < 50:
             continue
         val, good = a.depth_at(pu[inside], pv[inside])
         if good.sum() < 50:
             continue
         rows.append((i, j))
-        rhs.append(float(np.median(np.log(zf[inside][good] / val[good]))))
+        rhs.append(float(np.median(np.log(zf[inside][good] / (metric * val[good])))))
     if not rows:
         return [1.0] * n
     A = np.zeros((len(rows) + 1, n))
@@ -268,22 +281,125 @@ def depth_scales(views, pairs, de=0.0, yaw_gain=1.0):
 
 
 def calibrate(views, hfov_deg, de_range=DE_RANGE):
-    """The camera's real tilt and the views' depth scales, from the room itself: where
-    the views agree best. Returns (elevation offset, yaw gain, scales, mismatch before,
-    after). The body model's tilt was about 10-15 degrees off on 2026-11-06."""
+    """The camera's real tilt (one per arm shape), the yaw gain, each view's depth
+    scale and, with views from two arm shapes, the true metric scale: from where the
+    overlapping views agree. Returns a dict with mismatch before and after. The body
+    model's tilt was 20 degrees off on 2026-11-06."""
     pairs = _pairs(views, hfov_deg)
+    groups = sorted({v.group for v in views})
     before = mismatch(views, pairs)
+    out = {"elevation_offset": 0.0, "group_offsets": {g: 0.0 for g in groups}, "yaw_gain": 1.0,
+           "metric": 1.0, "scales": [1.0] * len(views), "mismatch_before": before,
+           "mismatch_after": before}
     if not pairs or not math.isfinite(before):
-        return 0.0, 1.0, [1.0] * len(views), before, before
-    best_de = min(np.arange(de_range[0], de_range[1] + 0.01, 1.0),
-                  key=lambda d: mismatch(views, pairs, d, sample=600))
-    best_g = min(np.arange(0.85, 1.151, 0.025),
-                 key=lambda g: mismatch(views, pairs, best_de, yaw_gain=g, sample=600))
-    best_de = min(np.arange(best_de - 1.5, best_de + 1.51, 0.25),
-                  key=lambda d: mismatch(views, pairs, d, yaw_gain=best_g, sample=900))
-    scales = depth_scales(views, pairs, best_de, best_g)
-    after = mismatch(views, pairs, best_de, scales, best_g)
-    return float(best_de), float(best_g), scales, before, after
+        return out
+    de = {g: 0.0 for g in groups}
+    for g in groups:                                    # each shape's tilt on its own
+        inner = [(i, j) for i, j in pairs if views[i].group == g and views[j].group == g]
+        use = inner or pairs
+        de[g] = float(min(np.arange(de_range[0], de_range[1] + 0.01, 1.0),
+                          key=lambda d: mismatch(views, use, {**de, g: d}, sample=500)))
+    gain = float(min(np.arange(0.85, 1.151, 0.025),
+                     key=lambda g_: mismatch(views, pairs, de, yaw_gain=g_, sample=500)))
+    for g in groups:
+        de[g] = float(min(np.arange(de[g] - 1.5, de[g] + 1.51, 0.25),
+                          key=lambda d: mismatch(views, pairs, {**de, g: d},
+                                                 yaw_gain=gain, sample=800)))
+    metric = 1.0
+    cross = [(i, j) for i, j in pairs if views[i].group != views[j].group]
+    if len(groups) > 1 and cross:
+        # Only between two lens positions does the scale show; between views from one
+        # place every scale agrees equally.
+        metric = float(min(np.arange(METRIC_RANGE[0], METRIC_RANGE[1] + 0.001, 0.02),
+                           key=lambda m: mismatch(views, cross, de, yaw_gain=gain, sample=1500,
+                                                  metric=m)))
+    scales = depth_scales(views, pairs, de, gain, metric)
+    after = mismatch(views, pairs, de, scales, gain, metric=metric)
+    out.update(elevation_offset=float(np.mean(list(de.values()))), group_offsets=de,
+               yaw_gain=gain, metric=metric, scales=[sc * metric for sc in scales],
+               mismatch_after=after)
+    return out
+
+
+# --- solid surfaces -------------------------------------------------------------------
+class TSDF:
+    """Surfaces from many depth maps, the way 3D scanners do it: each voxel keeps a
+    weighted average of how far in front of or behind the nearest surface it is, as
+    every view saw it. Where that crosses zero is the surface. A view also clears what
+    it sees through, so a moved chair's old surface fades out."""
+
+    def __init__(self, lo, hi, voxel=TSDF_VOXEL_M, trunc=TSDF_TRUNC_M):
+        self.lo = np.asarray(lo, float)
+        self.voxel, self.trunc = voxel, trunc
+        self.shape = tuple(np.maximum(2, np.ceil((np.asarray(hi) - self.lo) / voxel).astype(int)))
+        n = int(np.prod(self.shape))
+        self.sdf = np.ones(n, np.float32)
+        self.weight = np.zeros(n, np.float32)
+        self.colour = np.zeros((n, 3), np.float32)
+        idx = np.indices(self.shape).reshape(3, -1).T
+        self.centres = (self.lo + (idx + 0.5) * voxel).astype(np.float32)
+
+    def integrate(self, view, de=0.0, scale=1.0, yaw_gain=1.0, colours=None, max_w=TSDF_MAX_W):
+        az = view.azimuth * yaw_gain
+        pu, pv, zf, inside = view.project(self.centres, _de(de, view), az=az)
+        if not inside.any():
+            return
+        idx = np.nonzero(inside)[0]
+        val, good = view.depth_at(pu[idx], pv[idx])
+        idx, val, zf_in = idx[good], scale * val[good], zf[idx][good]
+        d = val - zf_in                                  # + in front of the surface
+        near = d > -self.trunc
+        idx, d = idx[near], np.minimum(1.0, d[near] / self.trunc)
+        w_old = self.weight[idx]
+        self.sdf[idx] = (self.sdf[idx] * w_old + d) / (w_old + 1.0)
+        if colours is not None:
+            h, w = view.depth.shape
+            cu = np.clip((pu[idx] / w * colours.shape[1]).astype(int), 0, colours.shape[1] - 1)
+            cv_ = np.clip((pv[idx] / h * colours.shape[0]).astype(int), 0, colours.shape[0] - 1)
+            c = colours[cv_, cu][:, ::-1].astype(np.float32)          # BGR -> RGB
+            self.colour[idx] = (self.colour[idx] * w_old[:, None] + c) / (w_old[:, None] + 1.0)
+        self.weight[idx] = np.minimum(w_old + 1.0, max_w)
+
+    def mesh(self, min_weight=2.0):
+        """(vertices, faces, colours) of the surfaces, or None if there aren't any."""
+        from skimage.measure import marching_cubes
+        sdf = self.sdf.reshape(self.shape)
+        seen = self.weight.reshape(self.shape) >= min_weight
+        if not seen.any() or sdf[seen].min() > 0 or sdf[seen].max() < 0:
+            return None
+        vol = np.where(seen, sdf, 1.0)
+        verts, faces, _, _ = marching_cubes(vol, level=0.0, mask=seen)
+        cell = np.clip(np.floor(verts).astype(int), 0, np.array(self.shape) - 1)
+        flat = np.ravel_multi_index(cell.T, self.shape)
+        cols = np.clip(self.colour[flat], 0, 255).astype(np.uint8)
+        return (self.lo + (verts + 0.5) * self.voxel).astype(np.float32), faces.astype(np.uint32), cols
+
+    def save(self, path):
+        np.savez_compressed(path, lo=self.lo, voxel=self.voxel, trunc=self.trunc,
+                            shape=np.array(self.shape), sdf=self.sdf.astype(np.float16),
+                            weight=self.weight.astype(np.float16),
+                            colour=self.colour.astype(np.uint8))
+
+    @classmethod
+    def load(cls, path):
+        d = np.load(path)
+        t = cls.__new__(cls)
+        t.lo, t.voxel, t.trunc = d["lo"], float(d["voxel"]), float(d["trunc"])
+        t.shape = tuple(int(v) for v in d["shape"])
+        t.sdf = d["sdf"].astype(np.float32)
+        t.weight = d["weight"].astype(np.float32)
+        t.colour = d["colour"].astype(np.float32)
+        idx = np.indices(t.shape).reshape(3, -1).T
+        t.centres = (t.lo + (idx + 0.5) * t.voxel).astype(np.float32)
+        return t
+
+
+def room_bounds(points, pad=0.3, most=(8.0, 8.0, 4.0)):
+    p = np.asarray(points, float)
+    lo, hi = np.percentile(p, 1, axis=0) - pad, np.percentile(p, 99, axis=0) + pad
+    centre = (lo + hi) / 2
+    half = np.minimum((hi - lo) / 2, np.asarray(most) / 2)
+    return centre - half, centre + half
 
 
 # --- what's where -----------------------------------------------------------------

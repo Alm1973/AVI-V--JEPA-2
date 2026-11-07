@@ -131,22 +131,70 @@ class SelfCalibration(unittest.TestCase):
         return out
 
     def test_it_finds_a_wrong_tilt(self):
-        de, g, scales, before, after = R.calibrate(self.views(12.0), hfov_deg=60.0)
-        self.assertAlmostEqual(de, 12.0, delta=1.0)
-        self.assertAlmostEqual(g, 1.0, delta=0.05)
-        self.assertLess(after, before)
+        c = R.calibrate(self.views(12.0), hfov_deg=60.0)
+        self.assertAlmostEqual(c["elevation_offset"], 12.0, delta=1.0)
+        self.assertAlmostEqual(c["yaw_gain"], 1.0, delta=0.05)
+        self.assertLess(c["mismatch_after"], c["mismatch_before"])
 
     def test_a_right_tilt_stays_right(self):
-        de, g, scales, before, after = R.calibrate(self.views(0.0), hfov_deg=60.0)
-        self.assertAlmostEqual(de, 0.0, delta=1.0)
+        c = R.calibrate(self.views(0.0), hfov_deg=60.0)
+        self.assertAlmostEqual(c["elevation_offset"], 0.0, delta=1.0)
 
     def test_and_each_pictures_depth_scale(self):
         rng = np.random.default_rng(1)
         true = rng.uniform(0.88, 1.12, 15)
-        de, g, scales, before, after = R.calibrate(self.views(0.0, true), hfov_deg=60.0)
-        fixed = np.array(scales) * true          # should be the same for every picture
+        c = R.calibrate(self.views(0.0, true), hfov_deg=60.0)
+        fixed = np.array(c["scales"]) * true          # should be the same for every picture
         self.assertLess(float(np.std(np.log(fixed))), 0.03)
-        self.assertLess(after, before)
+        self.assertLess(c["mismatch_after"], c["mismatch_before"])
+
+
+class TwoHeights(unittest.TestCase):
+    """From two lens positions the depth model's metres can be checked: only the true
+    scale makes the two heights' views agree."""
+
+    def views(self, tilt_errors, depth_scale):
+        out = []
+        for group, (lens_z, lens_x, els) in enumerate(((0.25, -0.05, (-35.0, -10.0, 15.0)),
+                                                       (0.40, 0.10, (-30.0, -5.0, 20.0)))):
+            for el in els:
+                for az in (-60.0, -30.0, 0.0, 30.0, 60.0):
+                    lens = (lens_x * math.cos(math.radians(az)),
+                            -lens_x * math.sin(math.radians(az)), lens_z)
+                    depth = render(lens, az, el, 70.0) * depth_scale
+                    out.append(R.View(depth, lens, az, el - tilt_errors[group], 70.0, (80, 45),
+                                      group=group))
+        return out
+
+    def test_each_shapes_tilt_and_the_true_metres(self):
+        c = R.calibrate(self.views((15.0, 6.0), 1.2), hfov_deg=60.0)
+        self.assertAlmostEqual(c["group_offsets"][0], 15.0, delta=1.0)
+        self.assertAlmostEqual(c["group_offsets"][1], 6.0, delta=1.0)
+        self.assertAlmostEqual(float(np.mean(c["scales"])) * 1.2, 1.0, delta=0.06)
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("skimage"), "needs scikit-image")
+class Surfaces(unittest.TestCase):
+    def test_the_rooms_walls_come_out_where_they_are(self):
+        views = SelfCalibration().views(0.0)
+        t = R.TSDF((-1.2, -2.7, -1.0), (4.2, 2.7, 1.9), voxel=0.08, trunc=0.24)
+        for v in views:
+            t.integrate(v)
+        verts, faces, cols = t.mesh(min_weight=1.0)
+        self.assertGreater(len(faces), 200)
+        # every surface vertex is near a wall, the floor, the ceiling or the table
+        x, y, z = verts[:, 0], verts[:, 1], verts[:, 2]
+        near = (np.minimum.reduce([abs(x + 1), abs(x - 4), abs(y + 2.5), abs(y - 2.5),
+                                   abs(z + 0.8), abs(z - 1.7), abs(z + 0.05)]) < 0.2)
+        self.assertGreater(near.mean(), 0.9)
+
+    def test_it_survives_a_save(self):
+        import os
+        import tempfile
+        t = R.TSDF((0, 0, 0), (1, 1, 1), voxel=0.25)
+        p = os.path.join(tempfile.mkdtemp(), "t.npz")
+        t.save(p)
+        self.assertEqual(R.TSDF.load(p).shape, t.shape)
 
 
 class OffTheFloor(unittest.TestCase):

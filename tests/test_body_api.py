@@ -113,9 +113,10 @@ class ThinkTest(unittest.TestCase):
     def test_a_spent_day_counts_for_nothing_even_when_the_count_says_otherwise(self):
         def spent(*a):
             raise P.ProviderError("openrouter", "HTTP 429: free-models-per-day")
+        noon = lambda: 1_790_000_000.0 // 86400 * 86400 + 43200   # not just before midnight UTC
         c = P.Chain(chain=[("openrouter", "u", "m", 50, 20)], send=spent,
-                    env={"OPENROUTER_API_KEY": "x"})
-        t = B.Thinking(c)
+                    env={"OPENROUTER_API_KEY": "x"}, clock=noon)
+        t = B.Thinking(c, clock=noon)
         self.assertGreater(t.left()["thoughts_left"], 0)
         out = B.think(c, t, [])
         self.assertGreater(out["retry_s"], 0)

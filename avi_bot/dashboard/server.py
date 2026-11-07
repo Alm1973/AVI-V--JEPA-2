@@ -968,6 +968,8 @@ class Arm:
                     continue
                 _settle(self.latest, timeout=SWEEP_SETTLE_S)
                 v = _stop_view(self, self.latest, body_mod.load(), self.snapshot())
+                if v is not None:
+                    v["group"] = room_group(v["joints"])
                 got = room_update(self, v) if v is not None else None
                 last_update = time.time()
                 if got:
@@ -3325,6 +3327,13 @@ def make_handler(st):
                 self._json({"items": arm.did_today()})
             elif self.path == "/curves":
                 self._json({"rows": arm.load_curves()})
+            elif self.path == "/room3d_mesh.bin":
+                data = mesh_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
             elif self.path == "/room3d.json":
                 self._json(room_json())
             elif self.path == "/room":
@@ -4328,7 +4337,7 @@ button{pointer-events:auto;margin-top:6px}</style>
 <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js",
 "three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script></head><body>
 <div id="info"><b>V's 3D room model</b> <span id="meta">loading...</span><br>
-<button id="scan">Scan again</button></div><div id="tags"></div>
+<button id="scan">Scan again</button> <button id="view">Show points</button></div><div id="tags"></div>
 <script type="module">
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -4348,7 +4357,28 @@ for (let i = 0; i < n; i++) {           // body frame (z up, y left) -> three (y
 const g = new THREE.BufferGeometry();
 g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
 g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-scene.add(new THREE.Points(g, new THREE.PointsMaterial({size: 0.025, vertexColors: true})));
+const cloud = new THREE.Points(g, new THREE.PointsMaterial({size: 0.025, vertexColors: true}));
+scene.add(cloud);
+// Solid surfaces: [nverts, nfaces] then float32 xyz, RGBA bytes, uint32 faces.
+let surf = null;
+const buf = await (await fetch("/room3d_mesh.bin")).arrayBuffer();
+if (buf.byteLength > 8) {
+  const [nv, nf] = new Uint32Array(buf, 0, 2);
+  const vin = new Float32Array(buf, 8, nv * 3), cin = new Uint8Array(buf, 8 + nv * 12, nv * 4);
+  const fin = new Uint32Array(buf, 8 + nv * 16, nf * 3);
+  const vp = new Float32Array(nv * 3), vc = new Float32Array(nv * 3);
+  for (let i = 0; i < nv; i++) { vp[3*i] = vin[3*i]; vp[3*i+1] = vin[3*i+2]; vp[3*i+2] = -vin[3*i+1];
+    vc[3*i] = cin[4*i]/255; vc[3*i+1] = cin[4*i+1]/255; vc[3*i+2] = cin[4*i+2]/255; }
+  const mg = new THREE.BufferGeometry();
+  mg.setAttribute("position", new THREE.BufferAttribute(vp, 3));
+  mg.setAttribute("color", new THREE.BufferAttribute(vc, 3));
+  mg.setIndex(new THREE.BufferAttribute(fin, 1));
+  surf = new THREE.Mesh(mg, new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide}));
+  scene.add(surf); cloud.visible = false;
+} else { document.getElementById("view").style.display = "none"; }
+document.getElementById("view").onclick = (e) => { if (!surf) return;
+  surf.visible = !surf.visible; cloud.visible = !surf.visible;
+  e.target.textContent = surf.visible ? "Show points" : "Show surfaces"; };
 const v = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshBasicMaterial({color: 0x33ccff}));
 scene.add(v); scene.add(new THREE.GridHelper(6, 12, 0x444444, 0x222222));
 cam.position.set(-2.5, 2.2, 2.5);
@@ -4377,6 +4407,8 @@ addEventListener("resize", () => { cam.aspect = innerWidth/innerHeight; cam.upda
 ROOM_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "room3d")
 ROOM_SHAPE = "ATTENTIVE"         # shoulder and elbow held through a scan, from this pose
 ROOM_WRIST_ROWS = (-45.0, -25.0, -5.0, 15.0, 35.0)   # tilt rows, from that pose's wrist
+ROOM_SHAPES = ((ROOM_SHAPE, ROOM_WRIST_ROWS),         # the two heights a scan looks from
+               ("OBSERVE", (-40.0, -15.0, 10.0)))
 ROOM_STEP_FRACTION = 0.4         # of the picture's width between stops: lots of overlap
 ROOM_FOCAL_PX = 1302.0           # MEASURED 2026-11-06 at 1280 wide (a 6 deg wrist tilt moved
                                  # the picture 141 px); [horizon]'s 48.6 deg said 1509
@@ -5047,6 +5079,21 @@ ROOM_ASK = ("This photo is what my camera sees right now. Find every object and 
 PEOPLE_WORDS = re.compile(r"\b(person|man|woman|boy|girl|people|face|human|child|kid)\b")
 
 
+def room_group(joints):
+    """Which of the scan's arm shapes a pose is nearest, for its tilt correction."""
+    taught = load_taught() or {}
+    best, far = 0, float("inf")
+    for g, (name, _) in enumerate(ROOM_SHAPES):
+        shape = taught.get(name) or poses.POSES.get(name)
+        if not shape:
+            continue
+        d = abs(float(shape["shoulder"]) - float(joints["shoulder"])) + \
+            abs(float(shape["elbow"]) - float(joints["elbow"]))
+        if d < far:
+            best, far = g, d
+    return best
+
+
 def room_hfov():
     return 2.0 * math.degrees(math.atan(640.0 / ROOM_FOCAL_PX))
 
@@ -5084,7 +5131,8 @@ def _place(arm, v, cal, scale, floor_z=None):
     height, a thing's points leave the floor out."""
     import cv2
     import numpy as np
-    de, gain = cal["elevation_offset"], cal["yaw_gain"]
+    de = (cal.get("group_offsets") or {}).get(str(v.get("group", 0)), cal["elevation_offset"])
+    gain = cal["yaw_gain"]
     az, el = v["az"] * gain, v["el"] + de
     w, h = v["size"]
     depth = v["depth"].astype(np.float32) * scale
@@ -5130,16 +5178,19 @@ def scan_room(arm, latest, why=""):
     try:
         arm.note(f"room scan: starting ({why})")
         taught = load_taught() or {}
-        shape = taught.get(ROOM_SHAPE) or start
-        base = {j: float(shape[j]) for j in poses.JOINTS}
         wlo, whi = arm.config.soft_limits("wrist")
-        wrists = sorted({round(max(wlo, min(whi, base["wrist"] + d)), 1)
-                         for d in ROOM_WRIST_ROWS})
-        stops = room3d_mod.plan(arm.config.soft_limits("base_yaw"), wrists,
-                                room_hfov() * ROOM_STEP_FRACTION)
+        stops = []
+        # Two heights: the second lens position, about 12 cm from the first, is what
+        # lets the views check the depth model's metres (he chose this, 2026-11-06).
+        for group, (name, rows) in enumerate(ROOM_SHAPES):
+            shape = taught.get(name) or poses.POSES.get(name) or start
+            base = {j: float(shape[j]) for j in poses.JOINTS}
+            wrists = sorted({round(max(wlo, min(whi, base["wrist"] + d)), 1) for d in rows})
+            stops += [(group, base, yaw, wrist) for yaw, wrist in room3d_mod.plan(
+                arm.config.soft_limits("base_yaw"), wrists, room_hfov() * ROOM_STEP_FRACTION)]
         model = body_mod.load()
         views = []
-        for yaw, wrist in stops:
+        for group, base, yaw, wrist in stops:
             if arm.engine.held():
                 arm.note("room scan: stopped by him")
                 break
@@ -5153,14 +5204,19 @@ def scan_room(arm, latest, why=""):
             _settle(latest, timeout=SWEEP_SETTLE_S)
             v = _stop_view(arm, latest, model, arm.snapshot())
             if v is not None:
+                v["group"] = group
                 views.append(v)
         if len(views) < 4:
             arm.note(f"room scan: only {len(views)} views, kept the old model")
             return {"error": "too few views"}
         rviews = [room3d_mod.View(v["small"], v["lens"], v["az"], v["el"], v["focal"],
-                                  v["size"]) for v in views]
-        de, gain, scales, before, after = room3d_mod.calibrate(rviews, room_hfov())
+                                  v["size"], group=v["group"]) for v in views]
+        c = room3d_mod.calibrate(rviews, room_hfov())
+        de, gain, scales = c["elevation_offset"], c["yaw_gain"], c["scales"]
+        before, after = c["mismatch_before"], c["mismatch_after"]
         cal = {"elevation_offset": de, "yaw_gain": gain, "focal_px": ROOM_FOCAL_PX,
+               "group_offsets": {str(g): round(o, 2) for g, o in c["group_offsets"].items()},
+               "metric": round(c["metric"], 3),
                "mismatch_before": round(before, 4), "mismatch_after": round(after, 4)}
         vox, things = room3d_mod.Voxels(), room3d_mod.Things()
         for v, sc in zip(views, scales):
@@ -5171,6 +5227,12 @@ def scan_room(arm, latest, why=""):
         for v, sc in zip(views, scales):
             for label, centre, aim, bp in _place(arm, v, cal, sc, cal["floor_z"])[2]:
                 things.seen(label, centre, aim, points=bp)
+        # Solid surfaces from all the views at once (perception/room3d.py TSDF).
+        lo, hi = room3d_mod.room_bounds(p)
+        tsdf = room3d_mod.TSDF(lo, hi)
+        for v, rv, sc in zip(views, rviews, scales):
+            tsdf.integrate(rv, c["group_offsets"], sc, gain, colours=v["colour"])
+        save_surfaces(tsdf)
         save_room(p, c, things, dict(cal, started=started, ended=time.time(),
                                      stops=len(stops), done=len(views), points=int(len(p)),
                                      things=len(things.words(999)), why=why,
@@ -5178,7 +5240,8 @@ def scan_room(arm, latest, why=""):
         arm.room_live = None                  # the updater reloads the fresh model
         arm.note(f"room scan: {len(views)}/{len(stops)} stops, {len(p)} points, "
                  f"{len(things.words(999))} things in {time.time() - started:.0f} s; tilt "
-                 f"{de:+.1f} deg, yaw x{gain:.3f}, mismatch {before:.3f} -> {after:.3f}")
+                 f"{cal['group_offsets']} deg, yaw x{gain:.3f}, metres x{c['metric']:.2f}, "
+                 f"mismatch {before:.3f} -> {after:.3f}")
         arm.bus.publish("room_scanned", {"things": things.words(25),
                                          "stops": f"{len(views)}/{len(stops)}"})
         return {"done": len(views), "stops": len(stops), "calibration": cal}
@@ -5194,6 +5257,31 @@ def scan_room(arm, latest, why=""):
         finally:
             arm.scanning = False
             arm.survey_lock.release()
+
+
+def save_surfaces(tsdf):
+    """The surfaces' volume, for live updates, and their mesh, for the page."""
+    import numpy as np
+    os.makedirs(ROOM_DIR, exist_ok=True)
+    tsdf.save(os.path.join(ROOM_DIR, "tsdf.npz"))
+    m = tsdf.mesh()
+    if m is not None:
+        verts, faces, cols = m
+        np.savez_compressed(os.path.join(ROOM_DIR, "mesh.npz"), verts=verts, faces=faces,
+                            colors=cols)
+
+
+def mesh_bytes():
+    """The mesh for the page: counts, then float32 vertices, RGBA colours, uint32 faces."""
+    import numpy as np
+    try:
+        d = np.load(os.path.join(ROOM_DIR, "mesh.npz"))
+    except (OSError, ValueError):
+        return b""
+    v, f, c = d["verts"].astype("<f4"), d["faces"].astype("<u4"), d["colors"].astype(np.uint8)
+    rgba = np.c_[c, np.full(len(c), 255, np.uint8)]
+    return (np.array([len(v), len(f)], "<u4").tobytes() + v.tobytes() + rgba.tobytes()
+            + f.tobytes())
 
 
 def save_room(points, colours, things, meta):
@@ -5222,8 +5310,9 @@ def room_update(arm, v):
     things = arm.room_things()
     cal = meta
     w, h = v["size"]
+    de = (cal.get("group_offsets") or {}).get(str(v.get("group", 0)), cal["elevation_offset"])
     rv = room3d_mod.View(v["small"], v["lens"], v["az"] * cal["yaw_gain"],
-                         v["el"] + cal["elevation_offset"], v["focal"], v["size"])
+                         v["el"] + de, v["focal"], v["size"])
     pu, pv, zf, inside = rv.project(old_p)
     scale = 1.0
     if inside.sum() > 200:
@@ -5256,6 +5345,15 @@ def room_update(arm, v):
         return bool(good[0] and z[0] <= scale * val[0] * 1.1)   # not hidden behind something
     things.looked(visible, labels)
     save_room(p, c, things, None)
+    tpath = os.path.join(ROOM_DIR, "tsdf.npz")
+    if os.path.exists(tpath):
+        tsdf = room3d_mod.TSDF.load(tpath)
+        groups = {int(k): float(x) for k, x in (cal.get("group_offsets") or {}).items()}
+        rv_raw = room3d_mod.View(v["small"], v["lens"], v["az"], v["el"], v["focal"],
+                                 v["size"], group=int(v.get("group", 0)))
+        tsdf.integrate(rv_raw, groups or cal["elevation_offset"], scale, cal["yaw_gain"],
+                       colours=v["colour"])
+        save_surfaces(tsdf)
     return {"seen": labels, "scale": round(scale, 3), "points": int(len(p))}
 
 
