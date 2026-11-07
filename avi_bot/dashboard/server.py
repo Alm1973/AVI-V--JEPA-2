@@ -4411,12 +4411,14 @@ addEventListener("resize", () => { cam.aspect = innerWidth/innerHeight; cam.upda
 """
 ROOM_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote", "room3d")
 ROOM_SHAPE = "ATTENTIVE"         # shoulder and elbow held through a scan, from this pose
-ROOM_WRIST_ROWS = (-45.0, -25.0, -5.0, 15.0, 35.0)   # tilt rows, from that pose's wrist
+# Tilt rows, from that pose's wrist. Every pass overlaps the last by at least 60%, his
+# ask (2026-11-06): the picture is 31 deg tall, so rows 11.4 deg apart (they were 20, 35%).
+ROOM_WRIST_ROWS = (-45.0, -33.6, -22.1, -10.7, 0.7, 12.1, 23.6, 35.0)
 # The heights a scan looks from. A second (OBSERVE, rows -40/-15/+10) was tried on
 # 2026-11-06: its views disagreed with the first by 36% against 19%, since the body
 # model has the camera wrong there, and it gave nothing. Add it back once that's fixed.
 ROOM_SHAPES = ((ROOM_SHAPE, ROOM_WRIST_ROWS),)
-ROOM_STEP_FRACTION = 0.4         # of the picture's width between stops: lots of overlap
+ROOM_STEP_FRACTION = 0.4         # of the picture's width between stops: 60% overlap
 ROOM_FOCAL_PX = 1302.0           # MEASURED 2026-11-06 at 1280 wide (a 6 deg wrist tilt moved
                                  # the picture 141 px); [horizon]'s 48.6 deg said 1509
 DENSE = (320, 180)               # points placed from each look
