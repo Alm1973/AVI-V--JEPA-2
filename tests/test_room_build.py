@@ -15,7 +15,7 @@ from avi_bot.perception import room3d as R
 
 HAVE = importlib.util.find_spec("cv2") is not None
 SRC = Path(__file__).resolve().parents[1] / "avi_bot" / "dashboard" / "server.py"
-NAMES = ("build_room", "_place", "save_room", "room_hfov", "room_json", "load_room_meta", "_finite", "_views_id", "room_group", "archive_dots", "load_dot_sets")
+NAMES = ("build_room", "_place", "save_room", "room_hfov", "room_json", "room_bin", "load_room_meta", "_finite", "_views_id", "room_group", "archive_dots", "load_dot_sets")
 
 
 @unittest.skipUnless(HAVE, "needs cv2")
@@ -74,7 +74,11 @@ class Building(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(room, name)), name)
         self.assertTrue(any(p.startswith("wall") for p in out["calibration"]["planes"]),
                         out["calibration"]["planes"])
-        self.assertGreater(len(ns["room_json"]()["points"]), 1000)
+        data = ns["room_bin"]()
+        jl = int(np.frombuffer(data[:4], "<u4")[0])
+        head = json.loads(data[4:4 + jl])
+        self.assertGreater(head["n"], 1000)
+        self.assertEqual(len(data), 4 + jl + head["n"] * 9)        # int16 xyz + rgb bytes
         meta = os.path.join(room, "scan.json")
         with open(meta, encoding="utf-8") as f:
             m = json.load(f)
@@ -82,6 +86,7 @@ class Building(unittest.TestCase):
         with open(meta, "w", encoding="utf-8") as f:
             json.dump(m, f)
         json.loads(json.dumps(ns["room_json"](), allow_nan=False))     # a browser can read it
+        ns["room_bin"]()
 
     def test_a_live_look_finds_its_arm_shape(self):
         """Scan shapes grew a third field, and the live corrections' lookup broke on it

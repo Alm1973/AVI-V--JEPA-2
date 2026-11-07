@@ -3327,8 +3327,13 @@ def make_handler(st):
                 self._json({"items": arm.did_today()})
             elif self.path == "/curves":
                 self._json({"rows": arm.load_curves()})
-            elif self.path == "/room3d.json":
-                self._json(room_json())
+            elif self.path == "/room3d.bin":
+                data = room_bin()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
             elif self.path == "/room":
                 page = ROOM_PAGE.encode("utf-8")
                 self.send_response(200)
@@ -4339,19 +4344,22 @@ button{pointer-events:auto;margin-top:6px}</style>
 <script type="module">
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
-const r = await (await fetch("/room3d.json")).json();
+const buf = await (await fetch("/room3d.bin")).arrayBuffer();
+const jl = new DataView(buf).getUint32(0, true);
+const r = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, jl)));
+const P = new Int16Array(buf, 4 + jl, r.n * 3), C = new Uint8Array(buf, 4 + jl + r.n * 6, r.n * 3);
 const meta = document.getElementById("meta");
-meta.textContent = r.scan ? `${r.points.length/3} points, ${r.things.length} things, scanned ` +
+meta.textContent = r.scan ? `${r.n} points, ${r.things.length} things, scanned ` +
   new Date(r.scan.ended*1000).toLocaleString() : "no scan yet";
 document.getElementById("scan").onclick = async () => {
   await fetch("/room_scan", {method: "POST", body: "{}"}); meta.textContent = "scanning...";};
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.01, 50);
 const ren = new THREE.WebGLRenderer({antialias: true});
 ren.setSize(innerWidth, innerHeight); document.body.appendChild(ren.domElement);
-const P = r.points, n = P.length/3, pos = new Float32Array(P.length), col = new Float32Array(P.length);
-for (let i = 0; i < n; i++) {           // body frame (z up, y left) -> three (y up)
-  pos[3*i] = P[3*i]; pos[3*i+1] = P[3*i+2]; pos[3*i+2] = -P[3*i+1];
-  col[3*i] = r.colors[3*i]/255; col[3*i+1] = r.colors[3*i+1]/255; col[3*i+2] = r.colors[3*i+2]/255; }
+const n = r.n, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+for (let i = 0; i < n; i++) {           // mm, body frame (z up, y left) -> metres, three (y up)
+  pos[3*i] = P[3*i]/1000; pos[3*i+1] = P[3*i+2]/1000; pos[3*i+2] = -P[3*i+1]/1000;
+  col[3*i] = C[3*i]/255; col[3*i+1] = C[3*i+1]/255; col[3*i+2] = C[3*i+2]/255; }
 const g = new THREE.BufferGeometry();
 g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
 g.setAttribute("color", new THREE.BufferAttribute(col, 3));
@@ -5518,23 +5526,35 @@ def _finite(x):
 
 
 def room_json():
-    """The model for the page: points (x, y, z in metres, z up), colours, things."""
-    import numpy as np
-    try:
-        d = np.load(os.path.join(ROOM_DIR, "points.npz"))
-        pts, cols = d["points"], d["colors"]
-    except (OSError, KeyError, ValueError):
-        pts, cols = np.zeros((0, 3)), np.zeros((0, 3))
+    """The model's words for the page: things and the scan's notes (finite, so a browser
+    can read them). The dots come separately, in room_bin."""
     try:
         with open(os.path.join(ROOM_DIR, "things.json"), encoding="utf-8") as f:
             things = room3d_mod.Things(json.load(f)).sure()
     except (OSError, ValueError):
         things = []
-    return {"points": [round(float(v), 3) for v in np.asarray(pts).ravel()],
-            "colors": [int(v) for v in np.asarray(cols).ravel()],
-            "things": [{"label": r["label"], "where": r["where"], "shape": r.get("shape"),
+    return {"things": [{"label": r["label"], "where": r["where"], "shape": r.get("shape"),
                         "last_seen": r["last_seen"]} for r in things],
             "scan": _finite(load_room_meta())}
+
+
+def room_bin():
+    """The model for the page in one binary: a uint32 length, that much JSON (room_json
+    plus the dot count, padded to 4 bytes), then the dots as int16 millimetres (x, y, z,
+    z up) and their colours as bytes. 27 MB of JSON numbers took seconds to load and parse;
+    this is a quarter of that (2026-11-07)."""
+    import numpy as np
+    try:
+        d = np.load(os.path.join(ROOM_DIR, "points.npz"))
+        pts, cols = np.asarray(d["points"], float), np.asarray(d["colors"], np.uint8)
+    except (OSError, KeyError, ValueError):
+        pts, cols = np.zeros((0, 3)), np.zeros((0, 3), np.uint8)
+    ok = np.all(np.abs(pts) < 32.0, axis=1)
+    pts, cols = pts[ok], cols[ok]
+    head = json.dumps(dict(room_json(), n=int(len(pts))), allow_nan=False).encode("utf-8")
+    head += b" " * (-len(head) % 4)
+    return (np.array([len(head)], "<u4").tobytes() + head
+            + np.round(pts * 1000.0).astype("<i2").tobytes() + cols.tobytes())
 
 
 def sweep_plan(start_yaw, start_wrist, yaw_range, wrist_range, step, rows=None):
