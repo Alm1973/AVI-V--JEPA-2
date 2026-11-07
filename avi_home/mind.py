@@ -22,6 +22,8 @@ import alarms as alarms_mod                           # noqa: E402
 import outcomes as outcomes_mod                       # noqa: E402
 import plans as plans_mod                             # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
+import brief as brief_mod                             # noqa: E402
+import google_tool                                    # noqa: E402
 import state as state_mod                             # noqa: E402
 import tools as tools_mod                             # noqa: E402
 from body import FAST, MODELS, Body, BodyError        # noqa: E402,F401
@@ -91,6 +93,7 @@ INTRODUCED = re.compile(r"\b(I'?m|I am|my name is|name's|call me|called)\s+V\b",
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 SAT_DOWN_S = 45.0           # at his desk this long, face in view: settled, a good moment
 NEW_DAY_GAP_S = 3 * 3600.0  # not seen up and about this long, then a new date: his day starts
+WAKE_TALK = re.compile(r"\b(alarm|wake|morning|tomorrow|sleep|bed ?time|get up)\b", re.I)
 ASKS_ABOUT_IT = re.compile(r"\b(you (good|ok|okay|alright|all right)|what'?s wrong|what happened|"
                            r"anything (to share|you want|wrong)|how are you|are you (ok|okay|good)|"
                            r"everything (ok|okay|good|alright|fine)|what'?s up with you|problem)", re.I)
@@ -119,6 +122,10 @@ class Mind:
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
         self.tools = tools_mod.Tools(body, memory, self.skills, self.connectors,
                                      self.home, mind=self)
+        # Its own Google connection: the brief fetches off the mind's thread, and the
+        # API client isn't safe to share across threads.
+        self.brief = brief_mod.Brief(memory, google_tool.Google(self.home), clock)
+        self.brief_fetched, self.brief_fetching = None, False
         self.outcomes = outcomes_mod.Outcomes(memory, clock)
         self.models = reflect_mod.Models().load(memory)
         self.after = memory.get("after", 0)
@@ -181,6 +188,32 @@ class Mind:
             if not ok:
                 self.pending.append({"kind": "alarm_failed", "ts": now,
                                      "detail": dict(detail, why=out)})
+
+    def keep_brief(self):
+        """His next events and new important mail, fetched off this thread (a slow Google
+        call mustn't hold up his words) and kept on it."""
+        if self.brief_fetched is not None:
+            self.brief.store(self.brief_fetched)
+            self.brief_fetched = None
+        if self.brief_fetching or self.talking():
+            return
+        try:
+            due = self.brief.due()
+        except Exception:
+            return
+        if not due:
+            return
+        self.brief_fetching = True
+
+        def fetch():
+            try:
+                self.brief_fetched = self.brief.fetch()
+            except Exception as exc:
+                self.brief_fetched = []
+                self.log(f"couldn't make the brief: {exc!r}")
+            finally:
+                self.brief_fetching = False
+        threading.Thread(target=fetch, name="brief", daemon=True).start()
 
     def check_mail(self):
         """New mail wakes it, like anything else that happens."""
@@ -360,6 +393,7 @@ class Mind:
             self.pending.append({"kind": "job_ended", "ts": now, "detail": done})
         self.ring_alarms(now)
         self.check_mail()
+        self.keep_brief()
         try:
             self.state = self.body.state()
         except BodyError:
@@ -437,6 +471,13 @@ class Mind:
         if troubles:
             lines.append("What went wrong for you lately:\n" + "\n".join(
                 "- " + cut(t) for t in troubles))
+        # The real schedule, so it never repeats a stale one ("it won't ring this
+        # morning", after it had been fixed, 2026-11-07). Mid-talk only if he's on it.
+        if not talking or any(WAKE_TALK.search((e.get("detail") or {}).get("text") or "")
+                              for e in words):
+            wake = self.state.get("wake_alarm_next")
+            lines.append(f"His wake-up alarm next rings: {wake}." if wake
+                         else "His wake-up alarm isn't set to ring this week.")
         alarms = self.alarms.words()
         if alarms:
             lines.append("Alarms set (each starts its skill as a job then): " + "; ".join(alarms))
@@ -474,6 +515,13 @@ class Mind:
                 lines.append(f"Thinking left today: about {left} thoughts.")
         if words:
             lines.append(self._his_words(words[-4:], did, now))
+            if any(brief_mod.GREETING.search((e.get("detail") or {}).get("text") or "")
+                   for e in words if self.fresh(e)):
+                worth = self.brief.words()
+                lines.append(("Worth telling him, from his calendar and mail (lead with one, "
+                              "in a few words):\n" + "\n".join("- " + w for w in worth))
+                             if worth else "Nothing new to tell him: greet him back in a few "
+                                           "words.")
         elif others:
             lines.append("That's what just happened.")
         else:

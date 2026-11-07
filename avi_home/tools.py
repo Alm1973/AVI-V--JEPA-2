@@ -300,6 +300,14 @@ OWN_LINES = re.compile(
     r"|\b(?:odd|weird|strange)\s+(?:messages?|remarks?|lines?|bits?)\b"
     r"|\b(?:last|earlier|few)\s+(?:few\s+)?(?:lines?|repl(?:y|ies))\b[^.?!]{0,30}"
     r"\b(?:cut|garbled|didn'?t fit|wrong)", re.I)
+# "What can I do for you?", "Anything you want me to do this evening?": 32 of its 468
+# lines, three in one hour (2026-11-06). He wants it to bring things, not ask for them.
+GENERIC_OFFER = re.compile(
+    r"\b(what can i do for you|anything (?:else )?(?:you'?d like|you want|you need|i can do)|"
+    r"do you need anything|did you need (?:something|anything)|what do you need|"
+    r"i'?m here (?:if|when|whenever) you need|need anything|how can i help)\b", re.I)
+NOT_GENERIC = ("not said: don't ask what he needs; he'll say. Say one useful thing you "
+               "know (his day, a plan, something you noticed), or just greet him back.")
 NOT_ABOUT_YOUR_LINES = ("not said: don't talk about your own lines being cut off or garbled; "
                         "he asked you to stop. Just answer what he said.")
 # Talk like a conversation: past this many words it isn't said, and it's told why.
@@ -354,6 +362,8 @@ class Tools:
             return NOT_GOING_QUIET
         if OWN_LINES.search(text or ""):
             return NOT_ABOUT_YOUR_LINES
+        if GENERIC_OFFER.search(text or ""):
+            return NOT_GENERIC
         if CANT_SEE.search(text or "") and self._clock() - self.searched_at > SEARCH_S:
             return NOT_WITHOUT_LOOKING
         if len((text or "").split()) > SAY_WORDS:

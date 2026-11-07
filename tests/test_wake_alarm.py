@@ -50,6 +50,15 @@ class WakeAlarmTest(unittest.TestCase):
         self.assertTrue(self.a.due(at(*SAT, 9, 20)))
         self.assertFalse(self.a.due(at(*THU, 6, 30)))
 
+    def test_it_says_when_it_next_rings(self):
+        self.assertEqual(self.a.next_ring(at(*THU, 6, 0)), "Thursday 06:30")
+        self.assertEqual(self.a.next_ring(at(*THU, 9, 0)), "Friday 06:30")
+        self.a.set("time", date="2026-11-07", at="07:00")
+        self.assertEqual(self.a.next_ring(at(*SAT, 0, 30)), "Saturday 07:00 (just that day)")
+        self.assertEqual(self.a.next_ring(at(*SAT, 9, 0)), "Monday 06:30")
+        self.a.set("off")
+        self.assertIsNone(self.a.next_ring(at(*SAT, 9, 0)))
+
     def test_no_school_is_skipped(self):
         self.a.set("skip", date="2026-11-05")
         self.assertFalse(self.a.due(at(*THU, 6, 35)))

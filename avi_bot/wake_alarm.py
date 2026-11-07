@@ -133,6 +133,22 @@ class WakeAlarm:
         start = self._at(now, at)
         return start <= now < start + WINDOW_S
 
+    def next_ring(self, now=None):
+        """When it next rings, as he'd say it ("Saturday 07:00"), or None if not within a
+        week. The mind is shown this, so it never tells him a stale schedule."""
+        now = self.clock() if now is None else now
+        for k in range(8):
+            day = now + k * 86400
+            d = self._today(day)
+            at = self.time_on(day)
+            if at is None or d in self.state["skip"] or d in self.state["done"]:
+                continue
+            if k == 0 and now >= self._at(day, at) + WINDOW_S:
+                continue
+            return time.strftime("%A", time.localtime(day)) + " " + at + (
+                " (just that day)" if d in self.state.get("once", {}) else "")
+        return None
+
     def tomorrow(self, now=None):
         """The next day it would go off, and whether it will: for the mind's evening check."""
         now = self.clock() if now is None else now

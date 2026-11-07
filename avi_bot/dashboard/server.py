@@ -855,6 +855,7 @@ class Arm:
                 # so the mind can tell who it's with.
                 "people": (loop.faces.in_view(now)
                            if getattr(loop, "faces", None) else []),
+                "wake_alarm_next": self._alarm_next(),
                 # The face seen most by far: whose room it is.
                 "his_face": (faces_mod.name_of(loop.faces.owner()["id"])
                              if getattr(loop, "faces", None) and loop.faces.owner() else None),
@@ -1345,6 +1346,12 @@ class Arm:
         out = host.run_tool(name, args)
         self.hold(60.0)
         return out
+
+    def _alarm_next(self):
+        try:
+            return self.wake_alarm().next_ring()
+        except Exception:
+            return None
 
     def save_pose(self, name):
         """Keep where the arm is now under a name of its own, to go back to with
