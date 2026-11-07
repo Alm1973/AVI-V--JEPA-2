@@ -95,6 +95,9 @@ INTRODUCED = re.compile(r"\b(I'?m|I am|my name is|name's|call me|called)\s+V\b",
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 SAT_DOWN_S = 45.0           # at his desk this long, face in view: settled, a good moment
 NEW_DAY_GAP_S = 3 * 3600.0  # not seen up and about this long, then a new date: his day starts
+CONFUSED = re.compile(r"(not sure what you mean|you'?ve lost me|lost me there|i don'?t follow|"
+                      r"what do you mean|didn'?t catch|heard about what|not sure what .{0,20} "
+                      r"(was|is) about|fill me in)", re.I)
 GREETED = re.compile(r"\b(welcome back|hi|hey|hello|good (morning|afternoon|evening))\b", re.I)
 WAKE_TALK = re.compile(r"\b(alarm|wake|morning|tomorrow|sleep|bed ?time|get up)\b", re.I)
 ASKS_ABOUT_IT = re.compile(r"\b(you (good|ok|okay|alright|all right)|what'?s wrong|what happened|"
@@ -577,12 +580,25 @@ class Mind:
                     " and have nothing new: no need to again.")
         return "Nothing new from his calendar or mail."
 
+    CONFUSED_S = 240.0          # its own lost replies this recent
+    CONFUSED_N = 2              # this many: he's likely talking to someone else
+
+    def _confused_lately(self, did, now):
+        lost = [a for a in did if a["kind"] in tools_mod.SPOKEN
+                and 0 <= now - a["ts"] <= self.CONFUSED_S and CONFUSED.search(a.get("detail") or "")]
+        return len(lost) >= self.CONFUSED_N
+
     ANSWERING_S = 45.0          # his words this soon after it spoke are an answer
 
     def _addressed(self, e, did, now):
         """Did he speak to it: called it ("hey V", its name), answered it, or typed it?
-        Events from before the body said so count as spoken to it."""
+        Events from before the body said so count as spoken to it. After its own replies
+        kept not fitting, only its name counts: it answered his phone call line by line,
+        "Heard about what?", "You've lost me there" (2026-11-07)."""
         d = e.get("detail") or {}
+        if "named" in d and not d.get("named") and not d.get("typed") \
+                and self._confused_lately(did, e.get("ts") or now):
+            return False
         if "called" not in d or d.get("called") or d.get("typed"):
             return True
         since = d.get("since_v")

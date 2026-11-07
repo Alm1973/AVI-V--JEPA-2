@@ -1994,10 +1994,10 @@ class Arm:
             # and half-sentences ("Snip?", "a question to someone else", 2026-11-05/06).
             since_v = (round(time.time() - speaker.last_at, 1)
                        if speaker is not None and getattr(speaker, "last_at", 0) else None)
+            named = kind == "command" or bool(NAMES_V.search(text))
             self.bus.publish("reply", {"text": text,
-                                       "called": kind == "command" or bool(
-                                           NAMES_V.search(text) or ASKS.search(text)),
-                                       "since_v": since_v})
+                                       "called": named or bool(ASKS.search(text)),
+                                       "named": named, "since_v": since_v})
             # It turns to him and shows it heard while it thinks of an answer.
             threading.Thread(target=self._acknowledge, name="acknowledge",
                              daemon=True).start()

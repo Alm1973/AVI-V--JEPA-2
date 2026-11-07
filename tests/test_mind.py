@@ -1114,6 +1114,22 @@ class SmallerThoughts(Base):
             msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))], words)
             self.assertEqual("What went wrong for you lately" in msgs[1]["content"], shown, words)
 
+    def test_after_two_lost_replies_only_its_name_counts(self):
+        """His phone call, answered line by line (2026-11-07 11:42)."""
+        m = self.mind()
+        did = [{"kind": "say", "ts": BASE - 60,
+                "detail": json.dumps({"text": "Heard about what? Fill me in."})},
+               {"kind": "say", "ts": BASE - 20,
+                "detail": json.dumps({"text": "You've lost me there, but go on."})}]
+        call = {"kind": "reply", "ts": BASE, "detail": {"text": "Do you still have a lot of music?",
+                                                        "called": True, "named": False,
+                                                        "since_v": 5.0}}
+        self.assertFalse(m._addressed(call, did, BASE))
+        named = {"kind": "reply", "ts": BASE, "detail": {"text": "V, what time is it",
+                                                         "called": True, "named": True}}
+        self.assertTrue(m._addressed(named, did, BASE))
+        self.assertTrue(m._addressed(call, did[:1], BASE))          # once isn't a pattern
+
     def test_while_talking_it_sees_the_conversation_so_far(self):
         m = self.mind()
         self.memory.event({"seq": 1, "ts": BASE - 120, "kind": "reply",
