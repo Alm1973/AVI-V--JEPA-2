@@ -1388,9 +1388,10 @@ class Arm:
                     "parameters": {"type": "object", "properties": {"on": {"type": "boolean"}},
                                    "required": ["on"]}})
         out.append({"name": "alarm", "description":
-                    "His school-day wake-up alarm, which your body runs: it talks and moves "
-                    "until he's out of bed. skip a date with no school or a break (YYYY-MM-DD), "
-                    "unskip, time (HH:MM), on, off, stop_today, status.",
+                    "His wake-up alarm, which your body runs: it talks and moves until he's "
+                    "out of bed. School days ring at its time. time (HH:MM) changes that; "
+                    "time with a date (YYYY-MM-DD) rings that day only, any day, for \"wake "
+                    "me at 7 tomorrow\". skip/unskip a date, on, off, stop_today, status.",
                     "parameters": {"type": "object", "properties": {
                         "action": {"type": "string", "enum": ["status", "skip", "unskip", "time",
                                                               "on", "off", "stop_today"]},

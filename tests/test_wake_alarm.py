@@ -31,6 +31,25 @@ class WakeAlarmTest(unittest.TestCase):
         self.assertFalse(self.a.due(at(*THU, 8, 0)))
         self.assertFalse(self.a.due(at(*SAT, 6, 30)))
 
+    def test_a_one_off_day_rings_on_a_saturday_and_leaves_school_days_alone(self):
+        """2026-11-07, 00:23 Saturday: "wake me up at 7" moved his school-day alarm to 7
+        and still wouldn't have rung that morning."""
+        self.now[0] = at(*SAT, 0, 23)
+        self.a.set("time", date="2026-11-07", at="07:00")
+        self.assertTrue(self.a.due(at(*SAT, 7, 0)))
+        self.assertFalse(self.a.due(at(*SAT, 6, 30)))
+        self.assertEqual(self.a.state["time"], "06:30")
+        self.assertTrue(self.a.due(at(2026, 11, 9, 6, 30)))           # Monday as before
+        self.assertFalse(self.a.due(at(2026, 11, 8, 7, 0)))           # Sunday: just once
+        self.assertEqual(self.a.tomorrow(at(2026, 11, 6, 22, 0)),
+                         {"date": "2026-11-07", "time": "07:00", "will_ring": True})
+
+    def test_a_one_off_day_rings_even_with_the_school_alarm_off(self):
+        self.a.set("off")
+        self.a.set("time", date="2026-11-07", at="09:15")
+        self.assertTrue(self.a.due(at(*SAT, 9, 20)))
+        self.assertFalse(self.a.due(at(*THU, 6, 30)))
+
     def test_no_school_is_skipped(self):
         self.a.set("skip", date="2026-11-05")
         self.assertFalse(self.a.due(at(*THU, 6, 35)))

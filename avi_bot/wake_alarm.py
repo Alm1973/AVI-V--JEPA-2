@@ -60,6 +60,7 @@ class WakeAlarm:
             got = {}
         return {"time": got.get("time", WAKE_AT), "days": list(got.get("days", DAYS)),
                 "on": got.get("on", True), "skip": list(got.get("skip", [])),
+                "once": dict(got.get("once", {})),
                 "done": list(got.get("done", []))[-30:]}
 
     def _save(self):
@@ -71,9 +72,21 @@ class WakeAlarm:
 
     # --- what the mind and he can change ---------------------------------------
     def set(self, action, date=None, at=None):
-        """skip (a date: no school, a break), unskip, time (HH:MM), on, off, status."""
+        """skip (a date: no school, a break), unskip, time (HH:MM), on, off, status.
+        time with a date is that day only, any day of the week, and leaves the school-day
+        time alone: "wake me up at 7" past midnight on a Saturday moved his weekday alarm
+        to 7 and still didn't ring that Saturday (2026-11-07)."""
         s = self.state
-        if action == "skip" and date:
+        s.setdefault("once", {})
+        if action == "time" and at and date:
+            hh, mm = (int(x) for x in str(at).split(":"))
+            s["once"][str(date)] = f"{hh:02d}:{mm:02d}"
+            s["skip"] = [d for d in s["skip"] if d != date]
+            s["done"] = [d for d in s["done"] if d != date]
+            today = self._today(self.clock())
+            s["once"] = {d: t for d, t in s["once"].items() if d >= today}
+        elif action == "skip" and date:
+            s["once"].pop(str(date), None)
             s["skip"] = sorted(set(s["skip"]) | {date})[-60:]
         elif action == "unskip" and date:
             s["skip"] = [d for d in s["skip"] if d != date]
@@ -85,8 +98,8 @@ class WakeAlarm:
         elif action == "stop_today":
             self.finish("stopped for today")
         elif action != "status":
-            return {"error": "actions: skip, unskip (date YYYY-MM-DD), time (HH:MM), on, off, "
-                             "stop_today, status"}
+            return {"error": "actions: skip, unskip (date YYYY-MM-DD), time (HH:MM; with a "
+                             "date, that day only), on, off, stop_today, status"}
         self._save()
         return {"alarm": dict(s, ringing=self.ringing_since is not None)}
 
@@ -94,19 +107,30 @@ class WakeAlarm:
     def _today(self, now):
         return time.strftime("%Y-%m-%d", time.localtime(now))
 
-    def _at(self, now):
+    def time_on(self, now):
+        """When it rings on that day: its one-off time, else the school-day time on a
+        school day, else None."""
+        s, day = self.state, self._today(now)
+        if day in s.get("once", {}):
+            return s["once"][day]
+        if s["on"] and time.localtime(now).tm_wday in s["days"]:
+            return s["time"]
+        return None
+
+    def _at(self, now, at=None):
         lt = time.localtime(now)
-        hh, mm = (int(x) for x in self.state["time"].split(":"))
+        hh, mm = (int(x) for x in (at or self.state["time"]).split(":"))
         return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
 
     def due(self, now=None):
         now = self.clock() if now is None else now
         s, today = self.state, self._today(now)
-        if not s["on"] or today in s["skip"] or today in s["done"]:
+        if today in s["skip"] or today in s["done"]:
             return False
-        if time.localtime(now).tm_wday not in s["days"]:
+        at = self.time_on(now)
+        if at is None:
             return False
-        start = self._at(now)
+        start = self._at(now, at)
         return start <= now < start + WINDOW_S
 
     def tomorrow(self, now=None):
@@ -114,9 +138,9 @@ class WakeAlarm:
         now = self.clock() if now is None else now
         day = now + 86400
         d = self._today(day)
-        will = (self.state["on"] and time.localtime(day).tm_wday in self.state["days"]
-                and d not in self.state["skip"])
-        return {"date": d, "time": self.state["time"], "will_ring": will}
+        at = self.time_on(day)
+        will = at is not None and d not in self.state["skip"]
+        return {"date": d, "time": at or self.state["time"], "will_ring": will}
 
     # --- ringing -----------------------------------------------------------------
     def step(self, seen, now=None):
