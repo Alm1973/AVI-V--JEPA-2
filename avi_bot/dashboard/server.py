@@ -5346,15 +5346,29 @@ def load_views():
         return pickle.load(f)
 
 
-def build_room(arm, views, why, started=None, n_stops=None):
-    """From a scan's views to the model: calibrate, place points and things, fuse
-    surfaces, save. Separate from the capture so a fix can be rebuilt from the same views."""
+def build_room(arm, views, why, started=None, n_stops=None, scan_id=None):
+    """From a scan's views to the model: calibrate, place points and things, combine
+    with every earlier scan's dots, build surfaces, save. Separate from the capture so a
+    fix can be rebuilt from the same views."""
+    import numpy as np
     started = time.time() if started is None else started
+    scan_id = scan_id or _views_id()
     rviews = [room3d_mod.View(v["small"], v["lens"], v["az"], v["el"], v["focal"],
                               v["size"], group=v.get("group", 0)) for v in views]
     calib = room3d_mod.calibrate(rviews, room_hfov())
     dropped = 0
+    close = None
     if not room3d_mod.heights_agree(calib):
+        # Its dots are still kept, as their own set: lined up by shape when the sets are
+        # combined, and left out if they don't fit even then.
+        cal_all = {"elevation_offset": calib["elevation_offset"], "yaw_gain": calib["yaw_gain"],
+                   "group_offsets": {str(g): o for g, o in calib["group_offsets"].items()},
+                   "boxes": False}
+        cvox = room3d_mod.Voxels()
+        for v, sc in zip(views, calib["scales"]):
+            if v.get("group", 0) != 0:
+                cvox.add(*_place(arm, v, cal_all, sc)[:2])
+        close = cvox.arrays()
         # The second height's views don't fit the first: the body model has its camera
         # wrong there. A model from the first height alone is better than a blurred one.
         keep = [k for k, rv in enumerate(rviews) if rv.group == 0]
@@ -5385,19 +5399,20 @@ def build_room(arm, views, why, started=None, n_stops=None):
     for v, sc, b in zip(views, scales, bends):
         for label, centre, aim, bp in _place(arm, v, cal, sc, cal["floor_z"], bend=b)[2]:
             things.seen(label, centre, aim, points=bp)
-    lo, hi = room3d_mod.room_bounds(points)
-    tsdf = room3d_mod.TSDF(lo, hi)
-    nb = room3d_mod.near_box()
-    near = room3d_mod.TSDF(nb[0], nb[1], voxel=room3d_mod.NEAR_VOXEL_M,
-                           trunc=room3d_mod.NEAR_TRUNC_M)
-    for v, bv in zip(views, bviews):
-        tsdf.integrate(bv, calib["group_offsets"], 1.0, gain, colours=v["colour"])
-        near.integrate(bv, calib["group_offsets"], 1.0, gain, colours=v["colour"])
     planes = room3d_mod.room_planes(points, colours, origin=(0.0, 0.0, 0.25),
                                     floor_z=cal["floor_z"])
     cal["planes"] = [f"{pl['kind']} ({pl['points']} points)" for pl in planes]
     things.tidy(planes, ROOM_SURE_AFTER_SCAN)
-    save_surfaces(tsdf, near, planes)
+    archive_dots(f"scan_{scan_id}", points, colours)
+    if close is not None and len(close[0]):
+        archive_dots(f"scan_{scan_id}_close", *close)
+    sets = load_dot_sets(first=f"scan_{scan_id}")
+    points, colours, merged = room3d_mod.merge_dots(sets)
+    cal["combined"] = [list(m) for m in merged]
+    arm.note("room scan: combined dots: " + "; ".join(
+        f"{n} {how}" + (f" ({b:.2f} -> {a:.2f} m)" if how != "base" else "")
+        for n, how, b, a in merged))
+    save_surfaces(points, colours)
     save_room(points, colours, things, dict(
         cal, started=started, ended=time.time(), stops=n_stops or len(views),
         done=len(views), points=int(len(points)), things=len(things.words(999)), why=why,
@@ -5413,45 +5428,66 @@ def build_room(arm, views, why, started=None, n_stops=None):
     return {"done": len(views), "calibration": cal}
 
 
-def load_surfaces():
-    """(main volume, fine volume around V or None, planes), or None before any scan."""
-    import pickle
-    try:
-        tsdf = room3d_mod.TSDF.load(os.path.join(ROOM_DIR, "tsdf.npz"))
-    except (OSError, ValueError, KeyError):
-        return None
-    try:
-        near = room3d_mod.TSDF.load(os.path.join(ROOM_DIR, "tsdf_near.npz"))
-    except (OSError, ValueError, KeyError):
-        near = None
-    try:
-        with open(os.path.join(ROOM_DIR, "planes.pkl"), "rb") as f:
-            planes = pickle.load(f)
-    except (OSError, ValueError, EOFError, pickle.UnpicklingError):
-        planes = []
-    return tsdf, near, planes
+DOTS_DIR = os.path.join(ROOM_DIR, "dots")
 
 
-def save_surfaces(tsdf, near=None, planes=()):
-    """The surfaces' volumes, for live updates, and one mesh for the page: the room in
-    4 cm voxels, the space around V in 1.5 cm, walls, floor and ceiling laid flat and
-    their holes filled, then smoothed."""
-    import pickle
+def _views_id():
+    """A scan's name, from when its views were saved: a rebuild of the same views keeps
+    the same name, so it replaces its own dots rather than adding a copy."""
+    try:
+        return time.strftime("%Y%m%d-%H%M%S", time.localtime(
+            os.path.getmtime(os.path.join(ROOM_DIR, "views.pkl"))))
+    except OSError:
+        return time.strftime("%Y%m%d-%H%M%S")
+
+
+def archive_dots(name, points, colours):
+    """One scan's dots, kept for good (he asked for every scan's dots, combined)."""
     import numpy as np
-    os.makedirs(ROOM_DIR, exist_ok=True)
-    tsdf.save(os.path.join(ROOM_DIR, "tsdf.npz"))
-    if near is not None:
-        near.save(os.path.join(ROOM_DIR, "tsdf_near.npz"))
-    with open(os.path.join(ROOM_DIR, "planes.pkl"), "wb") as f:
-        pickle.dump(list(planes or ()), f, protocol=4)
-    box = (near.lo, near.lo + np.asarray(near.shape) * near.voxel) if near is not None else None
-    main = tsdf.mesh(planes=planes, keep=(lambda c: ~room3d_mod.in_box(c, box)) if box else None)
-    fine = (near.mesh(planes=planes, keep=lambda c: room3d_mod.in_box(c, box))
-            if near is not None else None)
+    os.makedirs(DOTS_DIR, exist_ok=True)
+    np.savez_compressed(os.path.join(DOTS_DIR, name + ".npz"),
+                        points=np.asarray(points, np.float32), colors=np.asarray(colours, np.uint8))
+
+
+def load_dot_sets(first=None):
+    """[(name, points, colours)]: `first`, then the rest newest first."""
+    import numpy as np
+    try:
+        names = sorted((f[:-4] for f in os.listdir(DOTS_DIR) if f.endswith(".npz")), reverse=True)
+    except OSError:
+        return []
+    if first in names:
+        names.remove(first)
+        names.insert(0, first)
+    out = []
+    for n in names:
+        try:
+            d = np.load(os.path.join(DOTS_DIR, n + ".npz"))
+            out.append((n, d["points"], d["colors"]))
+        except (OSError, ValueError, KeyError):
+            continue
+    return out
+
+
+def save_surfaces(points, colours):
+    """The page's surfaces, built from the dots themselves (2026-11-06: "the dots look
+    amazing ... the surface generation is where it all goes wrong"): the room in 4 cm
+    cells, the space around V in 2.5 cm, in the dots' own colours."""
+    import numpy as np
+    p, c = np.asarray(points, float), np.asarray(colours)
+    if len(p) < 50:
+        return
+    ok = room3d_mod.in_box(p, room3d_mod.room_bounds(p))
+    p, c = p[ok], c[ok]
+    box = room3d_mod.near_box()
+    main = room3d_mod.mesh_from_dots(p, c, keep=lambda m: ~room3d_mod.in_box(m, box))
+    close = room3d_mod.in_box(p, (box[0] - 0.2, box[1] + 0.2))
+    fine = room3d_mod.mesh_from_dots(p[close], c[close], voxel=room3d_mod.DOTS_NEAR_VOXEL_M,
+                                     keep=lambda m: room3d_mod.in_box(m, box))
     m = room3d_mod.join_meshes(main, fine)
     if m is not None:
+        os.makedirs(ROOM_DIR, exist_ok=True)
         verts, faces, cols = m
-        verts = room3d_mod.smooth(verts, faces)
         np.savez_compressed(os.path.join(ROOM_DIR, "mesh.npz"), verts=verts, faces=faces,
                             colors=cols)
 
@@ -5530,17 +5566,7 @@ def room_update(arm, v):
         return bool(good[0] and z[0] <= scale * val[0] * 1.1)   # not hidden behind something
     things.looked(visible, labels)
     save_room(p, c, things, None)
-    surfaces = load_surfaces()
-    if surfaces is not None:
-        tsdf, near, planes = surfaces
-        groups = {int(k): float(x) for k, x in (cal.get("group_offsets") or {}).items()}
-        rv_raw = room3d_mod.View(v["small"], v["lens"], v["az"], v["el"], v["focal"],
-                                 v["size"], group=int(v.get("group", 0)))
-        for vol in (tsdf, near):
-            if vol is not None:
-                vol.integrate(rv_raw, groups or cal["elevation_offset"], scale,
-                              cal["yaw_gain"], colours=v["colour"])
-        save_surfaces(tsdf, near, planes)
+    save_surfaces(p, c)
     return {"seen": labels, "scale": round(scale, 3), "points": int(len(p))}
 
 

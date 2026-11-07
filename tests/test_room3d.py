@@ -404,3 +404,54 @@ class BigThings(unittest.TestCase):
             t.seen("door", [4.74, 1.15, 2.2], {})
         t.tidy(min_n=3)
         self.assertEqual(sorted(r["label"] for r in t.rows), ["closet", "door", "door"])
+
+
+class SurfacesFromDots(unittest.TestCase):
+    """He liked the dots, not the fused surfaces: the surfaces are drawn around the dots."""
+
+    def test_a_sheet_of_dots_becomes_a_surface_on_it_and_lone_dots_vanish(self):
+        rng = np.random.default_rng(1)
+        ys, zs = np.meshgrid(np.arange(-1, 1, 0.03), np.arange(0, 1.5, 0.03))
+        sheet = np.c_[np.full(ys.size, 2.0), ys.ravel(), zs.ravel()]
+        sheet = sheet[rng.random(len(sheet)) > 0.15]           # gaps between some dots
+        lone = rng.uniform([0, -1, 0], [1.5, 1, 1.5], (40, 3))
+        pts = np.concatenate([sheet, lone])
+        cols = np.concatenate([np.tile([200, 50, 50], (len(sheet), 1)), np.tile([0, 0, 255], (40, 1))])
+        v, f, c = R.mesh_from_dots(pts, cols)
+        self.assertGreater(len(f), 500)
+        self.assertLess(np.abs(v[:, 0] - 2.0).max(), 0.15)    # all of it on the sheet
+        self.assertTrue(np.all(np.abs(c.astype(int) - [200, 50, 50]).max(axis=1) < 40))
+
+    def test_too_few_dots_is_none(self):
+        self.assertIsNone(R.mesh_from_dots(np.zeros((10, 3)), np.zeros((10, 3))))
+
+
+class CombinedScans(unittest.TestCase):
+    """Every scan's dots together, each lined up by shape first (calibrations differ)."""
+
+    def room(self, seed):
+        rng = np.random.default_rng(seed)
+        out = []
+        for axis, value in ((0, -1.0), (0, 4.0), (1, -2.5), (1, 2.5), (2, -0.8), (2, 1.7)):
+            q = rng.uniform([-1, -2.5, -0.8], [4, 2.5, 1.7], (3000, 3))
+            q[:, axis] = value
+            out.append(q)
+        box = rng.uniform([1.5, -1.0, -0.8], [2.5, 0.0, 0.0], (2000, 3))
+        return np.concatenate(out + [box])
+
+    def test_a_turned_scan_is_lined_up_and_kept_and_a_wrong_one_left_out(self):
+        a = self.room(1)
+        th = math.radians(3.0)
+        rz = np.array([[math.cos(th), -math.sin(th), 0], [math.sin(th), math.cos(th), 0], [0, 0, 1]])
+        b = self.room(2) @ rz.T + [0.05, -0.04, 0.02]
+        junk = np.random.default_rng(3).uniform(-10, 10, (5000, 3))
+        cols = lambda p: np.full((len(p), 3), 128, np.uint8)
+        p, c, report = R.merge_dots([("new", a, cols(a)), ("old", b, cols(b)), ("junk", junk, cols(junk))])
+        how = {n: (h, before, after) for n, h, before, after in report}
+        self.assertEqual(how["old"][0], "kept")
+        # Gaps are to 6 cm cell middles, so even a perfect fit reads about 3-4 cm.
+        _, _, _, perfect = R.align(self.room(2), a, iters=0)
+        self.assertLess(how["old"][2], perfect * 1.15)
+        self.assertGreater(how["old"][1], how["old"][2])
+        self.assertEqual(how["junk"][0], "left out")
+        self.assertEqual(len(c), len(p))

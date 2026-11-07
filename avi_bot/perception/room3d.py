@@ -750,6 +750,172 @@ def smooth(verts, faces, rounds=SMOOTH_ROUNDS, lam=0.5, mu=-0.53):
     return v.astype(np.float32)
 
 
+# --- surfaces from the dots --------------------------------------------------------------
+# He: "the dots look amazing ... the surface generation is where it all goes wrong ...
+# connect the dots and create a structure" (2026-11-06). So the surfaces are built from
+# the dots themselves, not from depth maps fused again: each dot fills its cell, a blur
+# lets neighbouring dots join up, and the surface is drawn around them. A lone dot fades
+# out; a sheet of them becomes a solid surface in their colours.
+DOTS_MESH_VOXEL_M = 0.04
+DOTS_NEAR_VOXEL_M = 0.025
+DOTS_BLUR = 1                 # one pass of a 5-tap blur: bridges a missing dot
+DOTS_LEVEL = 0.15             # a sheet of dots is ~0.37 after it, a lone dot ~0.05;
+                              # two passes made 30 cm fuzzy walls into melted slabs
+DOTS_MAX_CELLS = 30_000_000
+
+
+def _blur(a, passes=DOTS_BLUR):
+    k = (1.0, 4.0, 6.0, 4.0, 1.0)
+    for _ in range(passes):
+        for ax in range(3):
+            pad = [(0, 0)] * a.ndim
+            pad[ax] = (2, 2)
+            b = np.pad(a, pad)
+            n = a.shape[ax]
+            out = np.zeros_like(a)
+            for i, w in enumerate(k):
+                out += np.float32(w / 16.0) * np.take(b, np.arange(i, i + n), axis=ax)
+            a = out
+    return a
+
+
+def mesh_from_dots(points, colours, voxel=DOTS_MESH_VOXEL_M, blur=DOTS_BLUR, level=DOTS_LEVEL,
+                   keep=None):
+    """(verts, faces, colours) of the surfaces the dots lie on, or None. `keep(points)`:
+    which triangles to keep, by their middles."""
+    from skimage.measure import marching_cubes
+    p = np.asarray(points, np.float64)
+    c = np.asarray(colours, np.float32)
+    if len(p) < 50:
+        return None
+    pad = 2 * blur + 3
+    lo = p.min(axis=0) - pad * voxel
+    ij = np.floor((p - lo) / voxel).astype(np.int64)
+    shape = tuple(int(v) for v in ij.max(axis=0) + pad + 1)
+    cells = int(np.prod(shape))
+    if cells > DOTS_MAX_CELLS:
+        return None
+    flat = np.ravel_multi_index(ij.T, shape)
+    count = np.bincount(flat, minlength=cells).astype(np.float32)
+    occ = _blur(np.minimum(count, 1.0).reshape(shape), blur)
+    if occ.max() <= level:
+        return None
+    verts, faces, _, _ = marching_cubes(occ, level=level)
+    if not len(faces):
+        return None
+    wsum = _blur(count.reshape(shape), blur)
+    cell = np.clip(np.round(verts).astype(int), 0, np.array(shape) - 1)
+    at = np.ravel_multi_index(cell.T, shape)
+    w = wsum.ravel()[at]
+    cols = np.zeros((len(verts), 3), np.float32)
+    for k in range(3):
+        csum = _blur(np.bincount(flat, weights=c[:, k], minlength=cells).astype(np.float32)
+                     .reshape(shape), blur)
+        cols[:, k] = csum.ravel()[at] / np.maximum(w, 1e-6)
+    verts = (lo + verts * voxel).astype(np.float32)
+    if keep is not None:
+        faces = faces[keep(verts[faces].mean(axis=1))]
+    return verts, faces.astype(np.uint32), np.clip(cols, 0, 255).astype(np.uint8)
+
+
+# --- every scan's dots, together ---------------------------------------------------------
+# He: "all the dots we have ever taken ... combine all the versions" (2026-11-06). Each
+# scan's calibration comes out a little different (tilt 29 vs 25.5 deg), so a set is
+# first lined up with what's there by its shape (ICP), and kept only if it then fits.
+ALIGN_CELL_M = 0.06
+ALIGN_SAMPLE = 20000
+ALIGN_FITS_M = 0.10           # median gap after lining up, to be kept
+
+
+def _cells(points, cell):
+    ij = np.floor(np.asarray(points) / cell).astype(np.int64)
+    return (ij[:, 0] * 1_000_003 + ij[:, 1]) * 1_000_033 + ij[:, 2], ij
+
+
+def _nearest(src, target_pts, cell=ALIGN_CELL_M):
+    """For each src point, the nearest of target's cell-averaged points in the 27 cells
+    around it, and the distance (inf if none)."""
+    keys, ij = _cells(target_pts, cell)
+    order = np.argsort(keys)
+    keys, tp = keys[order], np.asarray(target_pts)[order]
+    uk, start = np.unique(keys, return_index=True)
+    sums = np.add.reduceat(tp, start, axis=0)
+    counts = np.diff(np.r_[start, len(keys)])[:, None]
+    reps = sums / counts
+    _, sij = _cells(src, cell)
+    best_d = np.full(len(src), np.inf)
+    best = np.zeros((len(src), 3))
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                n = sij + [dx, dy, dz]
+                k = (n[:, 0] * 1_000_003 + n[:, 1]) * 1_000_033 + n[:, 2]
+                at = np.searchsorted(uk, k)
+                at = np.clip(at, 0, len(uk) - 1)
+                hit = uk[at] == k
+                d = np.where(hit, np.linalg.norm(reps[at] - src, axis=1), np.inf)
+                better = d < best_d
+                best_d[better], best[better] = d[better], reps[at][better]
+    return best, best_d
+
+
+def align(source, target, iters=25, seed=0):
+    """A rigid move (R, t) that lines source up with target, and the median gap
+    before and after. Point to point, coarse to fine."""
+    rng = np.random.default_rng(seed)
+    src = np.asarray(source, float)
+    if len(src) > ALIGN_SAMPLE:
+        src = src[rng.choice(len(src), ALIGN_SAMPLE, replace=False)]
+    Rm, t = np.eye(3), np.zeros(3)
+    _, d0 = _nearest(src, target)
+    before = float(np.median(d0))        # a point with nothing near it counts as not fitting
+    for k in range(iters):
+        moved = src @ Rm.T + t
+        near, d = _nearest(moved, target)
+        cut = 0.3 if k < iters // 2 else 0.15
+        ok = d < cut
+        if ok.sum() < 100:
+            break
+        a, b = moved[ok], near[ok]
+        ca, cb = a.mean(axis=0), b.mean(axis=0)
+        u, _, vt = np.linalg.svd((a - ca).T @ (b - cb))
+        dR = vt.T @ u.T
+        if np.linalg.det(dR) < 0:
+            vt[-1] *= -1
+            dR = vt.T @ u.T
+        Rm, t = dR @ Rm, dR @ t + cb - dR @ ca
+    _, d1 = _nearest(src @ Rm.T + t, target)
+    after = float(np.median(d1))
+    return Rm, t, before, after
+
+
+def merge_dots(sets, fits=ALIGN_FITS_M):
+    """Every set of (name, points, colours), newest first, as one: each lined up with
+    what's merged so far and kept if it fits. Returns (points, colours, report)."""
+    if not sets:
+        return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8), []
+    name, p0, c0 = sets[0]
+    pts, cols = [np.asarray(p0, float)], [np.asarray(c0)]
+    report = [(name, "base", 0.0, 0.0)]
+    for name, p, c in sets[1:]:
+        p = np.asarray(p, float)
+        if len(p) < 100:
+            continue
+        Rm, t, before, after = align(p, np.concatenate(pts))
+        if after <= fits:
+            pts.append(p @ Rm.T + t)
+            cols.append(np.asarray(c))
+            report.append((name, "kept", round(before, 3), round(after, 3)))
+        else:
+            report.append((name, "left out", round(min(before, 99.0), 3),
+                           round(min(after, 99.0), 3)))
+    vox = Voxels()
+    for p, c in zip(pts, cols):
+        vox.add(p, c)
+    merged_p, merged_c = vox.arrays(min_count=1)
+    return merged_p, merged_c, report
+
+
 def join_meshes(*meshes):
     """Several (verts, faces, colours) as one."""
     meshes = [m for m in meshes if m is not None and len(m[1])]
