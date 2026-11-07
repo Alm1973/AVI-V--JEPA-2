@@ -208,7 +208,8 @@ class HeardWhenTheMindCanThink(unittest.TestCase):
         host = Host(EMPTY, command=False)
         a = arm(host)
         hear(a, "Morning")
-        self.assertEqual(a.bus.published, [("reply", {"text": "Morning"})])
+        self.assertEqual([(k, d["text"]) for k, d in a.bus.published], [("reply", "Morning")])
+        self.assertIn("called", a.bus.published[0][1])       # whether he spoke to it
         self.assertEqual(host.asked, [])
         self.assertEqual(a.said, [])
 
