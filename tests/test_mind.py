@@ -1083,6 +1083,13 @@ class SmallerThoughts(Base):
             msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))], words)
             self.assertEqual("What went wrong for you lately" in msgs[1]["content"], shown, words)
 
+    def test_a_second_welcome_back_is_discouraged(self):
+        m = self.mind()
+        self.memory.action("say", json.dumps({"text": "Welcome back, Shaurya."}))
+        did = self.memory.actions(since=BASE - 3600)
+        self.assertIn("no need to again", m._settled_words(did, BASE + 600))
+        self.assertEqual(m._settled_words([], BASE), "Nothing new from his calendar or mail.")
+
     def test_only_a_reply_is_thought_quickly(self):
         """He's waiting: no hidden reasoning first. Its own time keeps it."""
         for spoken, want in (("bye", [True]), (None, [False])):

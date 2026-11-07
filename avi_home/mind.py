@@ -93,6 +93,7 @@ INTRODUCED = re.compile(r"\b(I'?m|I am|my name is|name's|call me|called)\s+V\b",
 MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 SAT_DOWN_S = 45.0           # at his desk this long, face in view: settled, a good moment
 NEW_DAY_GAP_S = 3 * 3600.0  # not seen up and about this long, then a new date: his day starts
+GREETED = re.compile(r"\b(welcome back|hi|hey|hello|good (morning|afternoon|evening))\b", re.I)
 WAKE_TALK = re.compile(r"\b(alarm|wake|morning|tomorrow|sleep|bed ?time|get up)\b", re.I)
 ASKS_ABOUT_IT = re.compile(r"\b(you (good|ok|okay|alright|all right)|what'?s wrong|what happened|"
                            r"anything (to share|you want|wrong)|how are you|are you (ok|okay|good)|"
@@ -513,6 +514,8 @@ class Mind:
             left = (self.state.get("thinking") or {}).get("thoughts_left")
             if left is not None:
                 lines.append(f"Thinking left today: about {left} thoughts.")
+        if any(e["kind"] in ("sat_down", "arrived") for e in others) and not words:
+            lines.append(self._settled_words(did, now))
         if words:
             lines.append(self._his_words(words[-4:], did, now))
             if any(brief_mod.GREETING.search((e.get("detail") or {}).get("text") or "")
@@ -547,6 +550,23 @@ class Mind:
         # Said here, not only in prompt.md's quiet part, so it's there mid-conversation.
         return ("Faces in view, and what you know about each (get to know anyone new, and "
                 "`remember` what they tell you as \"face_N ...\"):\n" + "\n".join(rows))
+
+    WELCOMED_S = 3 * 3600.0     # a welcome this recent needs no other
+
+    def _settled_words(self, did, now):
+        """He's sat down or come in: one thing worth his time, or, with nothing new and a
+        welcome already said, nothing. "Welcome back, Shaurya" four times one evening and
+        nothing else (2026-11-06)."""
+        worth = self.brief.words()
+        if worth:
+            return ("Worth telling him, from his calendar and mail (one, in a few words):\n"
+                    + "\n".join("- " + w for w in worth))
+        hi = [a for a in did if a["kind"] in tools_mod.SPOKEN and now - a["ts"] < self.WELCOMED_S
+              and GREETED.search(a.get("detail") or "")]
+        if hi:
+            return (f"You welcomed him at {time.strftime('%H:%M', time.localtime(hi[-1]['ts']))}"
+                    " and have nothing new: no need to again.")
+        return "Nothing new from his calendar or mail."
 
     ANSWERING_S = 45.0          # his words this soon after it spoke are an answer
 
