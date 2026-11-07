@@ -84,6 +84,7 @@ TEXT_IS_PRIVATE = ("That text reached only you: he hears nothing unless you call
 # He asked that it never forget to introduce itself to someone new (2026-11-03). The
 # model is told to; if a thought about a new face ends without it, these are said.
 INTRO = "Hi, I'm V, a robot Shaurya built. What's your name?"
+HIM_LATELY_S = 900.0        # a new face this soon after his is probably his
 NEAR_KNOWN = 0.30           # a "new" face this close to a known one may not be new
 INTRO_TOO = "I'm V, by the way, a robot Shaurya built."
 INTRODUCED = re.compile(r"\b(I'?m|I am|my name is|name's|call me|called)\s+V\b", re.I)
@@ -488,11 +489,13 @@ class Mind:
         if not names:
             return None
         rows = []
+        his = self.state.get("his_face")
         for name in names:
             facts = [b for b in self.memory.beliefs(query=name, limit=200)
                      if re.search(rf"\b{re.escape(name)}\b", b["key"])][:PEOPLE_FACTS]
-            rows.append(f"- {name}: " + ("; ".join(f"{b['key']}: {b['value']}" for b in facts)
-                                         if facts else "you know nothing about them yet"))
+            rows.append(f"- {name}" + (" (Shaurya: the face you see most)" if name == his else "")
+                        + ": " + ("; ".join(f"{b['key']}: {b['value']}" for b in facts)
+                                  if facts else "you know nothing about them yet"))
         # Said here, not only in prompt.md's quiet part, so it's there mid-conversation.
         return ("Faces in view, and what you know about each (get to know anyone new, and "
                 "`remember` what they tell you as \"face_N ...\"):\n" + "\n".join(rows))
@@ -777,7 +780,10 @@ class Mind:
                and not {"introduced", "intro_failed"} & set(e.get("detail") or {})
                # Nearly someone it knows: likely him in odd light, whom a forced
                # "what's your name?" would only annoy. Its own thought decides those.
-               and ((e.get("detail") or {}).get("closest_known") or 0.0) < NEAR_KNOWN]
+               and ((e.get("detail") or {}).get("closest_known") or 0.0) < NEAR_KNOWN
+               # Him a moment ago: likely him from his bed or in the dark, asked his name
+               # twice in one afternoon (2026-11-06). Its own thought asks "is that you?".
+               and ((e.get("detail") or {}).get("him_seconds_ago") or 1e9) > HIM_LATELY_S]
         if not new or any(e["kind"] == "stopped" for e in events):
             return False                        # his off switch outranks a greeting
         if any(INTRODUCED.search(s or "") for s in said):

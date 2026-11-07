@@ -78,6 +78,7 @@ from avi_bot import gpu as gpu_mod                                # noqa: E402
 from avi_bot.senses import store as senses_store_mod              # noqa: E402
 from avi_bot.voice import tts as tts_mod                          # noqa: E402
 from avi_bot.perception import look_check as look_check_mod       # noqa: E402
+from avi_bot.senses import faces as faces_mod                    # noqa: E402
 from avi_bot.motion import body as body_mod                      # noqa: E402
 from avi_bot.motion import aim_tilt as aim_tilt_mod              # noqa: E402
 from avi_bot.perception import room3d as room3d_mod               # noqa: E402
@@ -854,6 +855,9 @@ class Arm:
                 # so the mind can tell who it's with.
                 "people": (loop.faces.in_view(now)
                            if getattr(loop, "faces", None) else []),
+                # The face seen most by far: whose room it is.
+                "his_face": (faces_mod.name_of(loop.faces.owner()["id"])
+                             if getattr(loop, "faces", None) and loop.faces.owner() else None),
                 "lying": bool(obs and obs.bodies
                               and any(b.lying for b in obs.bodies)),
                 "looking_at_avi": bool(obs and obs.faces and any(
@@ -1325,6 +1329,15 @@ class Arm:
         if name == "focus":
             return {"ok": True, "data": self.set_working(
                 "a plan of its own", bool((args or {}).get("on", True)))}
+        if name == "same_person":
+            a, loop = args or {}, self.senses
+            if loop is None or not getattr(loop, "faces", None):
+                return {"ok": False, "error": "no faces yet"}
+            out = loop.faces.merge(str(a.get("face") or ""), str(a.get("is") or ""))
+            if "merged" in out:
+                loop.store.save("faces", loop.faces.saved())
+                self.note(f"faces: {out['merged']} is {out['into']}, {out['looks']} looks now")
+            return {"ok": "merged" in out, "data": out}
         if name == "alarm":
             a = args or {}
             return {"ok": True, "data": self.wake_alarm().set(
@@ -1397,6 +1410,12 @@ class Arm:
                                                               "on", "off", "stop_today"]},
                         "date": {"type": "string"}, "time": {"type": "string"}},
                         "required": ["action"]}})
+        out.append({"name": "same_person", "description":
+                    "Two faces are one person (he said \"it's me\"): face joins is, so you "
+                    "know them from either look next time.",
+                    "parameters": {"type": "object", "properties": {
+                        "face": {"type": "string"}, "is": {"type": "string"}},
+                        "required": ["face", "is"]}})
         out.append({"name": "save_pose", "description":
                     "Keep where your arm is now under a new name, to come back to with "
                     "go_to_pose. Make your own: the named poses were only a start.",

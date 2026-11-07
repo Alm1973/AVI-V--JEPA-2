@@ -28,6 +28,41 @@ def show(faces, base, track, t0, n=F.MIN_LOOKS, seed=0):
     return out
 
 
+class HisOtherLooks(unittest.TestCase):
+    """2026-11-06: from his bed V didn't know him, asked his name twice, and "it's me"
+    taught it nothing. A face can be merged into his, and a new face right after him is
+    flagged as probably him."""
+
+    def test_merged_his_bed_face_is_him_next_time(self):
+        f = F.Faces()
+        him, bed = person(1), person(2)
+        for k in range(4):
+            show(f, him, f"a{k}", 100 * k, seed=k)          # seen most: whose room it is
+        ev = show(f, bed, "b", 1000, seed=9)
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(ev[0].detail["his_face"], "face_1")
+        self.assertLess(ev[0].detail["him_seconds_ago"], 1000)
+        out = f.merge(ev[0].detail["person"], "face_1")
+        self.assertEqual(out["into"], "face_1")
+        self.assertEqual(len(f.people), 1)
+        self.assertEqual(show(f, bed, "c", 5000, seed=11), [])        # known now
+        self.assertEqual(f.owner()["id"], 1)
+
+    def test_merging_nonsense_says_so(self):
+        f = F.Faces()
+        show(f, person(1), "a", 0)
+        self.assertIn("error", f.merge("face_9", "face_1"))
+        self.assertIn("error", f.merge("face_1", "face_1"))
+
+    def test_other_looks_survive_a_restart(self):
+        f = F.Faces()
+        show(f, person(1), "a", 0)
+        show(f, person(2), "b", 100, seed=3)
+        f.merge("face_2", "face_1")
+        g = F.Faces(f.saved())
+        self.assertEqual(show(g, person(2), "c", 500, seed=5), [])
+
+
 class Gallery(unittest.TestCase):
     def test_a_new_face_is_announced_once(self):
         f, shaurya = F.Faces(), person(1)

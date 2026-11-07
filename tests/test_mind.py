@@ -1581,6 +1581,20 @@ class NewPeople(Base):
         self.body.said.clear()
         return m
 
+    def test_a_new_face_right_after_him_gets_no_strangers_greeting(self):
+        """His face from the bed got "What's your name?" twice (2026-11-06)."""
+        m = self._woken([_calls(("wait", {"minutes": 60}))])
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "new_person", "detail": {
+            "person": "face_8", "his_face": "face_1", "him_seconds_ago": 120.0}})
+        m.tick()
+        self.assertEqual(self.body.said, [])
+
+    def test_his_face_is_named_as_his(self):
+        m = self.mind()
+        self.body.state_now.update(people=["face_1"], his_face="face_1")
+        m.state = self.body.state()
+        self.assertIn("face_1 (Shaurya", m.people_in_view())
+
     def test_when_it_introduces_itself_nothing_is_added(self):
         m = self._woken([_calls(("say", {"text": "Hi! I'm V. Who are you?"}))])
         self._new_face()

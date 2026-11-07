@@ -23,6 +23,8 @@ TRACK_GAP_S = 10.0          # a track not seen this long is dropped unjudged
 IN_VIEW_S = 5.0             # seen this recently = in view now
 MAX_PEOPLE = 200
 MAX_WEIGHT = 50             # a centre keeps adapting to new lighting past this
+MAX_LOOKS = 8               # other looks kept per person: his face from the bed, at night
+OWNER_LATELY_S = 900.0      # a "new" face this soon after him is likely him, half-turned
 
 
 def _unit(v):
@@ -56,10 +58,37 @@ class Faces:
     def _best(self, vec):
         best, sim = None, -1.0
         for p in self.people:
-            s = _cos(p["centre"], vec)
+            s = max([_cos(p["centre"], vec)] + [_cos(c, vec) for c in p.get("also", [])])
             if s > sim:
                 best, sim = p, s
         return best, sim
+
+    def owner(self):
+        """Whose room it is: the face seen most, by far the most (Shaurya)."""
+        return max(self.people, key=lambda p: p["n"], default=None)
+
+    def merge(self, face, into):
+        """face_8 is really face_1 (he said "it's me"): face_8's look joins face_1's
+        others, so his face from the bed or in the dark is him next time, and face_8
+        is gone. Returns what happened, for the tool's answer."""
+        src, dst = self._by_name(face), self._by_name(into)
+        if src is None or dst is None or src is dst:
+            return {"error": f"no such pair: {face}, {into}",
+                    "known": [name_of(p["id"]) for p in self.people][:20]}
+        dst["also"] = (dst.get("also", []) + [src["centre"]] + src.get("also", []))[-MAX_LOOKS:]
+        dst["n"] += src["n"]
+        dst["last"] = max(dst.get("last", 0), src.get("last", 0))
+        self.people.remove(src)
+        for t in self.tracks.values():
+            if t["person"] == src["id"]:
+                t["person"] = dst["id"]
+        return {"merged": face, "into": into, "looks": 1 + len(dst["also"])}
+
+    def _by_name(self, name):
+        try:
+            return self._by_id(int(str(name).rsplit("_", 1)[-1]))
+        except ValueError:
+            return None
 
     def _update(self, person, vec, ts):
         w = min(person["n"], MAX_WEIGHT)
@@ -78,8 +107,10 @@ class Faces:
         t["ts"] = ts
         if t["person"] is not None:
             person = self._by_id(t["person"])
-            if person is not None and _cos(person["centre"], vec) >= MATCH:
-                self._update(person, vec, ts)
+            if person is not None and max([_cos(person["centre"], vec)] + [
+                    _cos(c, vec) for c in person.get("also", [])]) >= MATCH:
+                if _cos(person["centre"], vec) >= MATCH:
+                    self._update(person, vec, ts)
             return None
         t["looks"].append(vec)
         if len(t["looks"]) < MIN_LOOKS:
@@ -98,6 +129,8 @@ class Faces:
                 self._update(best, v, ts)
             t["looks"] = []
             return None
+        owner = self.owner()
+        owner_ago = round(ts - owner["last"], 1) if owner is not None else None
         person = {"id": self.next_id, "centre": centre, "n": len(t["looks"]),
                   "first": ts, "last": ts}
         self.next_id += 1
@@ -110,7 +143,11 @@ class Faces:
         return Event(ts, "new_person", {
             "person": name_of(person["id"]),
             "closest_known": round(sim, 2) if best is not None else None,
-            "people_known_before": len(self.people) - 1})
+            "people_known_before": len(self.people) - 1,
+            # Seen this many seconds ago, the room's owner: a "new" face right after
+            # him was him on his bed, asked his name twice (2026-11-06).
+            **({"his_face": name_of(owner["id"]), "him_seconds_ago": owner_ago}
+               if owner is not None and owner_ago is not None else {})})
 
     def _by_id(self, pid):
         for p in self.people:
