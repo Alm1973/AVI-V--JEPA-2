@@ -29,7 +29,8 @@ def arm_class(*names):
              "ON_A_CALL": __import__("re").compile(r"\b(on (a|the) (phone )?call|on call)\b",
                                                    __import__("re").I),
              "birth_mod": type("Birth", (), {"ready": staticmethod(lambda: False)}),
-             "settings_mod": None}
+             "settings_mod": None, "wake_alarm_mod": __import__("avi_bot.wake_alarm",
+                                                                fromlist=["x"])}
     exec(compile(ast.Module(body=picked, type_ignores=[]), str(SRC), "exec"), space)
     return type("FakeArm", (), {n: space[n] for n in names})
 
@@ -584,3 +585,36 @@ class OverheardOrAsked(unittest.TestCase):
         for t in ("Blue skies", "Snip", "How was the trip?", "Jordan",
                   "Hello everyone, welcome back to another video", "The bus was late again"):
             self.assertFalse(ns["ASKS"].search(t), t)
+
+
+class AlarmOffByWord(unittest.TestCase):
+    """2026-11-07, Saturday 7:01: "It's Saturday, there's no school, stop waking me up."
+    got three apologies from the mind and the alarm rang on. His word ends it, in the body."""
+
+    def ringing(self):
+        a = arm(Host(EMPTY))
+        alarm = type("Alarm", (), {})()
+        alarm.ringing_since = time.time() - 60
+        alarm.finished = []
+        alarm.finish = lambda why, say=None, how=None: (alarm.finished.append(why),
+                                                        setattr(alarm, "ringing_since", None))
+        a.wake_alarm = lambda: alarm
+        return a, alarm
+
+    def test_no_school_stop_turns_it_off_and_the_mind_never_sees_it(self):
+        a, alarm = self.ringing()
+        hear(a, "It's Saturday, there's no school, stop waking me up.")
+        self.assertEqual(len(alarm.finished), 1)
+        self.assertEqual([k for k, _ in a.bus.published], ["alarm_off"])
+
+    def test_other_words_while_it_rings_go_to_the_mind(self):
+        a, alarm = self.ringing()
+        hear(a, "what time is it")
+        self.assertEqual(alarm.finished, [])
+
+    def test_when_it_isnt_ringing_stop_words_are_ordinary(self):
+        a, alarm = self.ringing()
+        alarm.ringing_since = None
+        hear(a, "no school today right")
+        self.assertEqual(alarm.finished, [])
+

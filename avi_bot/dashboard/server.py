@@ -796,6 +796,12 @@ class Arm:
         now, without asking anything. The mind can't edit this: it lives in
         the body, outside its account."""
         t0 = time.time()
+        self.stopped_at = t0
+        try:                              # kept across a restart, until he talks to it
+            with open(STOPPED_FILE, "w", encoding="utf-8") as f:
+                json.dump({"at": t0, "why": why}, f)
+        except OSError:
+            pass
         self.engine.hold(STOP_HOLD_S)
         host = getattr(self, "brain_host", None)
         if host is not None and host.speaker is not None:
@@ -956,10 +962,27 @@ class Arm:
                 obs = getattr(self.senses, "last_obs", None)
                 lit = obs is not None and (obs.brightness or 0) >= ROOM_LIT
                 calibrated = bool(meta and "elevation_offset" in meta)
+                alarm = self.wake_alarm()
+                # After his stop nothing moves on its own until he talks to it again: it
+                # looked around every ten minutes after "stop moving" (2026-11-07).
+                if not hasattr(self, "stopped_at"):
+                    try:
+                        with open(STOPPED_FILE, encoding="utf-8") as f:
+                            self.stopped_at = float(json.load(f).get("at", 0.0))
+                    except (OSError, ValueError, AttributeError):
+                        self.stopped_at = 0.0
+                stopped = self.stopped_at > getattr(self, "spoke_to_me_at", 0.0)
                 free = (self.arm_free() and not self.engine.held() and not self.scanning
-                        and self.wake_alarm().ringing_since is None and self.latest is not None)
+                        and alarm.ringing_since is None and self.latest is not None
+                        and not stopped)
+                loop = self.senses
+                away = loop is None or not getattr(getattr(loop, "senses", None), "present", False)
+                # A whole scan only with him out of the room and his alarm not near: one
+                # started at 06:52 with him asleep and was sweeping when it rang at 7.
+                alarm_near = any(alarm.due(now + d) for d in range(0, int(ROOM_ALARM_CLEAR_S), 600))
                 if ((not calibrated or now - meta.get("ended", 0) > ROOM_RESCAN_S) and lit
-                        and free and now - self.social_at > ROOM_IDLE_S):
+                        and free and away and not alarm_near
+                        and now - self.social_at > ROOM_IDLE_S):
                     scan_room(self, self.latest, "keeping the room model fresh")
                     continue
                 if not calibrated or not lit or self.scanning:
@@ -1923,7 +1946,7 @@ class Arm:
                 modes.wake()
                 self.note("he called me: sleep and quiet mode are over")
             self.bus.publish("woke_me")
-            self.social_at = time.time()
+            self.social_at = self.spoke_to_me_at = time.time()
             threading.Thread(target=self._face_him_quietly, name="face-him",
                              daemon=True).start()
             if host is not None and host.speaker is not None:
@@ -1935,9 +1958,22 @@ class Arm:
             self.note(f"my own voice, not him: {text!r}")
             return
         self.hearing_commands += 1
-        self.last_heard_at = self.social_at = t0
+        self.last_heard_at = self.social_at = self.spoke_to_me_at = t0
         self.his_words.append((t0, text))
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
+        alarm = self.wake_alarm() if hasattr(self, "wake_alarm") else None
+        if (alarm is not None and alarm.ringing_since is not None
+                and wake_alarm_mod.TURN_OFF.search(text)):
+            # His word ends it, in the body: the mind apologised three times and the
+            # alarm rang on (2026-11-07).
+            alarm.finish("he turned it off", how=f"his words: {text[:60]}")
+            if speaker is not None:
+                speaker.halt()
+            self.note(f"alarm: off, he said {text!r}")
+            self.bus.publish("alarm_off", {"text": text})
+            if host is not None and speaker is not None:
+                speaker.say(wake_alarm_mod.OFF_LINE)
+            return
         if ON_A_CALL.search(text):
             # On the phone, everything he said went to V and it answered his call
             # ("a name", "a remark about someone else's computer", 2026-11-05). Until it's
@@ -4457,6 +4493,8 @@ CARVE_MARGIN = 0.12              # a model point this far in front of what's see
 ROOM_WATCH_EVERY_S = 20.0        # live corrections at most this often
 ROOM_IDLE_LOOK_S = 600.0         # and a look of its own this often when it's still
 ROOM_RESCAN_S = 6 * 3600.0       # his things move: a fresh scan this often
+STOPPED_FILE = os.path.join(os.path.dirname(ROOM_DIR), "stopped.json")
+ROOM_ALARM_CLEAR_S = 2 * 3600.0   # no whole scan this close before his alarm
 ROOM_IDLE_S = 600.0              # nobody talking to it this long before one starts
 ROOM_LIT = 45                    # the pictures need some light
 ROOM_TICK_S = 60.0
@@ -5237,6 +5275,9 @@ def scan_room(arm, latest, why=""):
         for group, base, yaw, wrist, ask in stops:
             if arm.engine.held():
                 arm.note("room scan: stopped by him")
+                break
+            if arm.wake_alarm().due():
+                arm.note("room scan: stopped for his alarm")
                 break
             arm.hold(SWEEP_HOLD_S)
             here = arm.snapshot()

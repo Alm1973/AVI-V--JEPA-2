@@ -12,6 +12,7 @@ or talk itself out of it. This file is the decisions, with no camera or servo in
 import json
 import os
 import random
+import re
 import time
 
 WAKE_AT = "06:30"
@@ -25,7 +26,7 @@ FACE_CLOSE = 0.22               # a face this tall a share of the picture: he's 
 LINES = [
     # by how long it's been ringing: gentle, then insistent, then loud about it
     ["Good morning, Shaurya. It's {time}. Time to get up.",
-     "Morning. It's {time}, school day. Time to wake up.",
+     "Morning. It's {time}. Time to wake up.",
      "Hey Shaurya, it's {time}. Up you get."],
     ["Shaurya, it's {time}. You need to get up now.",
      "Still in bed? It's {time}. Come on, up.",
@@ -37,6 +38,14 @@ LINES = [
 MOVES = [["perk_up", "nod"], ["wave", "excited_wiggle"], ["celebrate", "excited_wiggle", "wave"]]
 DARK_LINE = "It's dark in here. Turn the light on so I can see you're up."
 DONE_LINE = "There you are. Good morning! Have a good day."
+OFF_LINE = "Okay, alarm off."
+# While it rings, any of these from him turns it off, in the body, without the mind: "It's
+# Saturday, there's no school, stop waking me up" got three apologies and more ringing
+# (2026-11-07).
+TURN_OFF = re.compile(r"\b(stop|enough|turn (it|that|the alarm|this) off|alarm off|no school|"
+                      r"let me sleep|i'?m up|i'?m awake|i'?m out of bed|shut up|be quiet|"
+                      r"go away|leave me|snooze|not today|it'?s (saturday|sunday|the weekend)|"
+                      r"cancel)\b", re.I)
 GAVE_UP_LINE = "I couldn't tell if you got up, so I'm stopping the alarm."
 
 

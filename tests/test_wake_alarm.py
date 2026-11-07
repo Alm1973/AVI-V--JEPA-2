@@ -59,6 +59,14 @@ class WakeAlarmTest(unittest.TestCase):
         self.a.set("off")
         self.assertIsNone(self.a.next_ring(at(*SAT, 9, 0)))
 
+    def test_his_words_that_turn_it_off(self):
+        for t in ("It's Saturday, there's no school, stop waking me up.", "I'm up",
+                  "Okay okay enough", "turn it off", "let me sleep"):
+            self.assertTrue(W.TURN_OFF.search(t), t)
+        for t in ("what time is it", "good morning"):
+            self.assertFalse(W.TURN_OFF.search(t), t)
+        self.assertFalse(any("school day" in line for lines in W.LINES for line in lines))
+
     def test_no_school_is_skipped(self):
         self.a.set("skip", date="2026-11-05")
         self.assertFalse(self.a.due(at(*THU, 6, 35)))

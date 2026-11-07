@@ -229,7 +229,10 @@ def echo_of(heard, said):
     heard are words it just said."""
     words = re.findall(r"[a-z']+", (heard or "").lower())
     spoken = set(re.findall(r"[a-z']+", (said or "").lower()))
-    return len(words) >= 2 and sum(w in spoken for w in words) / len(words) >= 0.75
+    # Short ones must match word for word: "I'm out of bed, look." was dropped as an
+    # echo of "...until you're out of bed" (4 of 5 words, 2026-11-07).
+    need = 1.0 if len(words) < 6 else 0.75
+    return len(words) >= 2 and sum(w in spoken for w in words) / len(words) >= need
 
 
 class Ear:

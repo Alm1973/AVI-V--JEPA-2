@@ -812,3 +812,12 @@ class MicReportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EchoOfItsOwnVoice(unittest.TestCase):
+    def test_his_short_line_sharing_words_with_its_own_is_not_an_echo(self):
+        # Dropped as an echo of "...until you're out of bed" (2026-11-07).
+        said = "It's 7:02. I'm not stopping until you're out of bed."
+        self.assertFalse(ear_mod.echo_of("I'm out of bed, look.", said))
+        self.assertTrue(ear_mod.echo_of("until you're out of bed", said))
+        self.assertTrue(ear_mod.echo_of("It's 7:02, I'm not stopping until you're out of bed", said))
