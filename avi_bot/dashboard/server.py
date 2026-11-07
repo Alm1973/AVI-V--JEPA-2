@@ -5135,17 +5135,17 @@ def _stop_view(arm, latest, model, joints, ask=True):
             "boxes": boxes}
 
 
-def _place(arm, v, cal, scale, floor_z=None):
+def _place(arm, v, cal, scale, floor_z=None, bend=None):
     """One look's points and things, with the scan's calibration and this look's depth
-    scale: (points, colours, [(label, centre, aim, shape points)]). With the floor's
-    height, a thing's points leave the floor out."""
+    scale and near-against-far correction: (points, colours, [(label, centre, aim, shape
+    points)]). With the floor's height, a thing's points leave the floor out."""
     import cv2
     import numpy as np
     de = (cal.get("group_offsets") or {}).get(str(v.get("group", 0)), cal["elevation_offset"])
     gain = cal["yaw_gain"]
     az, el = v["az"] * gain, v["el"] + de
     w, h = v["size"]
-    depth = v["depth"].astype(np.float32) * scale
+    depth = room3d_mod.bend(v["depth"].astype(np.float32) * scale, bend)
     dense = cv2.resize(depth, DENSE, interpolation=cv2.INTER_AREA)
     ok = room3d_mod.steady(dense) & (dense > 0.15) & (dense < room3d_mod.MAX_DEPTH_M)
     vv, uu = np.nonzero(ok)
@@ -5294,6 +5294,11 @@ def build_room(arm, views, why, started=None, n_stops=None):
         views, rviews = [views[k] for k in keep], [rviews[k] for k in keep]
         calib = room3d_mod.calibrate(rviews, room_hfov())
     scales, gain = calib["scales"], calib["yaw_gain"]
+    # Near against far, per view: what smeared everything close to it (2026-11-06).
+    bends = room3d_mod.depth_bends(rviews, room_hfov(), calib["group_offsets"], gain, scales)
+    bviews = [room3d_mod.bent_view(rv, sc, b) for rv, sc, b in zip(rviews, scales, bends)]
+    calib["mismatch_after"] = min(calib["mismatch_after"], room3d_mod.mismatch(
+        bviews, room3d_mod._pairs(bviews, room_hfov()), calib["group_offsets"], None, gain))
     before, after = calib["mismatch_before"], calib["mismatch_after"]
     cal = {"elevation_offset": calib["elevation_offset"], "yaw_gain": gain,
            "focal_px": ROOM_FOCAL_PX,
@@ -5302,22 +5307,23 @@ def build_room(arm, views, why, started=None, n_stops=None):
            "mismatch_before": round(before, 4), "mismatch_after": round(after, 4),
            "dropped_views": dropped}
     vox, things = room3d_mod.Voxels(), room3d_mod.Things()
-    for v, sc in zip(views, scales):
-        pts, cols, _ = _place(arm, v, dict(cal, boxes=False), sc)
+    for v, sc, b in zip(views, scales, bends):
+        pts, cols, _ = _place(arm, v, dict(cal, boxes=False), sc, bend=b)
         vox.add(pts, cols)
     points, colours = vox.arrays()
     cal["floor_z"] = room3d_mod.floor_height(points)
-    for v, sc in zip(views, scales):
-        for label, centre, aim, bp in _place(arm, v, cal, sc, cal["floor_z"])[2]:
+    for v, sc, b in zip(views, scales, bends):
+        for label, centre, aim, bp in _place(arm, v, cal, sc, cal["floor_z"], bend=b)[2]:
             things.seen(label, centre, aim, points=bp)
     lo, hi = room3d_mod.room_bounds(points)
     tsdf = room3d_mod.TSDF(lo, hi)
-    for v, rv, sc in zip(views, rviews, scales):
-        tsdf.integrate(rv, calib["group_offsets"], sc, gain, colours=v["colour"])
+    for v, bv in zip(views, bviews):
+        tsdf.integrate(bv, calib["group_offsets"], 1.0, gain, colours=v["colour"])
     save_surfaces(tsdf)
     save_room(points, colours, things, dict(
         cal, started=started, ended=time.time(), stops=n_stops or len(views),
         done=len(views), points=int(len(points)), things=len(things.words(999)), why=why,
+        near_bend=[round(float(bends[:, 0].min()), 3), round(float(bends[:, 0].max()), 3)],
         scale_range=[round(min(scales), 3), round(max(scales), 3)]))
     arm.room_live = None
     arm.note(f"room scan: {len(views)}/{n_stops or len(views)} stops, {len(points)} points, "

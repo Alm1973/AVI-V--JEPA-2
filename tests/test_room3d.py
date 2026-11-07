@@ -287,3 +287,44 @@ class ScanOverlap(unittest.TestCase):
         for a, b in zip(rows, rows[1:]):
             self.assertGreaterEqual(1 - (b - a) / tall, 0.6)
         self.assertGreaterEqual(1 - values["ROOM_STEP_FRACTION"], 0.6)
+
+
+class NearAgainstFar(unittest.TestCase):
+    """Each picture's depth bent near against far, differently per picture, smeared what
+    was close to it (2026-11-06). The correction is found from where views disagree."""
+
+    def views(self, bends):
+        out, k = [], 0
+        for el in (-35.0, -10.0, 15.0):
+            for az in (-60.0, -30.0, 0.0, 30.0, 60.0):
+                lens = (0.05 * math.cos(math.radians(az)), -0.05 * math.sin(math.radians(az)), 0.3)
+                depth = R.bend(render(lens, az, el, 70.0, room=((-1.0, 3.0), (-1.5, 1.5), (-0.6, 1.7))),
+                               bends[k] if bends is not None else None)
+                out.append(R.View(depth, lens, az, el, 70.0, (80, 45)))
+                k += 1
+        return out
+
+    def test_a_bent_scan_is_straightened_and_the_far_knot_stays(self):
+        rng = np.random.default_rng(5)
+        true = np.c_[rng.uniform(-0.2, 0.2, 15), rng.uniform(-0.12, 0.12, 15), np.zeros(15)]
+        true[:, :2] -= true[:, :2].mean(0)
+        views = self.views(true)
+        pairs = R._pairs(views, 60.0)
+        before = R.mismatch(views, pairs)
+        c = R.depth_bends(views, 60.0)
+        fixed = [R.bent_view(v, 1.0, ci) for v, ci in zip(views, c)]
+        after = R.mismatch(fixed, pairs)
+        self.assertLess(after, before * 0.6)
+        self.assertTrue(np.all(c[:, -1] == 0))
+        self.assertGreater(np.corrcoef(c[:, 1], -true[:, 1])[0, 1], 0.7)
+
+    def test_a_straight_scan_is_left_alone(self):
+        c = R.depth_bends(self.views(None), 60.0)
+        self.assertLess(np.abs(c).max(), 0.03)
+
+    def test_bend_is_flat_beyond_the_knots_and_none_is_no_change(self):
+        d = np.array([[0.2, 0.5, 1.5, 4.0, 8.0]])
+        self.assertTrue(np.array_equal(R.bend(d, None), d))
+        b = R.bend(d, [0.1, 0.0, 0.0])
+        np.testing.assert_allclose(b[0, :2], d[0, :2] * math.exp(0.1), rtol=1e-6)
+        np.testing.assert_allclose(b[0, 2:], d[0, 2:], rtol=1e-6)

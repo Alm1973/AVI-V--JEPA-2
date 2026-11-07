@@ -334,6 +334,123 @@ def calibrate(views, hfov_deg, de_range=DE_RANGE):
     return out
 
 
+# --- near against far ------------------------------------------------------------------
+# A depth model doesn't only get each picture's scale wrong: it gets near against far wrong
+# too, differently in each picture. Up close, views from two tilt rows disagreed by 39%
+# about the same spot, against 10% for walls (2026-11-06, "anything close to AVI is
+# deconstructed"). So each view gets a correction in log depth, bent at these knots and
+# straight between them; the far knot stays put, so the walls he called good don't move.
+BEND_KNOTS_M = (0.5, 1.5, 4.0)
+BEND_SMOOTH = 0.1           # how alike a view's neighbouring knots must stay
+BEND_BINS_M = (0, 0.6, 1.0, 1.5, 2.5, 4, 9)     # each distance band counts the same
+BEND_LIMIT = 0.5            # at most x1.65 either way
+
+
+def _hats(x, knots):
+    """Weights of log depths x on the knots: linear between, flat beyond."""
+    x = np.clip(np.asarray(x, float), knots[0], knots[-1])
+    w = np.zeros((len(x), len(knots)))
+    k = np.clip(np.searchsorted(knots, x) - 1, 0, len(knots) - 2)
+    t = (x - knots[k]) / (knots[k + 1] - knots[k])
+    w[np.arange(len(x)), k] = 1 - t
+    w[np.arange(len(x)), k + 1] = t
+    return w
+
+
+def bend(depth, c, knots_m=BEND_KNOTS_M):
+    """Depth with one view's correction applied (c: one log factor per knot)."""
+    if c is None:
+        return depth
+    d = np.asarray(depth, float)
+    ld = np.log(np.maximum(d, 1e-3))
+    corr = _hats(ld.ravel(), np.log(knots_m)) @ np.asarray(c, float)
+    return np.where(d > 0, np.exp(ld + corr.reshape(d.shape)), d).astype(np.asarray(depth).dtype)
+
+
+def depth_bends(views, hfov_deg, de=0.0, yaw_gain=1.0, scales=None, sample=400, rounds=4,
+                smooth=BEND_SMOOTH):
+    """Each view's near-against-far correction, from where overlapping views disagree:
+    an (n views, knots) array, the far knot 0. Every distance band weighs the same, so
+    the many wall points don't drown out the desk. Each near knot averages 0 over the
+    views: the depth model's own metres, on average."""
+    n, knots = len(views), np.log(BEND_KNOTS_M)
+    K = len(knots) - 1                                    # free knots: all but the far one
+    out = np.zeros((n, len(knots)))
+    scales = [1.0] * n if scales is None else scales
+    rng = np.random.default_rng(0)
+    I_, J_, xa_, xb_, y_ = [], [], [], [], []
+    for i, j in _pairs(views, hfov_deg):
+        a, b = views[i], views[j]
+        if len(b.z) == 0:
+            continue
+        pick = rng.choice(len(b.z), size=min(sample, len(b.z)), replace=False)
+        sub = View.__new__(View)
+        sub.__dict__.update(b.__dict__)
+        sub.uu, sub.vv, sub.z = b.uu[pick], b.vv[pick], b.z[pick]
+        pts = sub.world(_de(de, b), scales[j], az=b.azimuth * yaw_gain)
+        pu, pv, zf, inside = a.project(pts, _de(de, a), az=a.azimuth * yaw_gain)
+        if inside.sum() < 30:
+            continue
+        val, good = a.depth_at(pu[inside], pv[inside])
+        good &= val > 0
+        if good.sum() < 30:
+            continue
+        xa = np.log(scales[i] * val[good])
+        I_.append(np.full(len(xa), i)); J_.append(np.full(len(xa), j))
+        xa_.append(xa); xb_.append(np.log(scales[j] * sub.z[inside][good]))
+        y_.append(xa - np.log(zf[inside][good]))
+    if not y_:
+        return out
+    I, J = np.concatenate(I_), np.concatenate(J_)
+    xa, xb, y = np.concatenate(xa_), np.concatenate(xb_), np.concatenate(y_)
+    m = len(y)
+    band = np.digitize(np.exp(np.minimum(xa, xb)), BEND_BINS_M[1:-1])
+    count = np.bincount(band, minlength=len(BEND_BINS_M))
+    base = (m / len(np.unique(band))) / count[band]
+    # b's correction minus a's must close the gap y; the far knot's weight drops out.
+    cols = np.concatenate([I[:, None] * K + np.arange(K), J[:, None] * K + np.arange(K)], 1)
+    vals = np.concatenate([-_hats(xa, knots)[:, :K], _hats(xb, knots)[:, :K]], 1)
+    P = n * K
+    reg = np.zeros((P, P))
+    for v in range(n):
+        for k in range(K):
+            g = np.zeros(P)
+            g[v * K + k] = 1.0
+            if k + 1 < K:
+                g[v * K + k + 1] = -1.0
+            reg += smooth * np.outer(g, g)                # knots alike, last one like the far 0
+        reg[v * K:(v + 1) * K, v * K:(v + 1) * K] += 0.05 * np.eye(K)
+    w = np.ones(m)
+    sol = np.zeros(P)
+    for _ in range(rounds):
+        N = np.zeros((P, P))
+        rhs = np.zeros(P)
+        wv = vals * (w * base)[:, None]
+        for p in range(cols.shape[1]):
+            np.add.at(rhs, cols[:, p], wv[:, p] * y)
+            for q in range(cols.shape[1]):
+                np.add.at(N, (cols[:, p], cols[:, q]), wv[:, p] * vals[:, q])
+        N += reg * (base.sum() / n)
+        for k in range(K):
+            g = np.zeros(P)
+            g[k::K] = 1.0
+            N += 1e4 * np.outer(g, g)
+        sol = np.linalg.solve(N, rhs)
+        res = (vals * sol[cols]).sum(1) - y
+        w = 1.0 / np.maximum(1.0, np.abs(res) / 0.05)    # Huber: outliers count less
+    out[:, :K] = np.clip(sol.reshape(n, K), -BEND_LIMIT, BEND_LIMIT)
+    return out
+
+
+def bent_view(view, scale, c):
+    """A copy of a view with its scale and correction in its depth (use scale 1 after)."""
+    w = View.__new__(View)
+    w.__dict__.update(view.__dict__)
+    w.depth = bend(view.depth * scale, c)
+    w.z = bend(view.z * scale, c)
+    return w
+
+
 def heights_agree(cal):
     """Do the views from different arm heights agree about as well as views from one?
     If not, the body model doesn't know the second height's camera well enough."""
