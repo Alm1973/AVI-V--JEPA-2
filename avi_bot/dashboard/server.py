@@ -3406,6 +3406,8 @@ def make_handler(st):
                 self._json({"items": arm.did_today()})
             elif self.path == "/curves":
                 self._json({"rows": arm.load_curves()})
+            elif self.path.startswith("/debug_mem"):
+                self._json(debug_mem("start" in self.path, "reset" in self.path))
             elif self.path == "/room3d.bin":
                 data = room_bin()
                 self.send_response(200)
@@ -5616,6 +5618,40 @@ def _finite(x):
     if isinstance(x, (list, tuple)):
         return [_finite(v) for v in x]
     return x
+
+
+_MEM_BASE = {}
+
+
+def debug_mem(start=False, reset=False):
+    """Where the body's memory goes, to find what grows while he talks (2026-11-08: about
+    14 MB a heard line, though hearing, the detector and speech recognition each hold flat
+    on their own). Off until started; then Python allocations since the start, by line,
+    and object counts by type compared with the last look."""
+    import collections
+    import gc
+    import tracemalloc
+    if start and not tracemalloc.is_tracing():
+        tracemalloc.start(8)
+        _MEM_BASE.clear()
+    out = {"tracing": tracemalloc.is_tracing()}
+    if tracemalloc.is_tracing():
+        snap = tracemalloc.take_snapshot().filter_traces(
+            [tracemalloc.Filter(False, tracemalloc.__file__)])
+        top = snap.statistics("traceback")[:12]
+        out["top"] = [{"mb": round(st.size / 1e6, 2), "count": st.count,
+                       "where": [f"{f.filename.split('avi')[-1]}:{f.lineno}"
+                                 for f in st.traceback[-4:]]} for st in top]
+        cur, peak = tracemalloc.get_traced_memory()
+        out["traced_mb"], out["peak_mb"] = round(cur / 1e6, 1), round(peak / 1e6, 1)
+    counts = collections.Counter(type(o).__name__ for o in gc.get_objects())
+    grew = {k: v - _MEM_BASE.get(k, 0) for k, v in counts.items()}
+    out["objects_grew"] = dict(sorted(((k, v) for k, v in grew.items() if v > 0),
+                                      key=lambda kv: -kv[1])[:15])
+    if reset or not _MEM_BASE:
+        _MEM_BASE.clear()
+        _MEM_BASE.update(counts)
+    return out
 
 
 def room_json():
