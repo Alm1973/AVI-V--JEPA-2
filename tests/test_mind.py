@@ -1114,6 +1114,20 @@ class SmallerThoughts(Base):
             msgs, _ = self.thought([_calls(("wait", {"minutes": 5}))], words)
             self.assertEqual("What went wrong for you lately" in msgs[1]["content"], shown, words)
 
+    def test_right_after_it_speaks_only_an_answer_to_a_question_counts(self):
+        """Someone calling "Shaurya!" after V's "I'm here if you want anything" was
+        answered "Hey, I'm here. What's up?" (2026-11-07)."""
+        m = self.mind()
+        heard = {"kind": "reply", "ts": BASE, "detail": {"text": "Shaurya!", "called": False,
+                                                         "named": False, "since_v": 8.0}}
+        statement = [{"kind": "say", "ts": BASE - 8,
+                      "detail": json.dumps({"text": "Ah, okay, good to know."})}]
+        question = [{"kind": "say", "ts": BASE - 8,
+                     "detail": json.dumps({"text": "Want the lights on?"})}]
+        self.assertFalse(m._addressed(heard, statement, BASE))
+        self.assertTrue(m._addressed(heard, question, BASE))
+        self.assertTrue(m._addressed(heard, [], BASE))          # the body says it just spoke
+
     def test_after_two_lost_replies_only_its_name_counts(self):
         """His phone call, answered line by line (2026-11-07 11:42)."""
         m = self.mind()

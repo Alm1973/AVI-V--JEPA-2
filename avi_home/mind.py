@@ -96,6 +96,7 @@ MAX_MESSAGE_CHARS = 28000   # older tool output is dropped past this
 SAT_DOWN_S = 45.0           # at his desk this long, face in view: settled, a good moment
 NEW_DAY_GAP_S = 3 * 3600.0  # not seen up and about this long, then a new date: his day starts
 CONFUSED = re.compile(r"(not sure what you mean|you'?ve lost me|lost me there|i don'?t follow|"
+                      r"lost my train of thought|what were you going to say|"
                       r"what do you mean|didn'?t catch|heard about what|not sure what .{0,20} "
                       r"(was|is) about|fill me in)", re.I)
 GREETED = re.compile(r"\b(welcome back|hi|hey|hello|good (morning|afternoon|evening))\b", re.I)
@@ -601,12 +602,24 @@ class Mind:
             return False
         if "called" not in d or d.get("called") or d.get("typed"):
             return True
-        since = d.get("since_v")
-        if since is not None and since < self.ANSWERING_S:
-            return True
+        # Right after it spoke, his words answer it only if it asked him something:
+        # after "I'm here if you want anything", someone calling "Shaurya!" was answered
+        # "Hey, I'm here. What's up?" (2026-11-07).
         ts = e.get("ts") or now
-        return any(a["kind"] in tools_mod.SPOKEN and 0 <= ts - a["ts"] < self.ANSWERING_S
-                   for a in did)
+        spoke = [a for a in did if a["kind"] in tools_mod.SPOKEN and 0 <= ts - a["ts"] < self.ANSWERING_S]
+        since = d.get("since_v")
+        recent = spoke or (since is not None and since < self.ANSWERING_S)
+        if not recent:
+            return False
+        last = spoke[-1] if spoke else None
+        if last is None:
+            return True                  # the body says it just spoke; nothing to judge by
+        try:
+            said = json.loads(last.get("detail") or "{}")
+        except ValueError:
+            said = {}
+        text = str(said.get("text") or said.get("question") or "")
+        return last["kind"] == "ask" or text.rstrip().endswith("?")
 
     def _his_words(self, words, did, now):
         """What he said to it. Words more than STALE_S old are given as old: he isn't

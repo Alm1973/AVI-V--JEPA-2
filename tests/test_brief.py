@@ -83,7 +83,8 @@ class NoGenericOffers(unittest.TestCase):
     def test_asking_what_he_needs_is_refused(self):
         for t in ("Hey! What can I do for you?", "Anything you want me to do this evening?",
                   "I'm here if you need anything.", "Did you need something?",
-                  "Just keeping an eye on the desk. Anything you need?"):
+                  "Just keeping an eye on the desk. Anything you need?",
+                  "Ah, okay. I'm here if you want anything."):
             self.assertTrue(tools_mod.GENERIC_OFFER.search(t), t)
         for t in ("Hey! Your physics test is tomorrow at 9.", "Hi, welcome back.",
                   "What's up?", "Do you need the lights on? I can't do that yet."):

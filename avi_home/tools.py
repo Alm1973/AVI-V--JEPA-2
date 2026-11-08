@@ -310,7 +310,8 @@ OWN_LINES = re.compile(
 GENERIC_OFFER = re.compile(
     r"\b(what can i do for you|anything (?:else )?(?:you'?d like|you want|you need|i can do)|"
     r"do you need anything|did you need (?:something|anything)|what do you need|"
-    r"i'?m here (?:if|when|whenever) you need|need anything|how can i help)\b", re.I)
+    r"i'?m here (?:if|when|whenever) you (?:need|want)|(?:if|when) you (?:need|want) "
+    r"(?:me|anything|something)|need anything|how can i help)\b", re.I)
 NOT_GENERIC = ("not said: don't ask what he needs; he'll say. Say one useful thing you "
                "know (his day, a plan, something you noticed), or just greet him back.")
 NOT_ABOUT_YOUR_LINES = ("not said: don't talk about your own lines being cut off or garbled; "
