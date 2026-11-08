@@ -1672,6 +1672,15 @@ class NewPeople(Base):
         m.tick()
         self.assertEqual(self.body.said, [])
 
+    def test_a_new_face_right_after_him_is_asked_if_its_him(self):
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.pending = [{"kind": "new_person", "ts": BASE, "detail": {
+            "person": "face_14", "his_face": "face_1", "him_seconds_ago": 300.0}}]
+        m.state = self.body.state()
+        text = m.context("new_person", {})
+        self.assertIn("face_14 may well be Shaurya", text)
+        self.assertIn("Is that you, Shaurya?", text)
+
     def test_his_face_is_named_as_his(self):
         m = self.mind()
         self.body.state_now.update(people=["face_1"], his_face="face_1")

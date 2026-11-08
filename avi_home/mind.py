@@ -527,6 +527,15 @@ class Mind:
             left = (self.state.get("thinking") or {}).get("thoughts_left")
             if left is not None:
                 lines.append(f"Thinking left today: about {left} thoughts.")
+        for e in others:
+            d = e.get("detail") or {}
+            if e["kind"] == "new_person" and (d.get("him_seconds_ago") or 1e9) < HIM_LATELY_S:
+                # His face from his bed at 23:05 got "Hi, I'm V... What's your name?" from
+                # its own thought, with the event saying he'd just been seen (2026-11-07).
+                lines.append(f"{d.get('person')} may well be Shaurya: you saw his face "
+                             f"{int(d['him_seconds_ago'])} s ago, and from his bed or in odd "
+                             "light his face can look new. Ask \"Is that you, Shaurya?\" "
+                             "before treating them as someone new; if it is, `robot same_person`.")
         if any(e["kind"] in ("sat_down", "arrived") for e in others) and not words:
             lines.append(self._settled_words(did, now))
         if words:
