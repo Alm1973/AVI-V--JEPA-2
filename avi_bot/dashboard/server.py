@@ -1146,6 +1146,30 @@ class Arm:
                 "face_h": max([f.box[3] for f in faces if f.box] or [0.0]),
                 "dark": obs.brightness < ALARM_DARK}
 
+    def refresh_loop(self, deadline):
+        """A fresh start in the night when the body has grown: native memory (PyTorch and
+        friends, not Python's) creeps up about 14 MB a heard line and never comes back
+        (2026-11-08), and a body past 12 GB left the MSI 1.2 GB from its limit. It exits;
+        the watchdog starts it again, about 7 GB, in a couple of minutes."""
+        import psutil
+        me = psutil.Process()
+        while not self.stop.is_set() and time.time() < deadline:
+            time.sleep(REFRESH_CHECK_S)
+            try:
+                now = time.time()
+                alarm = self.wake_alarm()
+                quiet = (not self.scanning and alarm.ringing_since is None
+                         and now - getattr(self, "last_heard_at", 0.0) > REFRESH_QUIET_S
+                         and not any(alarm.due(now + d) for d in range(0, 7200, 600)))
+                if should_refresh(time.localtime(now).tm_hour, me.memory_info().private / 1e9,
+                                  quiet):
+                    self.note(f"nightly refresh: {me.memory_info().private / 1e9:.1f} GB, "
+                              "starting fresh (the watchdog brings me back)")
+                    time.sleep(2.0)
+                    os._exit(3)
+            except Exception as exc:
+                log(f"refresh check: {exc!r}")
+
     def alarm_loop(self, deadline):
         """The wake-up alarm (wake_alarm.py): rings on school days until he's up. His stop
         word holds it like everything else, so the hold is the snooze."""
@@ -5623,6 +5647,16 @@ def _finite(x):
 _MEM_BASE = {}
 
 
+REFRESH_HOURS = (2, 4)            # the night window for a fresh start
+REFRESH_GB = 9.5                  # only once the body has grown past this
+REFRESH_QUIET_S = 1800.0          # and nobody has spoken to it this long
+REFRESH_CHECK_S = 300.0
+
+
+def should_refresh(hour, private_gb, quiet):
+    return REFRESH_HOURS[0] <= hour < REFRESH_HOURS[1] and private_gb > REFRESH_GB and quiet
+
+
 def debug_mem(start=False, reset=False):
     """Where the body's memory goes, to find what grows while he talks (2026-11-08: about
     14 MB a heard line, though hearing, the detector and speech recognition each hold flat
@@ -7192,6 +7226,8 @@ def main():
                      name="seat", daemon=True).start()
     threading.Thread(target=arm.attend_loop, args=(deadline,),
                      name="attend", daemon=True).start()
+    threading.Thread(target=arm.refresh_loop, args=(deadline,),
+                     name="nightly-refresh", daemon=True).start()
     threading.Thread(target=arm.alarm_loop, args=(deadline,),
                      name="alarm", daemon=True).start()
     threading.Thread(target=arm.room3d_loop, args=(deadline,),

@@ -33,3 +33,20 @@ class DebugMem(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NightlyRefresh(unittest.TestCase):
+    def setUp(self):
+        tree = ast.parse(SRC.read_text(encoding="utf-8"))
+        names = ("REFRESH_HOURS", "REFRESH_GB")
+        nodes = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name == "should_refresh")
+                 or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in names)]
+        self.ns = {}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SRC), "exec"), self.ns)
+
+    def test_only_at_night_only_when_grown_only_when_quiet(self):
+        f = self.ns["should_refresh"]
+        self.assertTrue(f(3, 11.0, True))
+        self.assertFalse(f(3, 8.0, True))          # not grown
+        self.assertFalse(f(3, 11.0, False))        # someone's talking, or the alarm is near
+        self.assertFalse(f(14, 11.0, True))        # daytime
