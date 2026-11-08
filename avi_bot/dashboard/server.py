@@ -980,14 +980,18 @@ class Arm:
                 # A whole scan only with him out of the room and his alarm not near: one
                 # started at 06:52 with him asleep and was sweeping when it rang at 7.
                 alarm_near = any(alarm.due(now + d) for d in range(0, int(ROOM_ALARM_CLEAR_S), 600))
+                # Not seeing his face isn't him being out: asleep in bed it isn't seen
+                # either, and a scan swept the arm at 06:47 on Sunday as on Saturday. The
+                # arm moves on its own only in the day.
+                daytime = ROOM_DAY_HOURS[0] <= time.localtime(now).tm_hour < ROOM_DAY_HOURS[1]
                 if ((not calibrated or now - meta.get("ended", 0) > ROOM_RESCAN_S) and lit
-                        and free and away and not alarm_near
+                        and free and away and not alarm_near and daytime
                         and now - self.social_at > ROOM_IDLE_S):
                     scan_room(self, self.latest, "keeping the room model fresh")
                     continue
                 if not calibrated or not lit or self.scanning:
                     continue
-                if why is None and free and away and now - last_idle > ROOM_IDLE_LOOK_S \
+                if why is None and free and away and daytime and now - last_idle > ROOM_IDLE_LOOK_S \
                         and now - self.social_at > 120:
                     why, last_idle = "a look of its own", now
                 if why is None or now - last_update < ROOM_WATCH_EVERY_S:
@@ -4498,6 +4502,7 @@ ROOM_WATCH_EVERY_S = 20.0        # live corrections at most this often
 ROOM_IDLE_LOOK_S = 600.0         # and a look of its own this often when it's still
 ROOM_RESCAN_S = 6 * 3600.0       # his things move: a fresh scan this often
 STOPPED_FILE = os.path.join(os.path.dirname(ROOM_DIR), "stopped.json")
+ROOM_DAY_HOURS = (10, 21)         # scans and looks of its own only between these hours
 ROOM_ALARM_CLEAR_S = 2 * 3600.0   # no whole scan this close before his alarm
 ROOM_IDLE_S = 600.0              # nobody talking to it this long before one starts
 ROOM_LIT = 45                    # the pictures need some light
