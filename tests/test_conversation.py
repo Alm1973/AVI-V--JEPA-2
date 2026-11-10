@@ -367,8 +367,55 @@ class SpeakingDoesntHoldTheMind(unittest.TestCase):
     def test_a_long_answer_returns_once_it_is_under_way(self):
         a, spoken = self.make(2.0)
         t0 = time.time()
-        self.assertEqual(a.body_say("a long answer"), {"said": True, "speaking": True})
+        # Still playing is not said (Milestone 5): the mind hears avi_said when it ends.
+        self.assertEqual(a.body_say("a long answer"),
+                         {"said": False, "speaking": True, "pending": True})
         self.assertLess(time.time() - t0, 1.0)
+
+    def test_delivery_is_reported_when_the_sound_has_finished(self):
+        a, spoken = self.make(1.0)
+        got = []
+        t0 = time.time()
+        a.body_say("a long answer", delivered=lambda ok, why: got.append((ok, time.time() - t0)))
+        self.assertEqual(got, [])                     # not yet: it's still playing
+        end = time.time() + 3
+        while not got and time.time() < end:
+            time.sleep(0.02)
+        self.assertTrue(got and got[0][0])
+        self.assertGreaterEqual(got[0][1], 0.9)       # only after the sound
+
+    def test_a_voice_that_did_not_play_is_reported_unsaid(self):
+        a, spoken = self.make(0.0)
+
+        class Broken:
+            last_error = "piper failed"
+
+            def enabled(self):
+                return True
+
+            def say(self, text, on_sentence=None):
+                return False
+        a.brain_host.speaker = Broken()
+        got = []
+        self.assertEqual(a.body_say("hi", delivered=lambda ok, why: got.append((ok, why))),
+                         {"said": False})
+        self.assertEqual(got, [(False, "piper failed")])
+
+    def test_the_body_api_publishes_avi_said_only_once_it_was_heard(self):
+        bus = Bus()
+        later = []
+
+        def say(text, move=None, delivered=None):
+            later.append(delivered)
+            return {"said": False, "speaking": True, "pending": True}
+        api = B.API({"say": say}, bus=bus)
+        out = api.post("/say", {"text": "hello there"})
+        self.assertTrue(out["pending"])
+        self.assertEqual([k for k, _ in bus.published], [])      # not said yet
+        later[0](True, None)
+        self.assertEqual(bus.published, [("avi_said", {"text": "hello there"})])
+        later[0](False, "device gone")
+        self.assertEqual(bus.published[-1], ("avi_unsaid", {"text": "hello there", "why": "device gone"}))
 
     def test_a_short_one_says_how_it_went(self):
         a, spoken = self.make(0.0)

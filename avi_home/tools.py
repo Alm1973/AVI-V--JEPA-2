@@ -401,7 +401,13 @@ class Tools:
         if not (text or "").strip() and move:
             # A nod with nothing said: Haiku did this on its first thought (2026-11-03).
             return self.t_robot("play_emotion", {"name": move})
-        return json.dumps(self.body.say(text, move))
+        return self._spoken(self.body.say(text, move))
+
+    def _spoken(self, out, after=""):
+        """A say's result for the model. Still playing is not said yet (Milestone 5)."""
+        note = (" (playing now: it counts as said once it finishes; avi_said follows,"
+                " or avi_unsaid if it didn't play)") if isinstance(out, dict) and out.get("pending") else ""
+        return json.dumps(out) + note + after
 
     def t_ask(self, question, about=None, keep_going=False, move=None):
         refused = self._spoken_check(question)
@@ -410,7 +416,7 @@ class Tools:
         out = self.body.say(question, move)
         if about:
             self.memory.asked(about)
-        return json.dumps(out) + " (his answer will arrive as a reply event)"
+        return self._spoken(out, " (his answer will arrive as a reply event)")
 
     def t_ask_claude(self, request):
         out = self.body.ask_claude(request)

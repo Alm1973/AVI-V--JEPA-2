@@ -16,6 +16,7 @@ Anything else it wants, it can build for itself in its own home.
 Nothing here imports cv2 or torch. The body hands in plain functions, so all of
 this is testable on a Mac.
 """
+import inspect
 import json
 import os
 import sys
@@ -358,13 +359,28 @@ class API:
             if apology and not self.outage.due():
                 return {"said": False, "why": "he was told that a moment ago"}
             move = body.get("move")
-            out = self.body["say"](text, move) if move else self.body["say"](text)
-            if out.get("said"):
-                if apology:
-                    self.outage.told()
-                self.mind.said_last = True
-                self.bus.publish("avi_said", {"text": text})
-                self.feed.add("said", text)
+
+            def delivered(ok, why=None):
+                """The sound finished (or didn't): only now is it said."""
+                if ok:
+                    if apology:
+                        self.outage.told()
+                    self.mind.said_last = True
+                    self.bus.publish("avi_said", {"text": text})
+                    self.feed.add("said", text)
+                else:
+                    self.bus.publish("avi_unsaid", {"text": text, "why": why or "not played"})
+            say = self.body["say"]
+            try:
+                tracked = "delivered" in inspect.signature(say).parameters
+            except (TypeError, ValueError):
+                tracked = False
+            if tracked:
+                out = say(text, move, delivered=delivered)
+            else:                                 # a body without delivery reports
+                out = say(text, move) if move else say(text)
+            if not tracked and out.get("said"):
+                delivered(True)
             return out
         if path == "/tool":
             name = str(body.get("name") or "")

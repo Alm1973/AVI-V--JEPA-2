@@ -311,7 +311,7 @@ class Mind:
         except BodyError as exc:
             self.log(f"couldn't tell him I'm out of thinking: {exc}")
             return False
-        said = bool(isinstance(out, dict) and out.get("said"))
+        said = bool(isinstance(out, dict) and (out.get("said") or out.get("speaking")))
         if said:
             self.told_at = now
         self.log(f"told him I can't think: {out}")
@@ -943,7 +943,7 @@ class Mind:
             out = self.body.say(line)
         except BodyError as exc:
             out = repr(exc)
-        if not (isinstance(out, dict) and out.get("said")):
+        if not (isinstance(out, dict) and (out.get("said") or out.get("speaking"))):
             # Tried once, not every tick: the next thought can still greet them itself.
             for e in new:
                 e["detail"] = dict(e.get("detail") or {}, intro_failed=True)

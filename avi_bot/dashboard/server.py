@@ -1031,7 +1031,7 @@ class Arm:
         se = getattr(self.senses, "senses", None)
         return se is not None and not se.present
 
-    def body_say(self, text, move=None):
+    def body_say(self, text, move=None, delivered=None):
         host = getattr(self, "brain_host", None)
         if host is None or host.speaker is None:
             return {"said": False, "why": "no speaker"}
@@ -1052,6 +1052,8 @@ class Arm:
             # loud to an empty room ("Welcome back, did school go okay?", 2026-11-05).
             self.note(f"V answers on the page (he typed, nobody in view): {text}")
             self.social_at = time.time()
+            if delivered is not None:
+                delivered(True, None)             # it's on his screen: that's delivered
             return {"said": True, "voice": False,
                     "why": "he typed from somewhere else and nobody's in view: it's on his screen"}
         since = time.time() - self.last_heard_at
@@ -1073,17 +1075,29 @@ class Arm:
             self.on_sentence(i, seconds)
 
         def speak():
+            why = None
             try:
                 box["said"] = bool(host.speaker.say(text, on_sentence=sentence))
+                if not box["said"]:
+                    why = host.speaker.last_error or "the voice didn't play"
             except Exception as exc:
-                box["said"] = False
+                box["said"], why = False, repr(exc)[:120]
                 self.note(f"speaking: {exc!r}")
             finally:
                 done.set()
+                if delivered is not None:
+                    # Only now is it said: the sound finished playing (Milestone 5).
+                    try:
+                        delivered(box.get("said", False), why)
+                    except Exception as exc:
+                        self.note(f"speaking: couldn't report delivery: {exc!r}")
         threading.Thread(target=speak, name="body-say", daemon=True).start()
         if done.wait(SAY_WAIT_S):
             return {"said": box["said"]}
-        return {"said": True, "speaking": True}
+        # Still playing. Not "said" until the sound has finished: the mind hears
+        # avi_said then, or avi_unsaid if it never played (Phase 0: a reply counted
+        # as spoken that nobody heard, 2026-11-09).
+        return {"said": False, "speaking": True, "pending": True}
 
     def body_language(self, move=None):
         """While it talks: turn to face him, then the gesture the mind chose for the
