@@ -21,6 +21,7 @@ sys.path.insert(0, str(HOME))
 import alarms as alarms_mod                           # noqa: E402
 import outcomes as outcomes_mod                       # noqa: E402
 import plans as plans_mod                             # noqa: E402
+import recall as recall_mod                           # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
 import brief as brief_mod                             # noqa: E402
 import google_tool                                    # noqa: E402
@@ -565,13 +566,27 @@ class Mind:
         if seen:
             lines.append("Your experience so far:\n" + "\n".join(
                 "- " + cut(s) for s in seen[:TALK_EXPERIENCE if talking else None]))
-        lessons = self.memory.lessons(limit=TALK_LESSONS if talking else 8)
+        # The ones that bear on what's being said, not only the newest (Phase 2.3).
+        newest = " ".join(str((e.get("detail") or {}).get("text") or "") for e in words)
+        about = " ".join(t["text"] for t in self.memory.conversation(now, CONVO_GAP_S)[-6:])
+        lessons = [l for l, _ in recall_mod.rank(
+            self.memory.lessons(limit=50), lambda l: l, about, newest,
+            limit=TALK_LESSONS if talking else 8, keep_recent=1)]
         if lessons:
             lines.append("Lessons you wrote:\n" + "\n".join("- " + cut(s) for s in lessons))
-        beliefs = self.memory.beliefs(limit=TALK_BELIEFS if talking else 12)
+        beliefs = recall_mod.rank(
+            self.memory.beliefs(limit=1000), lambda b: f"{b['key'].replace('_', ' ')} {b['value']}",
+            about, newest, limit=TALK_BELIEFS if talking else 12, keep_recent=1 if talking else 2,
+            updated_of=lambda b: b["updated"], now=now)
         if beliefs:
-            lines.append("What you believe:\n" + "\n".join(
-                cut(f"- {b['key']}: {b['value']}") + f" ({b['confidence']:.0%})" for b in beliefs))
+            lines.append(
+                ("What you believe:\n" if talking else
+                 "What you believe (how sure, how old; the ones closest to what's going on):\n")
+                + "\n".join(
+                    cut(f"- {b['key']}: {b['value']}")
+                    + f" ({b['confidence']:.0%}, {recall_mod.age(now, b['updated'])}"
+                    + (f"; from: {str(b['evidence'])[:60]}" if b.get("evidence") and not talking else "")
+                    + ")" for b, _ in beliefs))
         if not talking:
             # None of these help answer him; they're for what it does with its own time.
             goals = self.memory.goals()

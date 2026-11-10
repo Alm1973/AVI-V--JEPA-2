@@ -1242,6 +1242,20 @@ class SmallerThoughts(Base):
         self.memory.turn("him", "seven", ts=BASE)
         self.assertIsNone(m._open_question(BASE + 5, []))
 
+    def test_an_old_belief_he_asks_about_reaches_the_thought(self):
+        # Phase 2.3: beliefs came newest-first, 4 while talking, so this one was gone.
+        m = self.mind([_calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.memory.believe("physics_test", "His physics test is Friday the 13th at nine.", 0.9)
+        for i in range(30):
+            self.memory.believe(f"lamp_note_{i}", f"The desk lamp was off at check {i}.", 0.6)
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "when is my physics test again"}})
+        m.tick()
+        user = self.body.seen[-1][1]["content"]
+        self.assertIn("physics test is Friday the 13th", user)
+        self.assertRegex(user, r"physics_test: .*\(90%, today\)")
+
     def test_a_second_welcome_back_is_discouraged(self):
         m = self.mind()
         self.memory.action("say", json.dumps({"text": "Welcome back, Shaurya."}))
