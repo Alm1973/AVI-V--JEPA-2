@@ -1207,6 +1207,41 @@ class SmallerThoughts(Base):
         self.assertEqual(got, [("him", "what's the time", "voice"), ("you", "Half past nine.", "voice"),
                                ("him", "look left", "quick"), ("you", "Looking left.", "quick")])
 
+    def test_what_one_thought_found_is_there_for_the_next(self):
+        # Phase 2: each thought used to start with nothing of what the last one looked up.
+        m = self.mind([_calls(("look", {"question": "is the lamp on?"})),
+                       _calls(("wait", {"minutes": 5})),
+                       _calls(("wait", {"minutes": 5}))])
+        m.seen_bus = True
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "is the lamp on"}})
+        m.tick()
+        carried = m._carried(m.clock())
+        self.assertIn("look", carried)
+        self.assertIn("is the lamp on?", carried)
+        self.assertIn("yes", carried)                       # the result, not only the call
+        self.assertIsNone(m._carried(m.clock() + 3600))     # not once the conversation is over
+
+    def test_only_the_last_few_thoughts_are_carried(self):
+        m = self.mind()
+        for i in range(10):
+            m.carry([{"tool": "look", "args": f"q{i}", "out": f"a{i}"}])
+        self.assertEqual(len(self.memory.get("carry")), 6)
+        self.assertIn("a9", m._carried(m.clock()))
+        self.assertNotIn("a0", m._carried(m.clock()))
+
+    def test_it_knows_its_question_is_still_unanswered(self):
+        m = self.mind()
+        self.memory.turn("him", "set an alarm", ts=BASE - 40)
+        self.memory.turn("you", "Sure. For what time?", ts=BASE - 30)
+        text = m._open_question(BASE, [])
+        self.assertIn("For what time?", text)
+        self.assertIn("hasn't answered", text)
+        words = [{"kind": "reply", "ts": BASE, "detail": {"text": "seven"}}]
+        self.assertIsNone(m._open_question(BASE, words))    # he's answering now
+        self.memory.turn("him", "seven", ts=BASE)
+        self.assertIsNone(m._open_question(BASE + 5, []))
+
     def test_a_second_welcome_back_is_discouraged(self):
         m = self.mind()
         self.memory.action("say", json.dumps({"text": "Welcome back, Shaurya."}))

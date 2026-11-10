@@ -74,6 +74,10 @@ CONVO_TURNS = 8
 CONVO_GAP_S = 900.0         # a silence this long ends a conversation; the next line starts a new one
 CONVO_CHARS = 2400          # how much of the current conversation it is shown, newest kept
 CONVO_LINE = 400            # and the longest one line of it runs
+CARRY_THOUGHTS = 6          # what its last thoughts found is carried into the next ones
+CARRY_STEPS = 4             # tool results kept from one thought
+CARRY_RESULT = 220          # and how much of each result
+CARRY_QUIET = ("say", "ask", "wait", "set_goal", "plan", "remember", "lesson")   # shown elsewhere
 # prompt.md marks the parts that are only for its own time between these lines.
 OWN_TIME = re.compile(r"^<!--quiet-->\n.*?^<!--/quiet-->\n", re.S | re.M)
 MARKS = re.compile(r"^<!--/?quiet-->\n", re.M)
@@ -184,6 +188,40 @@ class Mind:
         self.seen_bus = True
         self.after = got["head"]
         self.memory.put("after", self.after)
+
+    def carry(self, found):
+        """Keep what this thought's tools returned for the next thoughts (Phase 2): each
+        thought used to start with nothing of what the last one had just looked up."""
+        if not found:
+            return
+        kept = (self.memory.get("carry", []) or []) + [
+            {"ts": self.clock(), "steps": found[-CARRY_STEPS:]}]
+        self.memory.put("carry", kept[-CARRY_THOUGHTS:])
+
+    def _carried(self, now):
+        """Results from its last thoughts, while the same conversation or work is going."""
+        rows = [c for c in (self.memory.get("carry", []) or [])
+                if now - c.get("ts", 0) <= CONVO_GAP_S]
+        if not rows:
+            return None
+        out = []
+        for c in rows:
+            for st in c.get("steps") or []:
+                out.append(f"- {time.strftime('%H:%M', time.localtime(c['ts']))} {st['tool']} "
+                           f"{st['args']} -> {st['out']}")
+        return ("What your last thoughts already found (yours to use; don't look it up "
+                "again unless it may have changed):\n" + "\n".join(out[-CARRY_THOUGHTS * 2:]))
+
+    def _open_question(self, now, words):
+        """Its own last line was a question he hasn't answered yet."""
+        turns = self.memory.conversation(now, CONVO_GAP_S)
+        if words or not turns or turns[-1]["who"] != "you":
+            return None
+        last = turns[-1]["text"].rstrip()
+        if not last.endswith("?"):
+            return None
+        return (f"You asked him {state_mod._ago(now, turns[-1]['ts'])}: {json.dumps(last[:200])} "
+                "and he hasn't answered. Don't ask it again; wait, or move on.")
 
     def record_turn(self, ev):
         """Keep the conversation as it was said (Phase 2): his words meant for it, what
@@ -487,6 +525,9 @@ class Mind:
         convo = self._conversation(now, did, words)
         if convo:
             lines.append(convo)
+        for more in (self._carried(now), self._open_question(now, words)):
+            if more:
+                lines.append(more)
         jobs = self.jobs.words()
         if jobs:
             lines.append("Jobs you have running: " + "; ".join(jobs))
@@ -819,6 +860,7 @@ class Mind:
         waiting = hurry
         interrupts, asked_to_say = 0, False
         spoken = []                                              # what it said out loud
+        found = []                                               # tool results worth carrying
         while True:
             reply, new = self.ask_model(
                 self.trim(messages), schemas,
@@ -930,6 +972,10 @@ class Mind:
                     self.log(f"{name} {json.dumps(args)[:160]}")
                     out = self.tools.run(name, args)
                     self.log(f"  -> {str(out)[:120]}")
+                    if name not in CARRY_QUIET:
+                        found.append({"tool": name if name != "robot" else f"robot {args.get('name')}",
+                                      "args": json.dumps(args.get("args") if name == "robot" else args)[:80],
+                                      "out": str(out)[:CARRY_RESULT]})
                     self.note_trouble(name, args, out)
                     if name not in tools_mod.SPOKEN and name != "wait" and TROUBLE.search(
                             str(out)[:400]):
@@ -958,6 +1004,7 @@ class Mind:
             acted = True
         self.memory.decision(trigger, features, acted)
         self.memory.thought(trigger, steps, ended)
+        self.carry(found)
 
     def introduce(self, events, said):
         """Make sure anyone new hears who it is (he asked, 2026-11-03: "make sure you

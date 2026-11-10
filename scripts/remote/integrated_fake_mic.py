@@ -38,7 +38,12 @@ def speak(text):
     return np.interp(t, np.arange(len(a)) / r, a).astype(np.int16)
 
 
-LINES = [speak("Hey V, " + rng.choice(ASKS)) for _ in range(20)]
+SCRIPT = os.environ.get("V_TEST_SCRIPT")       # a text file: one line to say per row, in order
+if SCRIPT:
+    LINES = [speak(l.strip()) for l in open(SCRIPT, encoding="utf-8") if l.strip()]
+    N = min(N, len(LINES)) if N else len(LINES)
+else:
+    LINES = [speak("Hey V, " + rng.choice(ASKS)) for _ in range(20)]
 LOG = os.path.join(os.environ["USERPROFILE"], "avi-remote", "integrated_lines.out")
 
 
