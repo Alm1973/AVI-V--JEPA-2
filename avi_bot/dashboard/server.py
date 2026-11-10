@@ -4665,20 +4665,41 @@ VLM_PRELOAD_S = 90.0      # after start, so the camera, ear and arm come up firs
 
 
 class LockedDetector:
-    """One detection at a time. Presence, tracking, surveys, finds and now
-    every brain turn share one YOLO model, and ultralytics' predict is not
-    thread-safe."""
-    _lock = threading.Lock()
+    """One detection at a time, always on the same thread.
+
+    One at a time: presence, tracking, surveys, finds and every brain turn share one
+    YOLO model, and ultralytics' predict is not thread-safe.
+
+    The same thread (Milestone 3, 2026-11-10): torch on the CPU starts a pool of
+    native worker threads for each thread that calls it, and never ends them. The
+    body calls the detector from a new thread several times per reply (facing him,
+    the reply's gesture), so the process gained ~20 OS threads and ~20 MB per heard
+    line -- the "leak" behind the nightly 10+ GB. Measured: 20 calls from new threads
+    took a process from 39 to 179 threads; through this one worker, 40 calls left it
+    at 40.
+    """
 
     def __init__(self, inner):
+        from concurrent.futures import ThreadPoolExecutor
         self._inner = inner
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="detector")
+
+    def _on_worker(self, fn, *a, **kw):
+        if threading.current_thread().name.startswith("detector"):
+            return fn(*a, **kw)              # already there: don't wait on itself
+        return self._worker.submit(fn, *a, **kw).result()
 
     def everything(self, frame, **kw):
-        with self._lock:
-            return self._inner.everything(frame, **kw)
+        return self._on_worker(self._inner.everything, frame, **kw)
 
     def __getattr__(self, name):
-        return getattr(self._inner, name)
+        attr = getattr(self._inner, name)
+        if not callable(attr):
+            return attr
+
+        def on_worker(*a, **kw):
+            return self._on_worker(attr, *a, **kw)
+        return on_worker
 
 
 def camera_now(arm, latest, frames=3, floor=0.25, sure=0.50, agree=2):
