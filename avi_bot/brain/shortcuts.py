@@ -1,12 +1,12 @@
-"""Shortcuts AVI learns from its own turns: the same words, the same actions.
+"""Shortcuts V learns from its own turns: the same words, the same actions.
 
 Every command that is not one of the hand-written quick rules (intents.py)
 goes to the cloud model: a second or two, ~2.3K tokens of a free daily
 budget, and nothing at all when that budget is gone. But much of what he
 says, he says again -- and when the model answers the same words with the
-same actions twice, the round trip has stopped teaching AVI anything.
+same actions twice, the round trip has stopped teaching V anything.
 
-So AVI keeps the words and the actions (Voyager's skill library, applied to
+So V keeps the words and the actions (Voyager's skill library, applied to
 language: docs/RESEARCH-motion.md). A shortcut is PROVEN when the model has
 produced the identical actions for it twice, or when he praised what it
 did; a proven shortcut is used straight away -- instant, free, and working

@@ -1,8 +1,8 @@
-"""His design rule: AVI reasons from experience. No time windows, no speak-up caps,
+"""His design rule: V reasons from experience. No time windows, no speak-up caps,
 no tool whitelist, in any part of it. This fails if one comes back.
 
 Measuring settings (how long a silence ends a sentence) are fine: they decide what
-AVI perceives. These decide what it does.
+V perceives. These decide what it does.
 """
 import re
 import unittest

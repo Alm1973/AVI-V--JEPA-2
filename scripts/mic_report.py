@@ -4,8 +4,8 @@
 Reads the hearing numbers from the running dashboard (POST /health). Nothing
 he says is stored for this; the numbers say where commands are being lost:
 
-  ignored   speech starts dropped because AVI was making sound
-  cut       utterances cut off when AVI began to talk
+  ignored   speech starts dropped because V was making sound
+  cut       utterances cut off when V began to talk
   clicks    sounds too short to be speech
   blank     utterances the fast model heard no words in
   near      "hey AVI" that was nearly heard; rescued = the careful model
@@ -49,7 +49,7 @@ def report(hearing):
         lines.append(f"  lost       {max(lost, 0)} starts or wake words never "
                      f"answered, against {heard} utterances")
     if (hearing.get("ignored") or 0) > 2 * max(heard, 1):
-        lines.append("  note: far more speech dropped while AVI was making "
+        lines.append("  note: far more speech dropped while V was making "
                      "sound than heard; the echo gate may be shutting too long")
     if (hearing.get("near") or 0) > (hearing.get("rescued") or 0) + 3:
         lines.append("  note: wake words nearly heard and then lost; turn on "

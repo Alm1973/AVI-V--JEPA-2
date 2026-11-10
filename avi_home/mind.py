@@ -1,7 +1,7 @@
-"""AVI's mind: reads what happened, thinks when it's worth it, acts, learns.
+"""V's mind: reads what happened, thinks when it's worth it, acts, learns.
 
-It runs in AVI's own Windows account. The body keeps the camera, the keys, the
-goal and his off switch; everything in this folder is AVI's to change.
+It runs in V's own Windows account. The body keeps the camera, the keys, the
+goal and his off switch; everything in this folder is V's to change.
 
     python mind.py [--home DIR]
 """
@@ -39,7 +39,7 @@ HEARTBEAT_S = 20.0
 CHECK_IN_MIN = 30.0         # when it gave no time of its own
 BACKOFF_S = 120.0           # the models are unreachable
 # These happen a lot and rarely need a thought. They still reach the state line
-# and count as reactions. AVI changes this list through `wait`.
+# and count as reactions. V changes this list through `wait`.
 QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
                 "room_brighter", "room_darker",
                 "woke_me", "learned_decoy", "mind_note")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does AVI come back? The off switch, the mind switch, and a broken self-edit.
+"""Does V come back? The off switch, the mind switch, and a broken self-edit.
 
 No motion and no speech, but it does stop the mind for a few minutes.
 Usage: scripts/recovery_check.py

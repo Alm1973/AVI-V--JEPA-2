@@ -88,7 +88,7 @@ switch ($Action) {
   }
   "always" {
     # Started by Windows at boot and kept running, not on a schedule. No time
-    # limit: AVI runs day and night now. This is for the watchdog and the
+    # limit: V runs day and night now. This is for the watchdog and the
     # dashboard, which the watchdog starts by this task's name.
     if (-not (Test-Path "$Assistant\$Script")) { throw "$Assistant\$Script not found - deploy first" }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Log) | Out-Null

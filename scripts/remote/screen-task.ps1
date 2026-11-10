@@ -1,5 +1,5 @@
 <#
-  Starts AVI's screen helper in his desktop session, now and at each logon. It runs
+  Starts V's screen helper in his desktop session, now and at each logon. It runs
   without elevation, so it can't reach windows running as administrator.
 #>
 $ErrorActionPreference = "Continue"

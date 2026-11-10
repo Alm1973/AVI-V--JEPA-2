@@ -39,7 +39,7 @@ def load_stream():
 
 class TestCameraRecovers(unittest.TestCase):
     """A dark room at 3 AM made the camera fail at startup, and nothing tried again:
-    AVI was blind until the next restart."""
+    V was blind until the next restart."""
 
     def test_a_failed_camera_is_opened_again(self):
         cs = load_stream()

@@ -242,7 +242,7 @@ class Threads(unittest.TestCase):
 
 class SaysWhenTheModelWasNotThere(unittest.TestCase):
     def test_a_quick_rules_answer_is_flagged_for_the_page(self):
-        """Out of free requests, AVI answers from the quick rules and
+        """Out of free requests, V answers from the quick rules and
         seems dumber; the chat log says why."""
         from avi_bot import main as main_mod
         from avi_bot.brain import providers

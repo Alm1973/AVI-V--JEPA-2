@@ -1,6 +1,6 @@
 """Where is level? Found from how a base turn ROLLS the picture.
 
-Every direction AVI knows sits in the dome frame, which is anchored to TALL,
+Every direction V knows sits in the dome frame, which is anchored to TALL,
 a pose he taught. That frame has no "up" in it. A camera looking down at the
 desk and one looking at the wall can share an azimuth and an elevation from
 TALL and still mean nothing about height, and every 3D question (how high,

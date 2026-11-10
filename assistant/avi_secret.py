@@ -1,9 +1,9 @@
-"""Give AVI its own email login, typed here so it never crosses a chat or a model.
+"""Give V its own email login, typed here so it never crosses a chat or a model.
 
 Run on the MSI, as administrator:   python avi_secret.py
 
-It writes to AVI's vault, in AVI's home. Use an app password for an account made
-for AVI, never your own account's password.
+It writes to V's vault, in V's home. Use an app password for an account made
+for V, never your own account's password.
 """
 import getpass
 import json
@@ -18,7 +18,7 @@ def main():
         home = Path(os.environ["USERPROFILE"]) / "avi-remote" / "avi-home-dev"
     path = home / "connectors" / "vault.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    address = input("AVI's email address: ").strip()
+    address = input("V's email address: ").strip()
     password = getpass.getpass("App password (nothing shows as you type): ").replace(" ", "")
     if "@" not in address or not password:
         print("Nothing saved: that needs an address and a password.")
@@ -29,7 +29,7 @@ def main():
         vault = {}
     vault.update(email_address=address, email_app_password=password)
     path.write_text(json.dumps(vault, indent=1))
-    print(f"Saved in {path}. AVI will use it from its next check.")
+    print(f"Saved in {path}. V will use it from its next check.")
     return 0
 
 

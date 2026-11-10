@@ -1,4 +1,4 @@
-"""Can AVI predict its own room? A small model on saved V-JEPA latents.
+"""Can V predict its own room? A small model on saved V-JEPA latents.
 
 The plan's rule: it must beat its null tests on data it wasn't trained on, or it
 stays logging only and nothing is built on it. So this is mostly the measuring.

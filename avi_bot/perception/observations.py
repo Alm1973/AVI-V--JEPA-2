@@ -1,10 +1,10 @@
-"""What AVI has noticed about him, as sentences it can say.
+"""What V has noticed about him, as sentences it can say.
 
 The main directive is to learn about Shaurya by watching his surroundings and
 use it to help. Presence and the desk layout were being learned, but asked
 "what do you know about me" the brain answered only from what he had TOLD it
 -- so everything learned by watching was invisible to him. These are the
-watched half, phrased as things AVI noticed rather than facts it was given,
+watched half, phrased as things V noticed rather than facts it was given,
 and only as confident as the evidence: one day of arrivals is not a habit
 (presence.summary withholds usual_arrival_hour until there are three).
 """

@@ -1,4 +1,4 @@
-"""AVI's own email account. It writes as itself and says it's a robot.
+"""V's own email account. It writes as itself and says it's a robot.
 
 The address and app password are in its vault, typed in by him on the MSI
 (assistant/avi_secret.py). They never go through the mind's model calls: the

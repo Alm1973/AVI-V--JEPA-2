@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# AVI's mind on the MSI.
+# V's mind on the MSI.
 #   mind.sh log [n]        what it's been doing
 #   mind.sh push [--fresh] put avi_home/ in its home and restart it (--fresh: new memory)
 #   mind.sh check F [args] run a check on the MSI, in his account
-#   mind.sh as-avi F [s]   run a check as AVI's own account
+#   mind.sh as-avi F [s]   run a check as V's own account
 set -uo pipefail
 cd "$(dirname "$0")"
 source ./common.sh
@@ -23,7 +23,7 @@ case "${1:-log}" in
         shift; f="$1"; shift; name=$(basename "$f")
         printf 'put "%s" "avi-remote/%s"\n' "$(cd .. && pwd)/$f" "$name" | sftp -q -b - "$MSI_HOST" >/dev/null
         ps "& \"\$env:USERPROFILE\\avi-desk\\.conda312\\python.exe\" -u \"\$env:USERPROFILE\\avi-remote\\$name\" $* 2>&1 | ForEach-Object { \"\$_\" }" ;;
-  as-avi) # mind.sh as-avi <file.py> [seconds]: run it as AVI's account, through the mind
+  as-avi) # mind.sh as-avi <file.py> [seconds]: run it as V's account, through the mind
         f="$2"; name=$(basename "$f")
         printf 'put "%s" "avi-remote/%s"\nput "%s" "avi-remote/run-as-avi.ps1"\n' "$(cd .. && pwd)/$f" "$name" "$(pwd)/remote/run-as-avi.ps1" | sftp -q -b - "$MSI_HOST" >/dev/null
         ps "& powershell -NoProfile -ExecutionPolicy Bypass -File \"\$env:USERPROFILE\\avi-remote\\run-as-avi.ps1\" \"\$env:USERPROFILE\\avi-remote\\$name\" ${3:-120}" ;;

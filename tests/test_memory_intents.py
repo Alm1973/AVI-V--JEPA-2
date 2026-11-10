@@ -1,4 +1,4 @@
-"""Questions about what AVI knows are answered locally, never guessed."""
+"""Questions about what V knows are answered locally, never guessed."""
 import sys
 import unittest
 from pathlib import Path

@@ -2,7 +2,7 @@
 
 The acceptance test is "a seeded database gives the right answer and the right
 yaw", and the yaw half is what makes this a robot skill rather than a database
-query: after answering, AVI should LOOK at where the thing was, which means
+query: after answering, V should LOOK at where the thing was, which means
 turning a stored image position back into a joint angle.
 
 That conversion uses the measured `yaw_deg_per_frame` (83.9, see
@@ -13,7 +13,7 @@ over in this file at once:
 
   * `find()` read a `cx` column. Production has no such column -- sightings
     store `x, y, w, h` as FRACTIONS of the frame -- so the yaw was always None
-    and AVI never once looked at what it found. The test fixture declared its
+    and V never once looked at what it found. The test fixture declared its
     own table WITH a cx column, which is exactly why nobody noticed.
 
   * `centre_yaw` defaulted to 90. The logger only records from OBSERVE, and

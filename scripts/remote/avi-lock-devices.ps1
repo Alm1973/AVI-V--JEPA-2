@@ -1,5 +1,5 @@
 <#
-  Keeps the camera and microphone away from AVI's account, so frames and raw audio
+  Keeps the camera and microphone away from V's account, so frames and raw audio
   stay with the body. Shaurya runs this once, on the MSI, as administrator.
 
   It turns off "let desktop apps use the camera/microphone" for the avi account only,
@@ -39,4 +39,4 @@ if (-not $loaded) {
   $ErrorActionPreference = "Continue"
   & reg unload "HKU\$sid" 2>&1 | Out-Null
 }
-Write-Output "Done. AVI's account can no longer turn on the camera or microphone."
+Write-Output "Done. V's account can no longer turn on the camera or microphone."

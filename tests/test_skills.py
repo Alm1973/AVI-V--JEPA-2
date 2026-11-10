@@ -318,7 +318,7 @@ class FindAgainstTheRealSchema(unittest.TestCase):
 
     Everything here failed before the fix. Production stores x, y, w, h as
     FRACTIONS of the frame and has no cx, so `seen.get("cx")` was always None
-    and AVI never once turned to look at what it found -- the half of the
+    and V never once turned to look at what it found -- the half of the
     acceptance test that makes this a robot skill rather than a SELECT.
     """
 

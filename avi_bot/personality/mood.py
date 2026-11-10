@@ -1,8 +1,8 @@
-"""Demeanor: how AVI carries itself right now, and what that does to its moves.
+"""Demeanor: how V carries itself right now, and what that does to its moves.
 
 This used to be hand-tuned numbers: valence and arousal nudged by events, energy
 from a curve of the hour with a low in fixed "quiet hours". Nothing in it learned,
-and it decided AVI was sleepy from the clock. Now the mind sets it, for its own
+and it decided V was sleepy from the clock. Now the mind sets it, for its own
 reasons, from what it sees. Events are only recorded here.
 """
 import time

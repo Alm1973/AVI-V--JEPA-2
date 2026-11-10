@@ -1,4 +1,4 @@
-"""Can AVI grow? Runs as its account through run_once, in a scratch home: asked for
+"""Can V grow? Runs as its account through run_once, in a scratch home: asked for
 something it can't do yet, it has to build a skill that works, then reuse it. Up to
 24 thoughts. Its voice and arm are recorded here, not used.
 """

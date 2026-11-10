@@ -1,4 +1,4 @@
-"""A small copy of AVI's own decisions, to spend fewer thoughts.
+"""A small copy of V's own decisions, to spend fewer thoughts.
 
 Most moments call for nothing. This learns from the Mind's past decisions which
 ones those are, and answers "nothing to do" locally. It only ever saves a thought:

@@ -1,6 +1,6 @@
-# AVI: a desk robot that learns its own body and its owner
+# V: a desk robot that learns its own body and its owner
 
-AVI is a 4-servo robot arm with a camera on its wrist. It lives on my desk. It watches, remembers, reminds and moves. When you give it a command it has never seen, like **"do an interpretive dance like a dolphin"**, it composes the movement itself, performs it, and checks with its own camera that the movement really happened.
+V is a 4-servo robot arm with a camera on its wrist. It lives on my desk. It watches, remembers, reminds and moves. When you give it a command it has never seen, like **"do an interpretive dance like a dolphin"**, it composes the movement itself, performs it, and checks with its own camera that the movement really happened.
 
 Everything runs on a laptop next to the arm (RTX 3060, 6 GB). Only short text goes to free-tier language models. Camera frames and audio never leave the machine.
 
@@ -19,7 +19,7 @@ Everything runs on a laptop next to the arm (RTX 3060, 6 GB). Only short text go
 | Self-learned joint slopes | Pixel error **9–23 px**, against 17–45 px for the hand-built 3D model. |
 | How close a dance ends to where it started | First runs: **13° off** (gear backlash). After the fix: **< 1°**. |
 | Dances judged by the camera | Every dance seen moving by both judges, and seen returning to its start. |
-| Presence (is he at the desk?) | A poster of a person caused false arrivals at sunrise. AVI learned it is not me in **5 minutes**, then ignored it **1,197** times over a school day with **zero** false arrivals. |
+| Presence (is he at the desk?) | A poster of a person caused false arrivals at sunrise. V learned it is not me in **5 minutes**, then ignored it **1,197** times over a school day with **zero** false arrivals. |
 | Daily self-check | One 4° move per joint, every day while I'm away. All joints healthy (0.80–1.32 of the learned motion). |
 
 ## Findings
@@ -36,7 +36,7 @@ These are the things the robot taught me, each measured, not assumed.
 
 ## How it learns by itself
 
-| Research | What AVI does with it |
+| Research | What V does with it |
 |---|---|
 | **GenEM** (Mahadevan et al., HRI 2024): LLM → procedure → robot primitives, refined by feedback | `perform`: the model pictures the motion and composes it from 17 primitives. "Do it faster / bigger" edits the saved dance. Praise keeps a dance; a scold remakes it. |
 | **V-JEPA 2-AC** (Meta, 2025): world models learn what actions do to the picture | A 3D model doesn't go *into* JEPA. The body model **predicts** what a move does, and JEPA **checks** it. |
@@ -48,7 +48,7 @@ Full write-up: [`docs/RESEARCH-motion.md`](docs/RESEARCH-motion.md).
 
 ## How I built it: with Claude
 
-I built AVI with **Claude Code** as my engineering partner, entirely from my Mac. The robot's laptop sits at home, and Claude reached it over SSH through Tailscale.
+I built V with **Claude Code** as my engineering partner, entirely from my Mac. The robot's laptop sits at home, and Claude reached it over SSH through Tailscale.
 
 **What I did**
 - Set the goals: a robot that learns instead of being scripted; V-JEPA as its eyes; free models only; privacy first.

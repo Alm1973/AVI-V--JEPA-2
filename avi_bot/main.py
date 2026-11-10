@@ -67,7 +67,7 @@ class Avi:
                  cloud_first=False):
         self.clock = clock
         self.started_at = clock()
-        # Sentences AVI noticed by watching (presence, desk layout); see
+        # Sentences V noticed by watching (presence, desk layout); see
         # perception/observations.py. None when headless.
         self.observed = observed
         # () -> {"activity": str, "objects": [label, ...]}: what the cloud
@@ -664,7 +664,7 @@ class Avi:
 
     def _moves_words(self):
         """'dolphin (he liked it), robot (he disliked it: make a new one)'
-        for the model; None when AVI has made none up."""
+        for the model; None when V has made none up."""
         try:
             known = self.store.moves_known()
         except Exception:

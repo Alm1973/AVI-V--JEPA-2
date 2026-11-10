@@ -19,7 +19,7 @@ def part_of_day(hour):
 
 
 def describe(state, extra=None):
-    """The state line. Facts only, no advice: what to make of them is AVI's."""
+    """The state line. Facts only, no advice: what to make of them is V's."""
     now = state.get("now") or time.time()
     bits = [state.get("time") or time.strftime("%A %H:%M", time.localtime(now))]
     born = state.get("born_at")
@@ -52,7 +52,7 @@ def describe(state, extra=None):
         voices = None             # the loud sound was him, and his words are shown
     if voices:
         # The mic only measures loudness unless it hears "hey AVI". It can't tell a voice
-        # from a door or a video, and saying "voices" made AVI act as if it could.
+        # from a door or a video, and saying "voices" made V act as if it could.
         bits.append(f"a loud sound {voices}, maybe speech, maybe not")
     if state.get("working"):
         bits.append("working on " + ", ".join(state["working"])

@@ -1,4 +1,4 @@
-"""What AVI noticed by watching, said back to him."""
+"""What V noticed by watching, said back to him."""
 import sys
 import unittest
 from pathlib import Path

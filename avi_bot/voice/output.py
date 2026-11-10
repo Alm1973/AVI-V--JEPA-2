@@ -1,4 +1,4 @@
-"""AVI's voice and chirps, out of a real speaker.
+"""V's voice and chirps, out of a real speaker.
 
 The voice (tts.py, Piper, measured 26x faster than real time on the MSI) and
 the chirp language (beeps.py) both existed and produced audio that went
@@ -8,7 +8,7 @@ standard library (winsound), so nothing has to be installed.
 
 OFF unless switched on (dashboard-settings.json "speak"): a laptop that
 starts talking in his room is his call. When on, when to make a sound is up to
-AVI: nothing here checks the clock.
+V: nothing here checks the clock.
 """
 import io
 import queue

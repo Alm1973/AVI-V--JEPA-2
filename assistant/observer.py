@@ -295,7 +295,7 @@ def main():
                 today = day
 
             if not args.no_preview:
-                cv2.imshow("AVI observer", draw_status(frame, obs))
+                cv2.imshow("V observer", draw_status(frame, obs))
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord("q"):
                     break

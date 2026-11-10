@@ -1,4 +1,4 @@
-"""Presence samples by hour: how often AVI thought he was there, how sure.
+"""Presence samples by hour: how often V thought he was there, how sure.
 
 Run ON THE MSI. Read-only; numbers only.   python presence_check.py [day]
 """

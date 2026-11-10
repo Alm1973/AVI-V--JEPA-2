@@ -1,4 +1,4 @@
-"""AVI's always-on senses: camera -> MediaPipe -> text events. REDESIGN step 1.
+"""V's always-on senses: camera -> MediaPipe -> text events. REDESIGN step 1.
 
     python -u senses.py --seconds 60          # a short test run, then a summary
     python -u senses.py                       # until stopped (run as a task)

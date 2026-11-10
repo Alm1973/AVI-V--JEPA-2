@@ -95,7 +95,7 @@ class Latest:
 
 
 PAGE = b"""<!doctype html>
-<html><head><meta charset="utf-8"><title>AVI camera</title>
+<html><head><meta charset="utf-8"><title>V camera</title>
 <style>
   :root { color-scheme: dark; }
   body { margin:0; background:#111; color:#ddd; font:14px -apple-system,
@@ -205,7 +205,7 @@ NO_FRAMES_S = 30.0       # reads failing this long: open it again
 
 
 def grabber(latest, args, deadline):
-    """Frames into `latest` until the deadline. AVI runs for months, so a camera
+    """Frames into `latest` until the deadline. V runs for months, so a camera
     that fails (unplugged, or busy for a moment) is opened again, not given up on."""
     while not latest.stop.is_set() and time.time() < deadline:
         cap = None

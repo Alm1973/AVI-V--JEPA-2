@@ -1,4 +1,4 @@
-"""The day AVI is born. Until then everything lands in the *-dev stores.
+"""The day V is born. Until then everything lands in the *-dev stores.
 
 When every check has passed it's marked ready, and from then on "hey V, wake up" is
 the moment: live stores, empty memory about him, and the four-week clock starts.

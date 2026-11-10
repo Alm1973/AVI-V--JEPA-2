@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# runHome - bring AVI up and hand back a remote controller.
+# runHome - bring V up and hand back a remote controller.
 #
 #   runHome              the dashboard: camera, joints, poses, gestures
 #   runHome drive        teleop's WASD driving, 20 minutes, simulator

@@ -166,7 +166,7 @@ def motion_loop(eng, driver, stop_event, deadline, hz, pause=None):
 
 
 PAGE = b"""<!doctype html>
-<html><head><meta charset="utf-8"><title>AVI remote</title>
+<html><head><meta charset="utf-8"><title>V remote</title>
 <style>
  :root{color-scheme:dark}
  *{box-sizing:border-box}

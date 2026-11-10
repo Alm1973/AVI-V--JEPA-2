@@ -9,25 +9,25 @@ Where this disagrees with `BUILD_SPEC.md` sections 5, 9, 10 and 11, this file wi
 
 ## 1. The thesis
 
-> **AVI learns by itself.** It improves at helping its owner over time from its own
+> **V learns by itself.** It improves at helping its owner over time from its own
 > experience. Nobody labels data for it and nobody trains it by hand.
 
 Two things are kept apart:
 
 - **Training it** means a human labels data and fits a model. This is **not** allowed.
-- **Learning by itself** means AVI produces its own labels from what happens next, from tracking
+- **Learning by itself** means V produces its own labels from what happens next, from tracking
   across frames, and from Shaurya's reactions. It updates its own models continuously. This is
   self-supervised and online learning, and it is the whole point.
 
-Pretrained encoders are allowed. They work as AVI's senses, like a newborn's visual cortex: they
+Pretrained encoders are allowed. They work as V's senses, like a newborn's visual cortex: they
 turn pixels into numbers and never learn anything about Shaurya. **Everything about Shaurya is
-learned by AVI.**
+learned by V.**
 
 ## 2. The one directive
 
 > Interact with Shaurya and help him in any way you can, without being annoying.
 
-There are no task-specific behaviours to program. AVI decides what helping means from the
+There are no task-specific behaviours to program. V decides what helping means from the
 directive, from its memory, and from what has worked before.
 
 ## 3. The loop
@@ -58,7 +58,7 @@ The LLM never sees a frame. Pixels stay on the MSI and only text crosses to the 
 |---|---|---|
 | Face | InsightFace embeddings | `face_cluster_3 (0.93)` |
 | Hands | MediaPipe Hands, 21 points, CPU | hand-shape vectors, built-in gestures |
-| Body | MediaPipe Pose / Face Mesh | sitting / standing / lying, gaze at AVI, nod, yawn |
+| Body | MediaPipe Pose / Face Mesh | sitting / standing / lying, gaze at V, nod, yawn |
 | Room | frame brightness, change detector (exists) | lights on/off, motion |
 | Scene, on demand | Qwen2.5-VL-3B (exists, ~0.6 s) | answers to `look("...")` |
 | Voice | wake word + faster-whisper (spec section 7) | transcript |
@@ -75,7 +75,7 @@ The LLM receives three things:
 The cost is that the LLM only knows what the senses report or what it thinks to ask. The answer
 is the self-learned vocabulary below, which grows over time.
 
-## 5. What AVI learns by itself
+## 5. What V learns by itself
 
 | What | Self-generated labels | Model | Pre-registered metric |
 |---|---|---|---|
@@ -86,7 +86,7 @@ is the self-learned vocabulary below, which grows over time.
 | **Its own body** | motor babbling (`selfmodel.py`, exists) | self-model; JEPA-AC later | pixel error on held-out moves |
 | **What to explore** | where its own prediction error is falling fastest | learning-progress curiosity (LEARNING-DESIGN layer 3) | n/a, it is a driver |
 
-Things AVI discovers get placeholder names (`person_B`, `gesture_7`). The LLM can ask Shaurya
+Things V discovers get placeholder names (`person_B`, `gesture_7`). The LLM can ask Shaurya
 **once** what they are. That is a name, not a training label, and the clustering already happened.
 
 **Sleep.** The C270 cannot see in the dark, so sleep is inferred from last seen, lights off,
@@ -97,24 +97,24 @@ while the lights are on.
 
 - **Curves, pre-registered before launch:** routine prediction error, acceptance rate and
   false-belief rate, plotted weekly from day 1.
-- **Ablation:** AVI with day-1 memory against AVI with week-4 memory, **same LLM**, on the same
-  held-out situations. Any difference comes from what AVI learned itself, not from the LLM.
+- **Ablation:** V with day-1 memory against V with week-4 memory, **same LLM**, on the same
+  held-out situations. Any difference comes from what V learned itself, not from the LLM.
 - **False belief is reported separately from accuracy**, as in the paper. Nothing becomes a
   fact (a name, a routine, a skill) without a confidence gate.
 
 ## 7. Boundaries, and the freedom design (approved 2026-10-31)
 
-Only four things are fixed. Everything else is AVI's reason and experience.
+Only four things are fixed. Everything else is V's reason and experience.
 
 1. The arm's joint limits and the firmware watchdog.
-2. His off switch: "stop", an open palm, the dashboard, shutdown. AVI can't edit it.
+2. His off switch: "stop", an open palm, the dashboard, shutdown. V can't edit it.
 3. The goal: "Interact with Shaurya and help him in any way you can, without being annoying."
 4. Camera frames and raw audio stay on the MSI. Only text leaves.
 
 **Not built, whatever else is open:** copying itself to other computers, getting into devices or
 accounts nobody gave it, getting past CAPTCHAs, resisting shutdown.
 
-**No limit on how often AVI speaks up** (Shaurya, 2026-10-31): no daily cap, minimum gap or quiet
+**No limit on how often V speaks up** (Shaurya, 2026-10-31): no daily cap, minimum gap or quiet
 hours. Speaking up is how it learns, and "without being annoying" is learned from his reactions.
 Its prompt reasons through worked examples, which it's free to outgrow.
 
@@ -156,7 +156,7 @@ stays logging only. As of 2026-11-01, on 8 days of latents, it doesn't.
 2. **Bed: yes, the camera can see it.** Sleep can use lying-down detection in the bed area,
    not only desk presence. Lights off still stands in for "asleep" once it is dark, since the
    C270 cannot see without light.
-3. **Naming: yes.** AVI may ask him **once** to name a person or gesture cluster it discovered.
+3. **Naming: yes.** V may ask him **once** to name a person or gesture cluster it discovered.
 4. **Speak up without limit.** See section 7. The more it speaks up, the more it learns.
 
 ## 10. Order of work (proposed)
@@ -176,7 +176,7 @@ stays logging only. As of 2026-11-01, on 8 days of latents, it doesn't.
   with them, or join a job already under way. It checks for his words every 0.25 s, and
   a model reply with no answer in it moves on to the next model instead of crashing it.
 - **Hearing.** People talking in the room can't hold the listening window open: his
-  words extend it a little, and only AVI answering opens it fully again, never past 45 s
+  words extend it a little, and only V answering opens it fully again, never past 45 s
   after its last words (`hearing/ear.py`).
 - **Body language.** It turns to him as he starts talking to it, makes a small move when
   his words are in, faces him and plays the gesture the mind picked for its words, and

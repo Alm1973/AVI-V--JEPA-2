@@ -111,9 +111,9 @@ Start pessimistic and conservative, so a new behaviour has to earn its place.
 This is the layer where "it grew" becomes a number he can see: reward per
 behaviour, over weeks.
 
-## Launch day: AVI is born, and learning starts at zero
+## Launch day: V is born, and learning starts at zero
 
-Shaurya wants a **launch day** — he wakes AVI up, it is born that day, and it
+Shaurya wants a **launch day** — he wakes V up, it is born that day, and it
 learns from that moment. That is a design constraint, not a ceremony, and it
 has one hard consequence:
 

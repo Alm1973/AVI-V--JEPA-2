@@ -1,4 +1,4 @@
-"""Desk positions into words, from AVI's point of view."""
+"""Desk positions into words, from V's point of view."""
 import sys
 import unittest
 from pathlib import Path
@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from avi_bot.perception import spatial as sp                     # noqa: E402
 
-# Roughly today's desk, in lens heights: pens near AVI on its left, the
+# Roughly today's desk, in lens heights: pens near V on its left, the
 # laptop farther out and a little right, the mug beside it.
 DESK = [{"label": "pen", "x": 2.0, "y": -1.8},
         {"label": "laptop", "x": 5.0, "y": 0.6},

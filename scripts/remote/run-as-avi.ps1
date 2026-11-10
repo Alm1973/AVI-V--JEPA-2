@@ -1,5 +1,5 @@
 <#
-  Runs a Python file as AVI's account, through its mind's run_once folder, and prints
+  Runs a Python file as V's account, through its mind's run_once folder, and prints
   what it printed. The mind has to be running. Usage: run-as-avi.ps1 <file.py> [seconds]
 #>
 param([string]$File, [int]$Seconds = 120)

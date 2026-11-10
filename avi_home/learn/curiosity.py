@@ -1,4 +1,4 @@
-"""What AVI wants to find out next.
+"""What V wants to find out next.
 
 Not raw surprise: something random stays surprising forever, and a robot chasing
 that stares at noise. What counts is learning progress: error that's falling.

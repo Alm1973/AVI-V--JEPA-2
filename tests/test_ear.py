@@ -457,7 +457,7 @@ class HearingMissesTest(unittest.TestCase):
         self.assertIsNone(h.hear(self.secs(1)))
 
     def test_people_talking_cant_hold_the_window_open(self):
-        # AVI said one thing, and then a conversation in the room carried on without it.
+        # V said one thing, and then a conversation in the room carried on without it.
         lines = 40
         h = self.make(["and then we went"] * lines, ["And then we went."] * lines)
         h.spoke()

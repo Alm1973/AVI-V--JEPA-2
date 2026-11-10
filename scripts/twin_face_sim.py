@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Twin run, no servos: turning to face him from where AVI might be, then gesturing while
+"""Twin run, no servos: turning to face him from where V might be, then gesturing while
 it talks. How long the turns take at the arm's measured speed, whether any path or gesture
 would hit the desk or itself, and the quick turn face_him really makes (base and wrist
 only). Run on the Mac: .venv/bin/python scripts/twin_face_sim.py [out.json]"""

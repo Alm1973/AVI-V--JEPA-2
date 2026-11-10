@@ -1,7 +1,7 @@
-"""How he reacted to what AVI did. Nobody labels anything: this is the label.
+"""How he reacted to what V did. Nobody labels anything: this is the label.
 
-Words here are for recognising a reaction, not rules for AVI's behaviour. The
-rewards are read by AVI as experience, and it decides what to make of them.
+Words here are for recognising a reaction, not rules for V's behaviour. The
+rewards are read by V as experience, and it decides what to make of them.
 """
 import re
 
@@ -46,7 +46,7 @@ def read_event(ev):
     if kind == "reply":
         return read_words(detail.get("text"))
     if kind == "command":
-        # He did something else: only words about what AVI just did count.
+        # He did something else: only words about what V just did count.
         reaction = read_words(detail.get("text"))
         return reaction if reaction != "replied" else None
     if kind == "gesture":

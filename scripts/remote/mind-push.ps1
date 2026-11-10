@@ -1,7 +1,7 @@
 <#
-  During development: puts the Mac's avi_home into AVI's home and restarts the mind,
+  During development: puts the Mac's avi_home into V's home and restarts the mind,
   keeping what it learned. -Fresh also sets its memory aside. Not for after launch,
-  when the home is AVI's own. Run by scripts/mind.sh.
+  when the home is V's own. Run by scripts/mind.sh.
 #>
 param([switch]$Fresh)
 $ErrorActionPreference = "Continue"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared config for the AVI desk remote scripts.
+# Shared config for the V desk remote scripts.
 # The real values live in scripts/local.env, which is never committed (the
 # repo is public): copy scripts/local.env.example and fill it in.
 MSI_MAC="XX:XX:XX:XX:XX:XX"

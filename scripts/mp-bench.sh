@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measure the MSI's CPU load with AVI's three MediaPipe senses running at once.
+# Measure the MSI's CPU load with V's three MediaPipe senses running at once.
 #   scripts/mp-bench.sh [seconds] [mjpg|raw] [WxH]   (default 60 raw 1280x720; sit in view)
 # Wakes the MSI, frees the camera, pushes the bench, runs it, prints the table.
 set -uo pipefail

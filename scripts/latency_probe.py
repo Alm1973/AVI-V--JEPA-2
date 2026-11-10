@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The real delays in a reply, measured on the robot: a model call with AVI's real prompt
+"""The real delays in a reply, measured on the robot: a model call with V's real prompt
 while he's waiting, for each fast model, and the voice's first sentence. These replace
 the assumed numbers in scripts/conversation_sim.py.
 
@@ -78,7 +78,7 @@ def voice():
     v.say("Warming up.")
     took = []
     for text in ("Alarm set for 11:45.", "I'm here.",
-                 "I'm AVI, the robot arm on your desk."):
+                 "I'm V, the robot arm on your desk."):
         t0 = time.perf_counter()
         v.say(text)
         took.append(time.perf_counter() - t0)

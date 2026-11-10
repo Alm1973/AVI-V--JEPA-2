@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which free model thinks best with AVI's real prompt? Records, never acts.
+"""Which free model thinks best with V's real prompt? Records, never acts.
 
 Runs on the MSI: scripts/mind.sh check scripts/model_eval.py openrouter/model:free ...
 Costs one request per model per situation. Free slugs only: it refuses anything else.

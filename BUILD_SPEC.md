@@ -1,4 +1,4 @@
-# AVI: build spec for a Dum-E-style desk companion
+# V: build spec for a Dum-E-style desk companion
 
 **For Claude Code.** Read `CLAUDE.md` first (remote setup, machines, gotchas), then this file. This spec is the product definition. Where it differs from the Stage 1 notes in `CLAUDE.md`, this file wins.
 
@@ -6,9 +6,9 @@ Build it milestone by milestone (section 15). Every milestone ends with a test y
 
 ---
 
-## 1. What AVI is
+## 1. What V is
 
-AVI is a robot arm that lives on Shaurya's desk and acts like a loyal, eager, slightly over-enthusiastic workshop helper, in the spirit of Dum-E. It can't grab things. Its usefulness comes from **watching, remembering, reminding and controlling things**, and its charm comes from **how it moves and chirps**.
+V is a robot arm that lives on Shaurya's desk and acts like a loyal, eager, slightly over-enthusiastic workshop helper, in the spirit of Dum-E. It can't grab things. Its usefulness comes from **watching, remembering, reminding and controlling things**, and its charm comes from **how it moves and chirps**.
 
 **A normal afternoon:**
 1. Shaurya sits down at 4:05. The arm perks up and gives a happy two-note chirp.
@@ -94,7 +94,7 @@ AVI is a robot arm that lives on Shaurya's desk and acts like a loyal, eager, sl
 
 The format is adapted from Reachy Mini profiles: TOML front matter lists the allowed tools, and markdown sections hold the prompt.
 
-- **Identity:** AVI, Shaurya's desk robot. Eager, loyal, curious, a bit over-enthusiastic. Tries hard and is proud of small wins.
+- **Identity:** V, Shaurya's desk robot. Eager, loyal, curious, a bit over-enthusiastic. Tries hard and is proud of small wins.
 - **Communication:** chirps first. Speaks only when it has information to give: one sentence, dry and funny at most, never rambling.
 - **Manners:** stays quiet while he's focusing, never nags twice, accepts "no" gracefully. A short sulk after a scolding is fine; meanness is not.
 - **Original character.** Don't copy movie dialogue, sound effects or catchphrases.
@@ -297,7 +297,7 @@ There's a volume setting, quiet hours mute everything except reminders flagged u
 - **RealtimeSTT** (MIT) handles the wake word, voice activity detection and faster-whisper transcription. Check its README for the current parameter names.
 - Wake word: start with openWakeWord's pre-trained **"hey jarvis"**, a fitting Iron Man nod. Those models are CC BY-NC-SA, which is fine for personal use. Train a custom **"hey AVI"** in openWakeWord's Colab at M7.
 - Speech-to-text: faster-whisper `small.en`, int8, on the CPU.
-- Echo: all playback goes through the reSpeaker, so its echo cancellation has a reference. Also ignore the wake word while AVI is playing sound, plus 300 ms after.
+- Echo: all playback goes through the reSpeaker, so its echo cancellation has a reference. Also ignore the wake word while V is playing sound, plus 300 ms after.
 - **Test mode:** feed WAV files instead of the mic (`fixtures/audio/*.wav`). Generate fixtures with TTS so they contain no personal audio.
 
 ## 8. Brain (free hybrid)
@@ -338,7 +338,7 @@ There's a volume setting, quiet hours mute everything except reminders flagged u
 | `set_timer` / `cancel_timer` / `list_timers` | Timers stored in SQLite, so they survive restarts. When one ends: alert chirp, then "Timer: <label>". | a 5 s timer fires, and still fires after a restart |
 | `set_reminder(when, text)` | Natural time ("at 5", "in 20 min") parsed by the LLM or `dateparser` | 10 phrasings parse correctly |
 | `get_schedule(day)` | Reads Google Calendar through its **secret iCal address**. It's read-only and needs no login. Polled every 10 min with `icalendar` and `recurring-ical-events`. Reminds 10 min before events, and gives a 3-item **morning rundown** the first time he sits down each day. | a fixture `.ics` file gives the right events and the right reminder times |
-| `focus_start(min)` / `focus_stop` / `focus_status` | Quiet companion mode, plus a lamp-on option. **Phone check:** YOLO-World proposes "cell phone," then the VLM is asked "Is the person holding or using a phone?" Phone use over 2 min is **evidence, not a trigger** — nudge only when that threshold is met **AND a breakpoint has just fired** (`change.py`'s scene-changed-then-settled, or a predicted state change). A stopwatch alone is the trigger the interruption literature specifically finds unreliable, and a mistimed nudge trains him to ignore AVI altogether; see `docs/RESEARCH-NOTES.md` §3. If no breakpoint arrives, stay silent and let the end-of-session summary carry it. Then: `ahem` (glance + chirp). Second time → one short sentence. At most 2 nudges per session. Suggests a break at 50 min. Spoken summary at the end. | replay fixture frames → the right nudges at the right times |
+| `focus_start(min)` / `focus_stop` / `focus_status` | Quiet companion mode, plus a lamp-on option. **Phone check:** YOLO-World proposes "cell phone," then the VLM is asked "Is the person holding or using a phone?" Phone use over 2 min is **evidence, not a trigger** — nudge only when that threshold is met **AND a breakpoint has just fired** (`change.py`'s scene-changed-then-settled, or a predicted state change). A stopwatch alone is the trigger the interruption literature specifically finds unreliable, and a mistimed nudge trains him to ignore V altogether; see `docs/RESEARCH-NOTES.md` §3. If no breakpoint arrives, stay silent and let the end-of-session summary carry it. Then: `ahem` (glance + chirp). Second time → one short sentence. At most 2 nudges per session. Suggests a break at 50 min. Spoken summary at the end. | replay fixture frames → the right nudges at the right times |
 | `find_object(name)` | Looks up the latest verified sighting from `OBSERVE` (with synonyms, e.g. phone → cell phone). Speaks the time and zone, then looks toward that zone. Not seen today → shake + "Haven't seen it today." | a seeded database gives the right answer and the right yaw |
 | `lamp(on/off/toggle)` | `python-kasa` against the plug's IP. Credentials from `.env` if newer firmware needs them. | runs in a mock; real plug once Shaurya is home |
 | `media(action)` | Windows media keys through `ctypes` (play/pause 0xB3, next 0xB0, previous 0xB1, volume 0xAF/0xAE, mute 0xAD) | key sent in the interactive session |

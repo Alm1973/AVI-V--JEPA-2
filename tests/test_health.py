@@ -1,4 +1,4 @@
-"""One answer per part of AVI: running, off, stale or broken."""
+"""One answer per part of V: running, off, stale or broken."""
 import sys
 import unittest
 from pathlib import Path

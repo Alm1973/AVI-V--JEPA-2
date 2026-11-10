@@ -1,4 +1,4 @@
-"""Performances AVI makes up (motion/choreo.py), keeps (memory/db.py
+"""Performances V makes up (motion/choreo.py), keeps (memory/db.py
 learned_moves) and plays (main.Avi._perform). 'Do an interpretive dance
 like a dolphin' -- Shaurya, 2026-10-09."""
 import json

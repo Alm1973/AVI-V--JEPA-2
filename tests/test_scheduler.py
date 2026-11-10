@@ -1,4 +1,4 @@
-"""The one part of AVI that speaks without being spoken to.
+"""The one part of V that speaks without being spoken to.
 
 Which makes it the part most able to be annoying, so the tests are mostly
 about restraint: one announcement at a time, nothing during quiet or guest

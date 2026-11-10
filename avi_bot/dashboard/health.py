@@ -1,4 +1,4 @@
-"""Is every part of AVI actually running? One answer per part.
+"""Is every part of V actually running? One answer per part.
 
 Two silent failures in one day motivated this: latent recording switched off
 by every restart, and base_yaw going limp mid-survey with nothing in the log.

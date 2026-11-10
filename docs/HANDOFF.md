@@ -29,7 +29,7 @@ cd ~/avi-desk
 ./runHome stop
 
 On the dashboard: mood bars and the live emotion, buttons for all nine mood
-events, and an **idle behaviour** toggle. Turning it on makes AVI choose its own
+events, and an **idle behaviour** toggle. Turning it on makes V choose its own
 behaviours; click `arrived` first, or it correctly assumes nobody is there and
 only sits still.
 ./scripts/test.sh         # the whole suite, on the Mac, no GPU or hardware
@@ -268,7 +268,7 @@ and no arm.
 
 1. **The focus nudge was specified wrong.** "Phone use over 2 min → ahem" is a
    time-based trigger, which the interruption literature finds unreliable; a
-   mistimed nudge trains him to ignore AVI entirely. Now gated on a
+   mistimed nudge trains him to ignore V entirely. Now gated on a
    **breakpoint** (`change.py` already detects them). BUILD_SPEC 9 amended.
 2. **The novelty effect wears off in ~2 months.** Everything charming about M2
    has a shelf life. The honest test of this project is whether utterances,
@@ -482,7 +482,7 @@ declared its own sightings table WITH a cx column; the fixture now reads the
 real SCHEMA out of `assistant/memory.py` with ast.
 
 **Avi ran on two clocks.** The calendar was built with no `clock=`, because
-every other clock in AVI returns epoch seconds and Calendar's wanted an aware
+every other clock in V returns epoch seconds and Calendar's wanted an aware
 datetime. So it read real time while timers, focus and modes read the injected
 clock. `test_a_due_timer_surfaces_through_tick` failed for one minute a day
 (the ten minutes before the fixture's 10:00 Chemistry), and
@@ -571,7 +571,7 @@ chance.
 V-JEPA 2 already uses it, but its "3D" is (time, height, width) -- tensor
 indices, not depth. It gives no spatial awareness in the sense wanted. The
 real opening is that V-JEPA 2-AC applies temporal RoPE to **action and pose
-tokens**: AVI's joint angles are exactly that input, so pose conditioning is a
+tokens**: V's joint angles are exactly that input, so pose conditioning is a
 first-class interface rather than a hack. Adding a pose axis to the RoPE split
 itself needs fine-tuning (R820 work), since the pretrained weights expect
 thirds.
@@ -767,7 +767,7 @@ restores every stub it installs.
 - Silenced `dashboard.sh start` to /dev/null again and missed that it had not
   started. Third time this session.
 
-## 2026-10-06 afternoon: AVI can find things and look straight at them
+## 2026-10-06 afternoon: V can find things and look straight at them
 
 ### MAIN DIRECTIVE (saved to memory, his words)
 "An inference level robot whose one task is to learn about Shaurya and help
@@ -830,7 +830,7 @@ organised by viewing direction.** Not yet shown: that this beats raw pixels
 (adjacent tilts overlap, so any appearance representation may do the same).
 The pixel-baseline sweep is the next result.
 
-## 2026-10-06 ~14:30: flashed, the NAT64 trap, and AVI starts learning *him*
+## 2026-10-06 ~14:30: flashed, the NAT64 trap, and V starts learning *him*
 
 **Firmware reflashed remotely** (`scripts/remote/flash.ps1`), at his request:
 COM5 auto-detected as Uno, 10414 bytes written and **10414 verified by
@@ -856,7 +856,7 @@ reproducible and no cause is claimed. Found instead: the detector vocabulary
 has near-synonyms (mug/cup, book/notebook) and book/notebook visibly split one
 object. The map now files them under one name.
 
-**Presence — AVI learns when he is at the desk** (`perception/presence.py`,
+**Presence — V learns when he is at the desk** (`perception/presence.py`,
 `GET /presence`). Looks every 20 s. Absence only counts from the seat view
 (ATTENTIVE); hysteresis 2 to arrive / 6 to leave; arrivals and departures now
 fire the mood events automatically (they were buttons). Learns sessions,
@@ -866,7 +866,7 @@ once 3+ arrivals exist. presence-dev.db, in the launch-day test.
 of the frame) -- it was counted once at a 0.40 floor. Floor is now 0.50.
 **Unvalidated with him in the chair** -- expect 0.6+; check this first.
 
-## 2026-10-06 ~15:20: AVI sees someone at the desk, and what changes
+## 2026-10-06 ~15:20: V sees someone at the desk, and what changes
 
 **Presence validated against a real person.** At 15:14:39 a person appeared at
 the seat view at **0.924 / 0.910 / 0.904** -- against the empty chair's
@@ -901,7 +901,7 @@ switching to TALL's (worked only because /survey happened to pass pose=TALL).
 video/dynamics part helps is untested; that needs clips taken during known arm
 motion.
 
-## 2026-10-06 ~16:45: AVI knows which way is level -- 3D without a ruler
+## 2026-10-06 ~16:45: V knows which way is level -- 3D without a ruler
 
 **The 1.8x "under-travel" was never real.** `POST /probe_horizon` turns the
 base 8 deg twice at 14 wrist tilts on TALL's shape and registers the pictures
@@ -966,14 +966,14 @@ row end it (`horizon.stuck`). **The 5 V 4 A supply is the likely fix.**
 A box's bottom edge, projected onto the desk with the lens offset corrected,
 gives a position in lens heights. Desk snapshots carry it; `POST /desk_layout`
 lists objects nearest-first with a sentence each, and /find appends it:
-"In front of and left of the laptop, nearer to me." Viewpoint is AVI's (his
+"In front of and left of the laptop, nearer to me." Viewpoint is V's (his
 seat is not measured), units relative until the lens height is. Things above
 level (the "mug" at wrist 164) get no desk position -- they are not on this
 desk plane. From the clean survey: pen 2.4, laptop 3.7, backpacks 2.7 and 4.0
 lens heights from the base axis.
 
 ### 3D is done up to one ruler number (2026-10-06 ~17:10)
-Every desk object now has (x, y, height) in lens heights, from AVI's base:
+Every desk object now has (x, y, height) in lens heights, from V's base:
 `POST /desk_layout`. Two live scans 10 min apart agree to 0.1-0.24 h. Live:
 
 | object | range | height | where |
@@ -1010,7 +1010,7 @@ scheduler -- was complete and ran nowhere. It is now hosted in the dashboard
 (`dashboard/brain_host.py`) with the real arm: **`POST /ask {"text": ...}`**.
 The reSpeaker feeds the same call on Thursday. Verified live:
 
-| he says | AVI | route |
+| he says | V | route |
 |---|---|---|
 | what time is it | 5:32. | local |
 | where's my pen | The desk, around 5:05. In front of and left of the laptop, nearer to me. (and turns to it) | local |
@@ -1057,7 +1057,7 @@ arrive a beep becomes a gesture -- "set a timer" now nods. Memory questions,
 remember/forget and "what timers do I have" are local rules; the dashboard
 page has an "ask avi" box.
 
-### AVI looks for things it hasn't seen (2026-10-06 ~18:50)
+### V looks for things it hasn't seen (2026-10-06 ~18:50)
 "Where are my keys" with no keys in the map used to end at "Haven't seen it
 today". Now: "Haven't seen it today. I'll look." -- a desk scan runs in the
 background (~1 min) and the result is told to him when he is next at the desk
@@ -1084,7 +1084,7 @@ on the robot. First thing on the home network: `./scripts/wake-msi.sh`,
 - **Missed reminders are told, not dropped.** Stale or unheard reminders are
   `status='missed'` in brain-dev.db and said as "While you were away at 3:00
   PM: ..." when he is next present. Timers still go stale. Quiet/guest/sleep
-  now hold AVI's own news too. The brain is built at dashboard start
+  now hold V's own news too. The brain is built at dashboard start
   (`Host(eager=True)`), so reminders fire without a first /ask.
 - **Cloud context** now includes the time, presence and the desk's solid
   labels (`Arm.situation`). Before: `now=None`, nothing else.
@@ -1123,7 +1123,7 @@ assistant/ on the MSI.
   scene as text (camera labels + place in picture, pose + limits + taught
   poses, noticed facts). Local rules are the fallback; "stop" stays local.
   New tools: nudge, move_joints, motion_sequence, go_to_pose, describe_view;
-  "wave" is a gesture. Ask box is a chat log showing what AVI DID with a
+  "wave" is a gesture. Ask box is a chat log showing what V DID with a
   check/cross from the camera.
 - **Judge** (`perception/verify.py`, POST /verify_move {direction, degrees};
   0 = control): ORB content slide + V-JEPA token-grid shift, each turned into
@@ -1218,7 +1218,7 @@ time; what do you know about me; stop.
 - Helpers: `scripts/ask.py "look left" ...` (chat from the Mac, shows the
   camera verdicts; every line costs a model request).
 
-## 2026-10-09 ~01:15-02:00: AVI makes up its own moves; a 3D model of its body
+## 2026-10-09 ~01:15-02:00: V makes up its own moves; a 3D model of its body
 
 Research and the decisions behind it are in `docs/RESEARCH-motion.md`: GenEM, V-JEPA 2-AC, Lipson's self-models and ELEGNT.
 
@@ -1228,10 +1228,10 @@ Research and the decisions behind it are in `docs/RESEARCH-motion.md`: GenEM, V-
     - Joints near a limit are shifted rather than flattened.
     - The 3D model keeps it off the desk.
     - It is timed to 27°/s and ends where it started.
-  - Offline, AVI improvises a dance from what the name evokes.
+  - Offline, V improvises a dance from what the name evokes.
   - Dances are kept by name in `learned_moves` (the memory DB).
   - The dashboard judges each dance from the picture, with thumbnails plus V-JEPA: did the view move, and did it come back?
-  - When nothing visibly moved, the next performance is 1.4x bigger and AVI says so.
+  - When nothing visibly moved, the next performance is 1.4x bigger and V says so.
   - Praise or a scold within 2 minutes rates the dance. A disliked dance is made anew.
   - The dashboard has a "dances avi made up" panel to play or forget them, and `POST /perform` plays one with no model.
   - A Groq dry run with a fake arm composed wave ×2, leap ×3, rise, duck ×2, spin and circle (29.6 s).
@@ -1252,7 +1252,7 @@ Research and the decisions behind it are in `docs/RESEARCH-motion.md`: GenEM, V-
   - Presence learns a box that stays perfectly still for 5 minutes as a decoy (box 0.40,0.53,0.13,0.40, learned 07:51) and ignores it afterwards.
   - It made a false "arrived" at sunrise, a rundown and a break offer. After a restart it made a second "arrived" and a second rundown (fixed: break offers were read as the last presence event). It also "arrived" from frames taken mid-dance (fixed: samples come only from the seat view, held still).
 - **Reactions and corrections (deployed about 09:15).**
-  - AVI **waves hello** when he sits down, but not when quiet, asleep or with a guest.
+  - V **waves hello** when he sits down, but not when quiet, asleep or with a guest.
   - Praise gets a happy wiggle and a scold gets an embarrassed look-away. Both are offset-only, so the seat view is kept.
   - **"do it faster / bigger / smaller / slower"** edits the last dance one notch (GenEM's feedback step). "Faster" also shrinks the swings, because the arm is at its 27°/s ceiling. Live: the AI turned "do it faster" into perform(last, adjust=faster) in 1.4 s.
 - **Daily self-check** (`selfcheck_loop`, switch `self_check_daily`, on by default). It runs between 09:00 and 15:00, when he's away and the room is lit. It makes one 4° move per joint, out and back, and compares each against the learned slopes. Under 30% of the learned motion means "not moving", which shows in `/health` as joints and is told to him. The first run (09:01) passed: base 1.32, shoulder 0.98, elbow 0.80, wrist 0.92.

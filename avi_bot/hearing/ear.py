@@ -19,14 +19,14 @@ THE PIECES
   wall time, so the tests are exact.
 - Hearing decides what an utterance is: nothing, a stop, a bare wake ("hey
   AVI" and a pause: the next utterance within AWAKE_S is the command, no wake
-  word needed), a command, or a follow-up (his answer right after AVI spoke
+  word needed), a command, or a follow-up (his answer right after V spoke
   or acted, which needs no wake word either). A window is judged by when he
   began speaking, and an "um" or a cough does not use one up.
 - A stop works with no wake word and no model: the fast transcript alone
-  decides, so "stop" can't wait on the cloud. The off switch is not up to AVI.
-- The echo gate (listener.deaf) stops an utterance from starting while AVI
+  decides, so "stop" can't wait on the cloud. The off switch is not up to V.
+- The echo gate (listener.deaf) stops an utterance from starting while V
   is making sound. On the laptop's mic and speakers that gate is all there
-  is; a ReSpeaker adds its own echo canceller, because AVI's voice then
+  is; a ReSpeaker adds its own echo canceller, because V's voice then
   plays through the same board.
 """
 import collections
@@ -54,10 +54,10 @@ MAX_GAIN = 12.0
 SPOT_S = 3.0                 # the wake word is in the first seconds
 NEAR_MAX_S = 4.0             # a near-miss is re-heard by the careful model only if this short
 AWAKE_S = 6.0                # after a bare "hey AVI", the command window
-# After AVI speaks or acts, his reply needs no wake word. Ten seconds was too short to
+# After V speaks or acts, his reply needs no wake word. Ten seconds was too short to
 # think of one, and every exchange starts it again (Hearing.spoke).
 FOLLOW_S = 25.0
-# His words keep it open only a little, and never long past AVI's last words or act. They
+# His words keep it open only a little, and never long past V's last words or act. They
 # used to start the full window again, so once open, anyone talking in the room kept it
 # open for good, and all of it went to the models (2026-11-01, a whole conversation).
 FOLLOW_MORE_S = 12.0
@@ -204,7 +204,7 @@ def rms(frame):
 
 
 # What Whisper writes for noise and for videos in the room, learned from its
-# training captions. Never a reply to AVI.
+# training captions. Never a reply to V.
 NOT_SPEECH = re.compile(r"\b(for watching|subscribe|this video|see you (in the )?next"
                         r"|subtitles by|amara\.org)\b", re.I)
 # Scraps of the same kind that are too short for that: seen in the log as him talking
@@ -234,7 +234,7 @@ def for_v(kind, text, since_v_s, v_asked, looking, names, asks):
 
 
 def not_a_reply(text):
-    """Noise Whisper turned into words: no reply to anything AVI said."""
+    """Noise Whisper turned into words: no reply to anything V said."""
     clean = " ".join(re.findall(r"[a-z']+", (text or "").lower()))
     # "Shh", "Shhh!": what Whisper writes for a hiss or a fan. He's never said it to V,
     # and taken as words it went quiet on him twice in one evening (2026-11-05).
@@ -243,7 +243,7 @@ def not_a_reply(text):
 
 
 def echo_of(heard, said):
-    """Is this AVI's own voice coming back through the mic? Most of the words
+    """Is this V's own voice coming back through the mic? Most of the words
     heard are words it just said."""
     words = re.findall(r"[a-z']+", (heard or "").lower())
     spoken = set(re.findall(r"[a-z']+", (said or "").lower()))
@@ -265,7 +265,7 @@ class Ear:
         self.loud = 0
         self.utterances = 0
         self.ignored = 0             # speech starts dropped by the echo gate
-        self.cut = 0                 # utterances cut off when AVI began to talk
+        self.cut = 0                 # utterances cut off when V began to talk
         self.clicks = 0              # sounds too short to be speech
         self.began = self.last_began = 0.0    # when the latest utterance started
         self.gated = False           # this speech start is already counted
@@ -305,7 +305,7 @@ class Ear:
                 if not self.gated:
                     self.ignored += 1
                     self.gated = True
-                # AVI is talking: that is its own voice. In the echo tail after
+                # V is talking: that is its own voice. In the echo tail after
                 # it stopped, though, he may already have begun: keep the count
                 # so the moment the gate opens the speech starts, with the
                 # pre-roll holding what he said under the tail.
@@ -322,7 +322,7 @@ class Ear:
             self.began = self.clock()
             return None
         if self.listener is not None and self.listener.deaf:
-            # AVI started talking over this, so the rest would be its own voice.
+            # V started talking over this, so the rest would be its own voice.
             self.buf = None
             self.pre.clear()
             self.ignored += 1
@@ -411,7 +411,7 @@ class Hearing:
             # He spoke to it by name, so he may keep talking.
             self.spoke()
         elif got and got[0] == "followup":
-            # He may add to what he said. Only AVI answering opens it fully again.
+            # He may add to what he said. Only V answering opens it fully again.
             self.follow_until = max(self.follow_until,
                                     min(self.clock() + FOLLOW_MORE_S, self.follow_cap))
         self.trace = None
@@ -478,7 +478,7 @@ class Hearing:
                 self.fillers += 1
                 return None               # the window stays open
             return ("followup", text)
-        return None                       # not for AVI: dropped, unlogged
+        return None                       # not for V: dropped, unlogged
 
 
 def trace_line(trace, now=None):
@@ -538,7 +538,7 @@ def load_asr(model=ASR_MODEL, hint=None):
     """faster-whisper, on the GPU if there's room.
 
     hint: words to bias toward ("Hey AVI"). Safe because the bias cannot
-    wake AVI by itself: the spotter's text must still match HEY_AVI, and
+    wake V by itself: the spotter's text must still match HEY_AVI, and
     the careful model only runs once the spotter has. Without it on the
     careful model, "Hey A.V.I., what time is it?" came out "Hey AV, High,
     what time is it?" and the command started with "High".

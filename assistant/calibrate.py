@@ -148,7 +148,7 @@ class Arm:
 
 PAGE = b"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport"
-  content="width=device-width,initial-scale=1"><title>AVI pose teaching</title>
+  content="width=device-width,initial-scale=1"><title>V pose teaching</title>
 <style>
  :root{color-scheme:dark}
  *{box-sizing:border-box}
@@ -188,7 +188,7 @@ PAGE = b"""<!doctype html>
  #link.show{display:block}
 </style></head>
 <body>
- <h1>AVI pose teaching <span id="sub"></span></h1>
+ <h1>V pose teaching <span id="sub"></span></h1>
  <div id="link"></div>
  <div class="cols">
   <div class="cam">

@@ -1,4 +1,4 @@
-"""Does AVI's email work? Runs as its account through run_once. Sends one message to
+"""Does V's email work? Runs as its account through run_once. Sends one message to
 its own address and reads it back, so nobody else gets anything. Prints no address or
 password."""
 import sys
@@ -16,8 +16,8 @@ def main():
     print("login saved:", mail.ready())
     address, _ = mail.login()
     print("inbox readable, messages seen:", len(mail.read(limit=3)))
-    subject = "AVI self-test " + uuid.uuid4().hex[:8]
-    print("sent:", str(mail.send(address, subject, "A test of AVI's own email."))[:80].replace(address, "(its address)"))
+    subject = "V self-test " + uuid.uuid4().hex[:8]
+    print("sent:", str(mail.send(address, subject, "A test of V's own email."))[:80].replace(address, "(its address)"))
     for _ in range(12):
         time.sleep(5)
         if any(subject in str(m.get("subject")) for m in mail.read(limit=10)):

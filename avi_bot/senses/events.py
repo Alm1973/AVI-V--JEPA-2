@@ -43,7 +43,7 @@ DECOY_FORGET_AFTER = 3    # this many moved sightings on a decoy -> forget it
 
 # --- face ------------------------------------------------------------------
 LOOK_YAW_DEG = 20.0       # facing the camera within this...
-LOOK_PITCH_DEG = 20.0     # ...and this counts as looking at AVI
+LOOK_PITCH_DEG = 20.0     # ...and this counts as looking at V
 LOOK_HOLD_S = 1.0         # held this long -> looked_at_avi
 LOOK_COOLDOWN_S = 30.0
 YAWN_JAW = 0.5            # jawOpen blendshape
@@ -139,14 +139,14 @@ def otsu(hist):
 
 
 class Lights:
-    """Lights on/off, with the threshold learned from AVI's own history.
+    """Lights on/off, with the threshold learned from V's own history.
 
     Brightness in a lit room and a dark one forms two humps; Otsu's method
     finds the valley. Until both humps have been seen, a fixed default is
     used and the event says so (`learned: false`).
 
     A light being switched and the sun coming up are different events. At dawn the
-    room crept past the threshold, and AVI took it for him getting up (2026-11-01)."""
+    room crept past the threshold, and V took it for him getting up (2026-11-01)."""
 
     def __init__(self, hist=None):
         self.hist = list(hist) if hist else [0] * 256

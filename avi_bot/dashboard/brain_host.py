@@ -134,7 +134,7 @@ class Host:
         # Build the brain when the loop starts rather than on the first /ask.
         # Reminders live in the brain's store and only its scheduler fires
         # them, so a lazily built brain meant: after a restart, nothing he
-        # asked to be reminded of came due until he happened to ask AVI
+        # asked to be reminded of came due until he happened to ask V
         # something else first.
         self.eager = eager
         # voice/output.Speaker, or None. When it is switched on, words are
@@ -145,7 +145,7 @@ class Host:
         # and before this only the words came back: the shake of a confused
         # turn, the nod of a timer set, were decided and then dropped.
         self.perform = perform
-        # on_turn(text, out): every command and what AVI did about it, so the
+        # on_turn(text, out): every command and what V did about it, so the
         # mind knows what he asked for.
         self.on_turn = on_turn
         self._brain = None
@@ -161,7 +161,7 @@ class Host:
         self.clock = clock
         self.error = None
         self.said = []                 # recent announcements, newest last
-        # Things AVI found out on its own and owes him, e.g. the result of a
+        # Things V found out on its own and owes him, e.g. the result of a
         # search he asked for. Delivered like scheduler announcements: only
         # while he is at the desk.
         self.pending = []
@@ -216,7 +216,7 @@ class Host:
             return []
 
     def moves(self):
-        """The dances AVI made up, best liked first."""
+        """The dances V made up, best liked first."""
         brain = self.brain
         if brain is None:
             return []
@@ -226,7 +226,7 @@ class Host:
             return []
 
     def shortcuts(self):
-        """Words AVI learned to answer without the model."""
+        """Words V learned to answer without the model."""
         brain = self.brain
         short = getattr(getattr(brain, "router", None), "shortcuts", None)
         if short is None:
@@ -438,7 +438,7 @@ class Host:
         sched = getattr(brain, "scheduler", None)
         muted = bool(sched is not None and hasattr(sched, "muted")
                      and sched.muted())
-        # Quiet, asleep and guest mode hold what AVI found out on its own
+        # Quiet, asleep and guest mode hold what V found out on its own
         # too, not only the scheduler's announcements.
         if self.pending and self.present() and not muted:
             item = self.pending.pop(0)

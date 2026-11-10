@@ -119,7 +119,7 @@ class Calendar:
         """Now, as an aware datetime -- whatever the injected clock returns.
 
         A float epoch is accepted and converted. This matters more than it
-        looks: every other clock in AVI (store, timers, focus, modes) returns
+        looks: every other clock in V (store, timers, focus, modes) returns
         epoch seconds, this one wanted a datetime, and the mismatch is why
         main.py constructed the calendar with no clock at all. The calendar
         then read real time while the rest of Avi read the injected clock, so

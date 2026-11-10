@@ -346,7 +346,7 @@ def calibrate(views, hfov_deg, de_range=DE_RANGE):
 # --- near against far ------------------------------------------------------------------
 # A depth model doesn't only get each picture's scale wrong: it gets near against far wrong
 # too, differently in each picture. Up close, views from two tilt rows disagreed by 39%
-# about the same spot, against 10% for walls (2026-11-06, "anything close to AVI is
+# about the same spot, against 10% for walls (2026-11-06, "anything close to V is
 # deconstructed"). So each view gets a correction in log depth, bent at these knots and
 # straight between them; the far knot stays put, so the walls he called good don't move.
 BEND_KNOTS_M = (0.5, 1.5, 4.0)

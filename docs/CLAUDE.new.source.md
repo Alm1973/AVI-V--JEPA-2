@@ -1,4 +1,4 @@
-# AVI Desk Assistant: remote build from the Mac
+# V Desk Assistant: remote build from the Mac
 
 Paste this into Claude Code, or save it as `CLAUDE.md` in the project folder so it loads on its own every session.
 
@@ -6,7 +6,7 @@ Paste this into Claude Code, or save it as `CLAUDE.md` in the project folder so 
 
 ## The goal
 
-Build the AVI desk assistant **entirely from this Mac**. Shaurya does not want to sit at the MSI laptop. The MSI is the robot's brain (GPU, camera, arm). It sleeps when idle and should not stay on all the time. You work on it over SSH through Tailscale: wake it, deploy, run, check, put it back to sleep.
+Build the V desk assistant **entirely from this Mac**. Shaurya does not want to sit at the MSI laptop. The MSI is the robot's brain (GPU, camera, arm). It sleeps when idle and should not stay on all the time. You work on it over SSH through Tailscale: wake it, deploy, run, check, put it back to sleep.
 
 Shaurya is a high-school researcher. He wants short, to-the-point answers, with the answer first. Ask only the questions you actually need answered, one at a time.
 

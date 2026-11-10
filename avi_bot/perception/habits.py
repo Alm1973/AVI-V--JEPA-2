@@ -2,7 +2,7 @@
 
 presence.summary used to call the median of EVERY arrival his usual start:
 coming back from dinner counted the same as sitting down for the day, so the
-more breaks he took the later AVI thought he started. A day is the unit here:
+more breaks he took the later V thought he started. A day is the unit here:
 when it starts (first arrival), when it ends (last departure), how long he
 sits, how long he steps away.
 

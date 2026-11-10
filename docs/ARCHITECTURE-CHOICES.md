@@ -30,7 +30,7 @@ cheap, because it reuses everything already built.
 Every one of these is a *manipulation* policy. They are trained to output
 end-effector actions — 7-DOF deltas, gripper open/close — on datasets like
 Open X-Embodiment, for the task of picking things up and putting them
-somewhere. AVI is a stationary 4-DOF camera on a stick **with no gripper**. It
+somewhere. V is a stationary 4-DOF camera on a stick **with no gripper**. It
 does not manipulate anything. Fine-tuning a manipulation policy to drive a
 pan-tilt camera is using a very large hammer on a problem that is already
 solved by the closed-loop servo in `attention.py`.
@@ -43,15 +43,15 @@ Specifically:
 | **π0** | No, realistically | Diffusion/flow action expert for dexterous manipulation. |
 | **GR00T N1** | No | Humanoid-oriented, wants a real GPU. |
 | **Helix** (Figure) | n/a | Not publicly released. |
-| **SmolVLA** (~450M) | Yes | The only runnable one, and the closest to sensible — but still a LeRobot manipulation policy, and it would need teleop demonstrations of a task AVI does not have. |
+| **SmolVLA** (~450M) | Yes | The only runnable one, and the closest to sensible — but still a LeRobot manipulation policy, and it would need teleop demonstrations of a task V does not have. |
 
-**What AVI's "action model" problem actually is:** choosing *which gesture to
+**What V's "action model" problem actually is:** choosing *which gesture to
 play when*. That is a 9-way discrete choice over a ~2 s horizon, already
 implemented in `behaviors.py` as utility × context × cooldown with a softmax.
 A VLA would replace a working 100-line policy with a 7B model and a data
 collection project, to produce the same nine outputs.
 
-**The honest exception:** if AVI ever gets a gripper and is meant to hand
+**The honest exception:** if V ever gets a gripper and is meant to hand
 things over, SmolVLA becomes the right starting point. Not before.
 
 ## 3. Local or cloud

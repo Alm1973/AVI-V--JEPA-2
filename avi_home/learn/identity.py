@@ -2,7 +2,7 @@
 
 The same face followed across frames gives free "same person" pairs. From those:
 a small linear projection fitted to his faces in his lighting (it shrinks what
-varies within one person), then clustering. The clusters are `person_A`, and AVI
+varies within one person), then clustering. The clusters are `person_A`, and V
 can ask him who they are. That's a name, not a training label: the grouping has
 already happened.
 

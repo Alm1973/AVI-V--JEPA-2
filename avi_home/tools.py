@@ -1,6 +1,6 @@
-"""What AVI can do. Kept short on purpose: every tool's description costs tokens
+"""What V can do. Kept short on purpose: every tool's description costs tokens
 on every thought, and thinking is the limited thing. It isn't a whitelist. With
-`shell` and `python` AVI can do anything its account can, and it can edit this
+`shell` and `python` V can do anything its account can, and it can edit this
 file to add whatever it wants as a first-class tool.
 """
 import html

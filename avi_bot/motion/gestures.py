@@ -126,7 +126,7 @@ def nod():
 def wave():
     """Hi! The camera bobs up and down three times, like a hand.
 
-    He asked AVI to "wave hi" and it had nothing to do it with. Wrist only:
+    He asked V to "wave hi" and it had nothing to do it with. Wrist only:
     18-degree swings at ~42 deg/s, inside the cap, and nothing for the
     base's backlash to eat.
     """

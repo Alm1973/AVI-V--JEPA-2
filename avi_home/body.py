@@ -1,4 +1,4 @@
-"""The door to the body: everything outside AVI's home goes through here."""
+"""The door to the body: everything outside V's home goes through here."""
 import json
 import urllib.error
 import urllib.request

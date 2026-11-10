@@ -86,7 +86,7 @@ class Fixtures(unittest.TestCase):
 
 
 class TheEchoGate(unittest.TestCase):
-    """The one failure that makes the robot unusable: AVI answers itself."""
+    """The one failure that makes the robot unusable: V answers itself."""
 
     def setUp(self):
         self.clock = Clock()

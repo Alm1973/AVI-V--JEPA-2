@@ -2,14 +2,14 @@
 
 world.on_plane gives every desk object a position in units of the lens's
 height above the desk, origin on the base axis, x straight ahead (base_yaw
-centre), y to AVI's right. This turns pairs of positions into what a person
+centre), y to V's right. This turns pairs of positions into what a person
 would say: "left of the laptop, nearer to me".
 
 Two limits are kept visible rather than papered over:
   * Units. Until the lens height is measured, distances are RELATIVE -- "twice
     as far as the pen" is real, "40 cm" is not. `metres()` refuses without
     the height.
-  * Viewpoint. Left and right are AVI's, looking out from its base. Where
+  * Viewpoint. Left and right are V's, looking out from its base. Where
     Shaurya sits is not measured, and guessing his left would be wrong half
     the time.
 """
@@ -32,10 +32,10 @@ def metres(dist_h, lens_height_m):
 
 
 def relation(a, b):
-    """Where `a` is relative to `b`, from AVI's point of view.
+    """Where `a` is relative to `b`, from V's point of view.
 
     a and b are {"label", "x", "y"}. Returns {"words", "dx", "dy", "dist"}:
-    dx > 0 means a is FARTHER from AVI than b, dy > 0 means a is to AVI's
+    dx > 0 means a is FARTHER from V than b, dy > 0 means a is to V's
     RIGHT of b.
     """
     dx, dy = a["x"] - b["x"], a["y"] - b["y"]
@@ -128,7 +128,7 @@ def where_words(label, objects, lens_height_m=0.0, age_s=None):
 
 
 def layout(objects, lens_height_m=0.0):
-    """Every object's range from AVI and its place relative to each other,
+    """Every object's range from V and its place relative to each other,
     for /desk_layout. Objects need "label", "x", "y". With a measured lens
     height, metric fields are added alongside the relative ones."""
     out = []
@@ -161,7 +161,7 @@ def ago(seconds):
 
 def desk_sentence(objects, lens_height_m, age_s, limit=6):
     """The desk as the model is told it: each placed object's distance from
-    AVI, nearest first, and how old that is. The prompt promised the model
+    V, nearest first, and how old that is. The prompt promised the model
     "where things are on the desk" and sent only names, so asked "how far
     is my pen" it made up 0.35 m while the scan said 0.76 (2026-10-08).
     None when nothing is placed or the lens height is unmeasured."""

@@ -1,6 +1,6 @@
 """Launch day must start from zero.
 
-AVI is meant to have a birth: Shaurya wakes it up and it begins learning from
+V is meant to have a birth: Shaurya wakes it up and it begins learning from
 that moment. A robot whose stores already hold weeks of development data was
 never born, it was restored from a backup, and the growth he wants to watch
 would have happened off camera before he looked.
@@ -88,7 +88,7 @@ class SeparateStores(unittest.TestCase):
 
     def test_dev_is_the_default_everywhere(self):
         """Live has to be asked for. If production is the fallback then every
-        forgotten flag writes development data into AVI's birth."""
+        forgotten flag writes development data into V's birth."""
         for path in LEARNED_STORES:
             with self.subTest(path):
                 for default in profile_defaults(path):

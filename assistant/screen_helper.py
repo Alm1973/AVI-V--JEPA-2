@@ -1,8 +1,8 @@
-"""AVI's eyes and hands on the laptop screen, while he's logged in.
+"""V's eyes and hands on the laptop screen, while he's logged in.
 
 Runs in his desktop session (a screen can't be read from a background task) and
 only answers on 127.0.0.1. A screenshot is read to text right here and thrown
-away: AVI only ever gets the words. Keyboard and mouse go through Windows'
+away: V only ever gets the words. Keyboard and mouse go through Windows'
 SendInput with nothing to install.
 """
 import ctypes

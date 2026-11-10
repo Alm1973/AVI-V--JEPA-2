@@ -1,10 +1,10 @@
 """Hearing: wake word, voice activity, transcription. BUILD_SPEC 7.3.
 
 THE ECHO GATE IS THE PART THAT HAS TO BE RIGHT
-AVI speaks through the same reSpeaker it listens on. Without a gate, "Hey
+V speaks through the same reSpeaker it listens on. Without a gate, "Hey
 AVI, what time is it?" gets answered, the answer is heard, and a robot that
 talks to itself is both ridiculous and a loop that never ends. BUILD_SPEC's
-rule: ignore the wake word while AVI is playing sound, PLUS 300 ms after, which
+rule: ignore the wake word while V is playing sound, PLUS 300 ms after, which
 covers the tail of the speaker and the buffer still in flight.
 
 The reSpeaker's own echo cancellation needs playback to go through it so it has
@@ -79,7 +79,7 @@ class Listener:
 
     # --- the echo gate ---------------------------------------------------
     def speaking(self, on, padded_s=0.0):
-        """Tell the listener whether AVI is making sound right now.
+        """Tell the listener whether V is making sound right now.
 
         Called by the audio output path. On the falling edge the gate stays
         shut for the echo tail, because the speaker is still moving and the
@@ -88,7 +88,7 @@ class Listener:
         padded_s: silence the output played after the sound, before this
         call. The tail is counted from the last audible sound, so that
         silence is part of it already (a named device adds 0.4 s, which with
-        the full tail kept the gate shut 0.7 s after AVI stopped).
+        the full tail kept the gate shut 0.7 s after V stopped).
         """
         self._speaking = bool(on)
         if not on:
@@ -102,7 +102,7 @@ class Listener:
 
     @property
     def in_tail(self):
-        """Deaf only because of the echo tail: AVI itself has stopped."""
+        """Deaf only because of the echo tail: V itself has stopped."""
         return not self._speaking and self.clock() < self._speaking_until
 
     # --- hearing ---------------------------------------------------------

@@ -194,7 +194,7 @@ def _verdict(row):
 
 # --- the daily self-check: is every joint still doing what it learned? ---
 # Lipson's self-modelling robots use the model to notice when the body has
-# stopped matching it (a damaged leg). AVI's version: once a day, while he
+# stopped matching it (a damaged leg). V's version: once a day, while he
 # is away and the room is lit, one small move per joint, out and back,
 # compared with the slopes it learned. A joint that no longer moves the
 # picture -- a loose horn, an unplugged servo, a browned-out supply -- is

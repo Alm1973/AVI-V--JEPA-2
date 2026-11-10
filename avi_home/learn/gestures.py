@@ -1,4 +1,4 @@
-"""Hand shapes AVI found by itself, and what tends to follow them.
+"""Hand shapes V found by itself, and what tends to follow them.
 
 Hand vectors are grouped by shape into `gesture_1`, `gesture_2`. What each one
 means is learned from what happens next, and only counted if it holds up on days

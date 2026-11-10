@@ -1,4 +1,4 @@
-"""AVI's always-on senses: camera -> short text events. docs/REDESIGN.md step 1.
+"""V's always-on senses: camera -> short text events. docs/REDESIGN.md step 1.
 
 events.py turns per-frame observations into events (pure Python, tested on the
 Mac). store.py keeps them in SQLite. assistant/senses.py is the camera loop

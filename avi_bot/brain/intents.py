@@ -204,7 +204,7 @@ def _mute(m):
 # Local, not left to the model: asked "what do you know about me", the cloud
 # model answered "I have no stored facts" WITHOUT calling the tool -- with a
 # fact stored and an afternoon of observations behind it. A question about
-# what AVI knows must never be answered from what the model guesses.
+# what V knows must never be answered from what the model guesses.
 _ABOUT_HIM = {"me", "myself", "shaurya", "him", "my stuff", "my things"}
 
 
@@ -265,7 +265,7 @@ def _wave(m):
     return Intent("play_emotion", {"name": "wave"})
 
 
-# "do an interpretive dance like a dolphin": offline, AVI makes one up
+# "do an interpretive dance like a dolphin": offline, V makes one up
 # (motion/choreo.py improvise); with the cloud, the model composes it.
 @rule(r"^(?:can\s+(?:you|u)\s+|please\s+)?(?:do|show\s+me|perform)\s+"
       r"(?P<name>(?:(?:a|an|the|your|me\s+a|some)\s+)?[a-z' ]{0,40}?"

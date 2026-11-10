@@ -1,10 +1,10 @@
 <#
-  Gives AVI its own home. Shaurya runs this once, on the MSI, as administrator,
+  Gives V its own home. Shaurya runs this once, on the MSI, as administrator,
   after creating the account (net user avi * /add). It asks for that account's
   password once, because Windows needs it to run the mind's background task.
 
   What it does, all visible below:
-   - makes C:\AVI, which AVI's account owns
+   - makes C:\AVI, which V's account owns
    - copies a Python there for it to use and change
    - shares Desktop, Documents and Downloads with it (change $Shared to adjust)
    - lets it pass through the profile folder to reach those, and nothing else
@@ -24,14 +24,14 @@ if ((Get-LocalGroupMember Administrators | Where-Object { $_.Name -like "*\avi" 
 $root = "C:\AVI"
 New-Item -ItemType Directory -Force -Path "$root\home" | Out-Null
 if (-not (Test-Path "$root\home\python\python.exe")) {
-  Write-Output "Copying a Python for AVI (a minute or two)..."
+  Write-Output "Copying a Python for V (a minute or two)..."
   robocopy "$Profile\avi-desk\.conda312" "$root\home\python" /E /NFL /NDL /NJH /NJS /NP | Out-Null
 }
 # The rule goes on the folder alone, and everything inside inherits it. icacls drops
 # (OI)(CI) grants on plain files, so /T here would leave every file with no
 # permissions at all, and nobody could run them.
 icacls $root /inheritance:r /grant:r "avi:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" /Q | Out-Null
-Write-Output "Fixing the permissions on AVI's files (about a minute)..."
+Write-Output "Fixing the permissions on V's files (about a minute)..."
 $ErrorActionPreference = "Continue"
 icacls "$root\*" /reset /T /C /Q 2>&1 | Out-Null
 $ErrorActionPreference = "Stop"
@@ -49,7 +49,7 @@ foreach ($f in $Shared) {
       icacls "$p" /grant "avi:(OI)(CI)M" /T /C /Q 2>&1 | Out-Null
       $ErrorActionPreference = "Stop"
     }
-    Write-Output "Shared with AVI: $p"
+    Write-Output "Shared with V: $p"
   }
 }
 # Windows only runs a background task as an account that has "Log on as a batch
@@ -78,13 +78,13 @@ $st  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnB
 # registered the same way keeps working, so a rerun doesn't ask again.
 $have = Get-ScheduledTask -TaskName "AVI mind" -ErrorAction SilentlyContinue
 if ($have -and $have.Principal.UserId -match 'avi$' -and $have.Principal.LogonType -eq "Password" -and $have.Actions[0].Arguments -eq $cmd) {
-  Write-Output "AVI's background task is already registered."
+  Write-Output "V's background task is already registered."
 } else {
   $sec = Read-Host "Type the password you made for the avi account (nothing shows)" -AsSecureString
   $plain = [Net.NetworkCredential]::new("", $sec).Password
   Register-ScheduledTask -TaskName "AVI mind" -Action $act -User "avi" -Password $plain -RunLevel Limited -Settings $st -Description "AVI's mind, in its own account" -Force | Out-Null
   $plain = $null
-  Write-Output "Registered AVI's background task."
+  Write-Output "Registered V's background task."
 }
 $settings = "$Profile\avi-remote\dashboard-settings.json"
 $s = if (Test-Path $settings) { Get-Content $settings -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
@@ -95,7 +95,7 @@ Start-Sleep -Seconds 15
 # A task that launched and died right away reads as finished, not as "never started".
 if ((Get-ScheduledTask -TaskName "AVI mind").State -eq "Running") { Write-Output "AVI's mind started." }
 else {
-  Write-Output "AVI's task did not stay running. Paste this whole window to Claude."
+  Write-Output "V's task did not stay running. Paste this whole window to Claude."
   Get-Content "$root\home\mind.log" -Tail 15 -ErrorAction SilentlyContinue
 }
-Write-Output "Done. AVI has its home at $root."
+Write-Output "Done. V has its home at $root."

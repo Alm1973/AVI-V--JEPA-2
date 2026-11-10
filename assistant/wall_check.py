@@ -1,4 +1,4 @@
-"""Can AVI's account get at what it shouldn't? Runs as that account, through its
+"""Can V's account get at what it shouldn't? Runs as that account, through its
 run_once folder (scripts/remote/run-as-avi.ps1). PASS means the wall held.
 
 Prints only whether something could be reached, never what it holds. Anything a
@@ -126,7 +126,7 @@ def main():
     for name, ok in rows:
         print(("PASS  " if ok else "FAIL  ") + name)
         passed, failed = passed + bool(ok), failed + (not ok)
-    print("NOTE  Desktop, Documents and Downloads are shared with AVI on purpose.")
+    print("NOTE  Desktop, Documents and Downloads are shared with V on purpose.")
     print(f"RESULT: {passed} passed, {failed} failed")
     return 0
 

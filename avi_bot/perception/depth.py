@@ -1,6 +1,6 @@
 """Range from the arm's own motion. Structure from KNOWN motion.
 
-AVI is bolted to a desk and has one camera, so depth looks impossible. It is
+V is bolted to a desk and has one camera, so depth looks impossible. It is
 not, and the reason is that the camera is not on the rotation axis. When
 base_yaw turns, the camera both ROTATES and TRANSLATES: it swings along an arc
 of radius r, where r is its horizontal offset from the base axis. That arc is a

@@ -1,4 +1,4 @@
-"""What AVI remembers. Its own SQLite file, in its own home."""
+"""What V remembers. Its own SQLite file, in its own home."""
 import json
 import sqlite3
 import threading

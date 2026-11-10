@@ -1,4 +1,4 @@
-# What similar projects already learned, and what AVI should change
+# What similar projects already learned, and what V should change
 
 Read 2026-10-05, after M4. Only findings that change a decision are here;
 things that merely agree with the plan are noted in one line and dropped.
@@ -16,7 +16,7 @@ months**, and the decline shows up in behavioural measures, not just surveys.
 Children's engagement with robot tutors drops over repeated sessions even when
 the robot keeps working perfectly.
 
-**Why this matters more than it sounds.** Everything that makes AVI charming
+**Why this matters more than it sounds.** Everything that makes V charming
 on day one — the gestures, the chirps, the mood — is exactly the kind of thing
 this literature says stops working by week eight. A fixed-weight personality
 engine has a shelf life. That is not a criticism of M2; it is the reason M6
@@ -26,7 +26,7 @@ exists.
 horizon**, not an impression. The tables for it already exist — `interactions`
 and `feedback` in `avi_bot/memory/db.py`. Track per week:
 
-- utterances directed at AVI
+- utterances directed at V
 - acceptance rate of its suggestions (`Store.acceptance_rate`)
 - time at desk with it awake vs asleep
 
@@ -53,7 +53,7 @@ Concretely: keep per-cluster error history, and let curiosity attend to the
 cluster whose error has fallen most recently. A cluster whose error is high and
 *flat* is noise and gets ignored — which is the whole point.
 
-## 3. AVI's focus-nudge trigger is the kind the research says does not work
+## 3. V's focus-nudge trigger is the kind the research says does not work
 
 **This is the contradiction.** BUILD_SPEC 9 specifies: *"Phone use over 2 min →
 an `ahem`."* That is a **time-based trigger**, and the interruption literature
@@ -67,7 +67,7 @@ is specifically unkind to those:
 What does work is interrupting at **task transitions / breakpoints** —
 subtask completion, boundary shifts — and poorly timed interruptions measurably
 increase the chance the user ignores or rejects the system entirely. So a
-mistimed `ahem` does not just fail once; it trains him to disregard AVI.
+mistimed `ahem` does not just fail once; it trains him to disregard V.
 
 **What to do, and it is cheap because the detector already exists:** gate the
 nudge on a **breakpoint**, not a stopwatch. `assistant/change.py` already
@@ -85,12 +85,12 @@ predicted state changed). Revised rule for M5's `focus_start`:
 BUILD_SPEC needs amending for this; it is recorded here and flagged in the
 spec rather than silently changed.
 
-## 4. Expressive motion is worth more than it costs — and AVI is in a real product category
+## 4. Expressive motion is worth more than it costs — and V is in a real product category
 
 Apple's **ELEGNT** (already cited in BUILD_SPEC 12) studied a lamp-like
 non-anthropomorphic robot and found that **expression-driven movement
 significantly improved user engagement and perceived qualities versus
-function-driven movement, most strongly in social tasks**. AVI is the same
+function-driven movement, most strongly in social tasks**. V is the same
 shape of problem: a few joints, no face, no gripper.
 
 Two things follow:
@@ -99,7 +99,7 @@ Two things follow:
   right way round, and the 13 gestures are not decoration. Keep investing there
   over adding skills.
 - Apple is reportedly building a desktop robot (**J595**) with an iPad-like
-  display on a rotating arm, with a large team. AVI is not a novelty; it is a
+  display on a rotating arm, with a large team. V is not a novelty; it is a
   hobby-scale attempt at a category a trillion-dollar company is staffing up
   for. Worth knowing when deciding how much polish is "enough".
 
@@ -112,7 +112,7 @@ granularities into a memory bank, and **retrospective reflection**, refining
 *retrieval* online based on which memories the model actually cited. Reported
 **>10% accuracy improvement** on LongMemEval.
 
-AVI's `facts` table already does half of the cheap version: `Store.recall()`
+V's `facts` table already does half of the cheap version: `Store.recall()`
 marks facts as used and eviction takes the oldest *unused* fact. But "used"
 currently means "was retrieved", which is not the same as "was useful" — a
 fact retrieved and ignored looks identical to one that answered the question.
@@ -130,10 +130,10 @@ the robot knowing *him* rather than accumulating trivia.
 - **Reachy Mini** ($399, 11", Python, HF integration) — already the source of
   the layer/`moves.py` structure in BUILD_SPEC 12. Nothing new to take.
 - **MemAgent** / long-context memory architectures — aimed at O(N) scaling
-  over very long contexts. AVI's context is capped at 6000 characters by free
+  over very long contexts. V's context is capped at 6000 characters by free
   tiers; this is solving a problem it does not have.
 - **VLA models** (π0, OpenVLA, GR00T) — assessed in
-  `ARCHITECTURE-CHOICES.md`; manipulation policies, and AVI has no gripper.
+  `ARCHITECTURE-CHOICES.md`; manipulation policies, and V has no gripper.
 
 ## Order these should be done in
 

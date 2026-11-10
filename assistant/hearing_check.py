@@ -22,7 +22,7 @@ from avi_bot.hearing import listener as listener_mod             # noqa: E402
 
 FIXTURES = ROOT / "fixtures" / "audio"
 # (text Piper reads, the command expected after the wake word, or None for
-# speech that must NOT wake AVI). Piper reads "Avi" and "Ah-vee" alike;
+# speech that must NOT wake V). Piper reads "Avi" and "Ah-vee" alike;
 # "A.V.I." is the letters.
 SPOKEN = [("Hey Avi, look left.", "look left"),
           ("Hey Ah-vee, move right.", "move right"),
@@ -58,7 +58,7 @@ def clips():
             continue
         name, text = line.split("\t", 1)
         samples, rate = listener_mod.read_wav(FIXTURES / f"{name}.wav")
-        # The fixtures say "Hey Jarvis": none of them may wake AVI now.
+        # The fixtures say "Hey Jarvis": none of them may wake V now.
         yield name, None, to16k(samples, rate)
     from avi_bot.voice import tts
     for voice in ("en_US-ryan-high.onnx", "en_US-amy-medium.onnx"):

@@ -1,4 +1,4 @@
-"""The door between AVI's mind and its body, with no hardware and no keys."""
+"""The door between V's mind and its body, with no hardware and no keys."""
 import json
 import os
 import socket

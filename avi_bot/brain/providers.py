@@ -48,7 +48,7 @@ CHAIN = [
     # llama-3.3-70b-instruct:free was withdrawn (404 "unavailable for
     # free", 2026-10-08). Nemotron 3 Super is free, takes tools, and made
     # the right nudge call in 2.4 s from the MSI. Never a paid slug here.
-    # Nemotron 3 Super stopped being free (404, 2026-11-01). On AVI's real prompt these
+    # Nemotron 3 Super stopped being free (404, 2026-11-01). On V's real prompt these
     # two passed 4 of 4 and composed real dances, better than the Groq models. $10 of
     # credit (bought 2026-11-01) makes free requests 1,000 a day across the account; the
     # credit itself isn't spent on these. The two limits here add up to that.

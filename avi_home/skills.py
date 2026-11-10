@@ -1,4 +1,4 @@
-"""Skills AVI wrote for itself. Each one proves itself with its own test before
+"""Skills V wrote for itself. Each one proves itself with its own test before
 it's kept, and how well it works in real use is what decides whether it stays.
 
 A skill is a folder: skill.py with `def run(args): ...`, test_skill.py, meta.json.

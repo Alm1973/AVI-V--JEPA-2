@@ -1,6 +1,6 @@
 """Things that come due on their own: timers, reminders, calendar warnings.
 
-Everything else in AVI is reactive -- he says something, it answers. This is
+Everything else in V is reactive -- he says something, it answers. This is
 the one part that speaks without being spoken to, which makes it the part most
 able to be annoying, so it has three rules:
 

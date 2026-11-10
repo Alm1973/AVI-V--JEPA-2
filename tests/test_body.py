@@ -1,4 +1,4 @@
-"""AVI's body in 3D (motion/body.py): where it is, where it looks, and what
+"""V's body in 3D (motion/body.py): where it is, where it looks, and what
 a move should do to the picture."""
 import math
 import sys

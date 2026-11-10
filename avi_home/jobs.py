@@ -1,4 +1,4 @@
-"""Skills AVI runs in the background, for anything that goes on over time: an alarm
+"""Skills V runs in the background, for anything that goes on over time: an alarm
 that keeps at it until he's up, watching for something, following him. A thought
 takes seconds and a skill run ends after two minutes, so before these it could only
 promise such things (2026-11-01: "I'll keep an eye on you", and nothing did).

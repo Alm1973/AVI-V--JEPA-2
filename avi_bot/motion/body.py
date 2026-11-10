@@ -1,4 +1,4 @@
-"""AVI's body in 3D: joint angles -> where each part is and where it looks.
+"""V's body in 3D: joint angles -> where each part is and where it looks.
 
 WHY THIS EXISTS (docs/RESEARCH-motion.md). Shaurya asked whether giving JEPA
 a 3D model of the robot would give it full control of its own body. What the
@@ -97,7 +97,7 @@ class Body:
         # Whether shoulder and elbow count when predicting a move's
         # direction for the judge. Off until POST /verify_move with a joint
         # has shown the model's sign right on the robot: a wrong prediction
-        # would have AVI apologise for moves that went fine.
+        # would have V apologise for moves that went fine.
         self.reach_judged = bool(reach_judged)
 
     # --- building it ----------------------------------------------------

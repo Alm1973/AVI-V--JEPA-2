@@ -3,7 +3,7 @@
 The question behind the whole JEPA bet. A video encoder can score well on
 every self-supervised objective while representing only texture and motion
 statistics -- "advanced fast arithmetic", as Shaurya put it about OpenCV. If
-AVI's world model is going to be spatial, its latents have to carry where
+V's world model is going to be spatial, its latents have to carry where
 things ARE, not just what they look like.
 
 That is testable rather than arguable, because `depth.py` produces ranges from

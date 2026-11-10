@@ -1,6 +1,6 @@
 """Where things are, in the only coordinates this robot can act on.
 
-AVI is bolted to a desk. It cannot walk, so it never needs to know where
+V is bolted to a desk. It cannot walk, so it never needs to know where
 anything is in metres -- it needs to know WHICH WAY TO TURN to look at it.
 That makes the useful map spherical rather than Cartesian: a direction, stored
 as the (base_yaw, wrist) the arm would hold to put a thing in the centre of

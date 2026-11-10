@@ -1,6 +1,6 @@
 """The spherical room map.
 
-AVI is bolted to a desk, so the useful map is a direction per object, not a
+V is bolted to a desk, so the useful map is a direction per object, not a
 position in metres. The geometry inverts the same two measured constants the
 tracking loop uses, so a sign error here would point the arm at the wrong part
 of the room while the sentence stayed correct -- which is exactly the failure

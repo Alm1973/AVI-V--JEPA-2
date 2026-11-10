@@ -1,7 +1,7 @@
 """Where the senses write: events, a time series, raw vectors, learned state.
 
 Stored per the launch-day rule (presence.py): senses-dev.db by default, so what
-is gathered during development never becomes part of what AVI knows about him
+is gathered during development never becomes part of what V knows about him
 on the day it is born. `--profile live` writes senses.db.
 
 No image is ever stored. `vectors` holds numbers MediaPipe derived from a frame

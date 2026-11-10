@@ -1,4 +1,4 @@
-"""Does nightly reflection work on the real model? Runs as AVI's account through
+"""Does nightly reflection work on the real model? Runs as V's account through
 run_once, on a copy of its memory, so nothing it concludes here is kept. One thought."""
 import json
 import shutil

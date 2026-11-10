@@ -6,7 +6,7 @@ under the arm's weight, and gears have slack. None of that is known exactly, so 
 draws thousands of possible arms (each a different set of those hidden errors), keeps
 the ones that agree with what was actually measured, and asks where they still
 disagree. That is where the next measurements should go: the few poses that would
-settle the most about where the camera really points, everywhere AVI aims.
+settle the most about where the camera really points, everywhere V aims.
 
 No servo moves. Run on the Mac: .venv/bin/python scripts/twin_conditions.py [out.json]
 """
@@ -77,7 +77,7 @@ def main(out=None):
     for k in th:
         print(f"  {k:4s} {mean[k]:7.2f} +- {std[k]:.2f}")
 
-    # Where AVI aims: every pose the twin calls safe, looking within 45 degrees of level.
+    # Where V aims: every pose the twin calls safe, looking within 45 degrees of level.
     table = tw.sweep(cfg.soft_limits, step=8.0)
     safe = table[table[:, 6] > 0.5][:, :3]
     keep = rng.choice(len(safe), size=min(1500, len(safe)), replace=False)
@@ -88,7 +88,7 @@ def main(out=None):
     p = elevation(cand[None, :, :], sub, body)                 # (4000, cand)
     targets = np.abs(p.mean(axis=0)) <= 45.0
     before = float(np.sqrt(p[:, targets].var(axis=0).mean()))
-    print(f"\nWhere AVI aims ({int(targets.sum())} poses), the arms still disagree by "
+    print(f"\nWhere V aims ({int(targets.sum())} poses), the arms still disagree by "
           f"{before:.1f} deg on average")
 
     # Only poses the pitch probe can read: looking roughly level, and joints well inside

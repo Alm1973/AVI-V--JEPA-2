@@ -40,7 +40,7 @@ MODEL_ID = "facebook/vjepa2-vitl-fpc64-256"
 CLIP_FRAMES = 16
 CLIP_SIZE = 256
 # DEV BY DEFAULT, and that default is a safety feature rather than a
-# convenience. Shaurya wants a LAUNCH DAY: he wakes AVI up, it is born that
+# convenience. Shaurya wants a LAUNCH DAY: he wakes V up, it is born that
 # day, and it learns from that moment. A robot whose memory already holds
 # months of development data was never born, it was restored from a backup,
 # and the growth he wants to watch would have happened off-camera.
@@ -205,7 +205,7 @@ def main():
     have = db.execute("SELECT COUNT(*) c FROM latents").fetchone()["c"]
     log(f"[{args.profile}] db {os.path.abspath(path)} holds {have} latents")
     if args.profile == "live" and have == 0:
-        log("this is the live store's first row: AVI's memory starts here")
+        log("this is the live store's first row: V's memory starts here")
 
     cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, settings.FRAME_WIDTH)

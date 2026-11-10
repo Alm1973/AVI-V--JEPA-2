@@ -12,7 +12,7 @@ asked about and so are allowed words under the speech policy.
 def make(store, observed=None):
     """Returns {tool_name: handler} ready for Registry.register.
 
-    `observed`, when given, returns sentences AVI noticed by watching
+    `observed`, when given, returns sentences V noticed by watching
     (perception/observations.py) -- the half of "what do you know about me"
     he never had to tell it.
     """

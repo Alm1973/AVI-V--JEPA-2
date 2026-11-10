@@ -1,5 +1,5 @@
 # Move the pre-launch latent store out of the live filename.
-# Launch day means AVI's memory starts empty; a store that already holds
+# Launch day means V's memory starts empty; a store that already holds
 # development data was never born, it was restored from a backup.
 $a = "$env:USERPROFILE\avi\assistant"
 if (Test-Path "$a\latents.db") {

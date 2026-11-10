@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The AVI dashboard: camera, joints, poses, gestures, in one page.
+# The V dashboard: camera, joints, poses, gestures, in one page.
 # Usage: dashboard.sh start [minutes] | sim [minutes] | stop | status | logs [n]
-#        dashboard.sh restart   (stop, then run: AVI is always on, day and night)
+#        dashboard.sh restart   (stop, then run: V is always on, day and night)
 #        dashboard.sh always    (Windows starts it at boot; the watchdog keeps it up)
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -9,7 +9,7 @@ source ./common.sh
 ACTION="${1:-status}"; shift || true
 MINUTES="${1:-60}"
 PORT="${AVI_DASH_PORT:-8000}"
-FOREVER_MIN=5256000            # ten years: AVI has no end of day
+FOREVER_MIN=5256000            # ten years: V has no end of day
 
 ctl() {
   local argpart=""
@@ -46,7 +46,7 @@ case "$ACTION" in
   stop)   ctl stop ""; echo "stopped." ;;
   restart)
     # Through "always", not "start": a plain start re-registers the task with
-    # no boot trigger, and AVI would stop coming back after a reboot.
+    # no boot trigger, and V would stop coming back after a reboot.
     ctl stop "" >/dev/null; echo "restarting, always on"
     sleep 3
     always_task 'AVI dashboard' dashboard.py "--port $PORT --minutes $FOREVER_MIN --keep-awake" ;;

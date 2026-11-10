@@ -564,7 +564,7 @@ class OneTimeline(unittest.TestCase):
         clock = Clock()
         avi = build(clock=clock)
         self.addCleanup(avi.close)
-        # The calendar returns an aware datetime where the rest of AVI
+        # The calendar returns an aware datetime where the rest of V
         # returns epoch seconds, so compare the instant, not the type.
         self.assertAlmostEqual(avi.calendar.clock().timestamp(), clock(),
                                places=3,

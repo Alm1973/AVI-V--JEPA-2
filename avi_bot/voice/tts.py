@@ -1,4 +1,4 @@
-"""Turning AVI's twenty words into sound. BUILD_SPEC 7.2.
+"""Turning V's twenty words into sound. BUILD_SPEC 7.2.
 
 THE BACKEND IS NOT A PREFERENCE, IT IS WHAT INSTALLS
 BUILD_SPEC asks for Kokoro-82M with Piper as the fallback. Measured

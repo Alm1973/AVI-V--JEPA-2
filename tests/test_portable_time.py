@@ -1,4 +1,4 @@
-"""strftime's "%-I" crashes on Windows, where AVI runs; the Mac never sees it."""
+"""strftime's "%-I" crashes on Windows, where V runs; the Mac never sees it."""
 import datetime as dt
 import re
 import sys

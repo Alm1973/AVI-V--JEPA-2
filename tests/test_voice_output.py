@@ -1,4 +1,4 @@
-"""AVI's voice reaches a speaker -- only when switched on."""
+"""V's voice reaches a speaker -- only when switched on."""
 import io
 import sys
 import threading

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AVI's senses (docs/REDESIGN.md step 1) on the MSI, from the Mac.
+# V's senses (docs/REDESIGN.md step 1) on the MSI, from the Mac.
 #
 #   senses.sh once [seconds]     a foreground test run (default 60), events printed live
 #   senses.sh start [hours]      run as the "AVI senses" task (keep-awake for `hours`, default 4)

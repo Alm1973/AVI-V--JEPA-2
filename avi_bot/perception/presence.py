@@ -1,6 +1,6 @@
 """When is Shaurya at the desk? Learned by watching, not by being told.
 
-AVI's main directive is to learn about him by observing his surroundings and
+V's main directive is to learn about him by observing his surroundings and
 help as much as it can. Presence is the first thing to learn, because almost
 everything useful hangs off it: when he arrives, how long he stays, when he
 usually sits down, how long it has been since a break.
@@ -24,7 +24,7 @@ Two rules carry the correctness.
   so a turned head or a missed frame does not end a session.
 
 Stored per the launch-day rule: presence-dev.db by default, so what is learned
-during development never becomes part of what AVI knows about him on the day it
+during development never becomes part of what V knows about him on the day it
 is born.
 """
 import sqlite3
@@ -174,7 +174,7 @@ class Presence:
         return event
 
     def log_event(self, kind, at=None):
-        """Record something AVI did about his presence, e.g. a break offer."""
+        """Record something V did about his presence, e.g. a break offer."""
         at = self.clock() if at is None else float(at)
         self.db.execute("INSERT INTO events VALUES (?,?)", (at, str(kind)))
         self.db.commit()

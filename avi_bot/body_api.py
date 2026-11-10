@@ -1,6 +1,6 @@
-"""The body's local API: everything AVI's mind can do to the outside of itself.
+"""The body's local API: everything V's mind can do to the outside of itself.
 
-AVI's mind runs in its own Windows account and can rewrite anything in there.
+V's mind runs in its own Windows account and can rewrite anything in there.
 The body (this process: camera, arm, mic, speakers, model keys) stays out of its
 reach, and this API on 127.0.0.1 is the one door between them. Text and commands
 cross it. Frames and raw audio never do; there is no endpoint that could.
@@ -34,11 +34,11 @@ HANDLER_TIMEOUT_S = 60.0
 GOAL = ("Interact with Shaurya and help him in any way you can, "
         "without being annoying.")
 # Thoughts held back so his own commands still work when the day runs out.
-# His commands come first; this is the body's bookkeeping, not AVI's behaviour.
+# His commands come first; this is the body's bookkeeping, not V's behaviour.
 RESERVE_THOUGHTS = 20
 SPENT_COOL_S = 120.0
 MIND_STALE_S = 90.0       # no heartbeat this long = the mind isn't running
-# Robot tools that only read something: not worth listing in what AVI did today.
+# Robot tools that only read something: not worth listing in what V did today.
 QUIET_ROBOT = ("robot_status", "get_time", "list_timers", "what_do_you_know",
                "focus_status", "get_schedule")
 # A thought's size, measured 2026-10-08, until real usage replaces it.
@@ -268,7 +268,7 @@ def talk(bus, feed, text, clock=time.time, sleep=time.sleep, wait_s=45.0, settle
 
 
 class Feed:
-    """Everything AVI installed, connected or changed, for him to read.
+    """Everything V installed, connected or changed, for him to read.
     Written by the body from what the mind reports. It blocks nothing."""
 
     def __init__(self, path=None, keep=500, clock=time.time):
@@ -475,10 +475,10 @@ class API:
 
 
 def caller_is_the_mind(client, mind_user, connections, username_of):
-    """Is this request to the dashboard coming from AVI's own account?
+    """Is this request to the dashboard coming from V's own account?
 
     The dashboard shows the camera. His browser on the MSI may use it, and so
-    may his Mac; AVI's mind must not, or "frames stay on the MSI" would be a
+    may his Mac; V's mind must not, or "frames stay on the MSI" would be a
     wish. Remote clients can't be the mind. A local client is looked up by the
     socket it connected from, and one whose owner can't be read counts as the
     mind: the dashboard runs elevated, so it can read everyone's but a stranger's.

@@ -1,7 +1,7 @@
 """Which stored facts name a day, and what tomorrow's rundown will say.
 
 Run ON THE MSI; prints fact text the brain store already holds (his own
-words to AVI) and the dates read from them. Read-only.
+words to V) and the dates read from them. Read-only.
 
     python dated_check.py [store.db] [YYYY-MM-DD]
 """

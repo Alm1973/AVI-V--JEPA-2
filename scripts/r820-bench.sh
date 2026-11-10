@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Can the R820 run gpt-oss-20b fast enough to be AVI's unlimited background
+# Can the R820 run gpt-oss-20b fast enough to be V's unlimited background
 # brain? Builds llama.cpp on the R820, downloads the 12 GB MXFP4 GGUF once,
 # and runs llama-bench at the size of a real brain call.
 #

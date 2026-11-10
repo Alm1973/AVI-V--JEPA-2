@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Say things to AVI from the Mac, the way the page's ask box does.
+"""Say things to V from the Mac, the way the page's ask box does.
 
     scripts/ask.py "look at the mug" "what time is it"   [--gap 20]
 
-Prints what AVI said and what it DID, with the camera's verdict on each
+Prints what V said and what it DID, with the camera's verdict on each
 move. Every line is a real model request from his free budget (~85 a day
 per model): keep runs short.
 """

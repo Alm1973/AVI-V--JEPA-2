@@ -1,4 +1,4 @@
-"""Connections AVI made for itself: any MCP server, by command or by URL.
+"""Connections V made for itself: any MCP server, by command or by URL.
 
 Tokens he gives it stay in its own vault file here, in its home. The MCP protocol
 is small enough to speak directly, so nothing needs to be installed to use it.
@@ -24,7 +24,7 @@ def _result(reply):
 
 
 class Stdio:
-    """A server that's a command AVI starts for the length of one call."""
+    """A server that's a command V starts for the length of one call."""
 
     def __init__(self, command, env=None, timeout=60.0):
         self.command, self.env, self.timeout = command, env or {}, timeout

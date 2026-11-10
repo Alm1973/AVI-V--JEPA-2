@@ -3,7 +3,7 @@
 Presence says WHEN Shaurya is here. The other half of learning about him from
 his surroundings is WHAT CHANGES around him: the backpack that is gone when he
 has left, the mug that turns up in the morning, the book that moves from one
-side of the desk to the other. Over days those changes are habits AVI can infer
+side of the desk to the other. Over days those changes are habits V can infer
 -- "he leaves with his backpack around 7:30" -- without being told any of it.
 
 The room map is the wrong thing to diff for this. It merges sightings and lets
@@ -38,7 +38,7 @@ MIN_HITS = 2             # an object seen fewer times in one scan is a guess
 # mug (2 hits, 0.34) and a backpack (2 hits, 0.31) as "appeared": both had
 # been there all along, just under the snapshot's bar the time before. A thing
 # hovering at the detector's edge flickers in and out of snapshots, and every
-# flicker would be a fake event in the history AVI learns his habits from.
+# flicker would be a fake event in the history V learns his habits from.
 SOLID_HITS = 3
 SOLID_CONF = 0.40
 

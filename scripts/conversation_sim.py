@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A conversation with AVI, run on the Mac: his words, its mind, its voice and its arm.
+"""A conversation with V, run on the Mac: his words, its mind, its voice and its arm.
 
-The mind is AVI's real code (avi_home/mind.py), driven in real time. The model is
+The mind is V's real code (avi_home/mind.py), driven in real time. The model is
 scripted, answering after a set delay, because its decisions aren't what's under test
 here: the timing is. The arm's side is worked out from the twin, the gestures' real
 keyframes and the servos' speed. Delays are from the robot's own logs where they exist,
@@ -42,12 +42,12 @@ SENT = __import__("re").compile(r"(?<=[.!?])\s+")
 SEAT_POSE = {"base_yaw": 90.0, "shoulder": 80.0, "elbow": 88.0, "wrist": 150.0}
 
 SCENARIOS = [
-    # (name, his words, where he is: degrees right of where AVI faces, model replies)
+    # (name, his words, where he is: degrees right of where V faces, model replies)
     ("alarm", "set an alarm for 11:45", 0,
      [[("say", {"text": "Alarm set for 11:45.", "move": "nod", "keep_going": True}),
        ("robot", {"name": "set_timer", "args": {"seconds": 3600, "label": "alarm"}})]]),
     ("question", "can you tell me a little about yourself", 25,
-     [[("say", {"text": "I'm AVI, the robot arm on your desk. I watch, I learn what "
+     [[("say", {"text": "I'm V, the robot arm on your desk. I watch, I learn what "
                         "you like, and I help where I can.", "move": "perk_up"})]]),
     ("he's to the side", "hey are you there", 55,
      [[("say", {"text": "I'm here.", "move": "perk_up"})]]),

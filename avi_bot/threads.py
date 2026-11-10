@@ -1,6 +1,6 @@
 """How many threads the body has, and what they are, as numbers only.
 
-AVI runs for months in one process. A thread that is started for a request or a
+V runs for months in one process. A thread that is started for a request or a
 sound and never ends shows up here as a count that only goes up, which is how a
 leak is told from the models' own worker threads.
 """

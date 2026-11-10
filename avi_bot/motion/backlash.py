@@ -52,7 +52,7 @@ def plan(current, target, lo, backlash=YAW_BACKLASH_DEG, settled=False):
 # and two dances ended 23 and 39 px off vertically. So every joint arrives
 # from one side, after a run-up of at least its slack: base, elbow and wrist
 # going UP in logical degrees; the shoulder going DOWN, because ATTENTIVE --
-# where AVI spends its day -- sits 4.5 degrees above the shoulder's soft
+# where V spends its day -- sits 4.5 degrees above the shoulder's soft
 # minimum, with no room for a run-up from below.
 ARRIVE = {"base_yaw": +1, "shoulder": -1, "elbow": +1, "wrist": +1}
 SLACK_DEG = {"base_yaw": YAW_BACKLASH_DEG, "shoulder": 4.0, "elbow": 4.0,

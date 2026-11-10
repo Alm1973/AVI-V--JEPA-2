@@ -429,7 +429,7 @@ offset_over_height = 0.727
 lens_height_m = 0.344
 
 [body]
-# AVI's 3D self-model (avi_bot/motion/body.py). Lengths are PRIORS, not
+# V's 3D self-model (avi_bot/motion/body.py). Lengths are PRIORS, not
 # measured: the fit anchors them to the [horizon] ruler numbers at TALL.
 measured = false
 # From a 3D scan of the arm at ATTENTIVE (2026-11-01). Proportions read off a side render,

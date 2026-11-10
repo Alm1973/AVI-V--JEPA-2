@@ -2,7 +2,7 @@
 
 The brain proposes `say` and `beep` separately (see schema.py), so that prose
 arriving for "lamp off" can be dropped rather than spoken: a command that was
-simply carried out gets a chirp. This only shapes replies to commands. What AVI
+simply carried out gets a chirp. This only shapes replies to commands. What V
 says on its own is up to its mind.
 """
 import re

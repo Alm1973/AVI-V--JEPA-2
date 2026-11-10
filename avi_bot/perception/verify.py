@@ -12,7 +12,7 @@ Two independent judges, both on a frame before and a frame after the move:
           after-frame are matched against the before-frame's at every shift;
           the best shift is how the scene moved, in tokens. Coarse (a token
           is 1/16 of the frame each way) but it reads the scene through the
-          same learned representation the rest of AVI's learning uses.
+          same learned representation the rest of V's learning uses.
 
 Both are turned into which way the CAMERA moved. Content sliding LEFT means
 the camera turned RIGHT; content sliding DOWN means it tilted UP (image y
@@ -220,7 +220,7 @@ def dominant(before, after, body=None):
 
 
 def sentence(verdict):
-    """What AVI says when the picture disagrees with the command; None when
+    """What V says when the picture disagrees with the command; None when
     it agrees or could not be judged."""
     if not verdict or not verdict.get("judged") or verdict.get("agrees"):
         return None

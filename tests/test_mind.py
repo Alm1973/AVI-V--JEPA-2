@@ -1,4 +1,4 @@
-"""AVI's mind, with a fake body and scripted models: no robot, no keys."""
+"""V's mind, with a fake body and scripted models: no robot, no keys."""
 import json
 import time
 import os
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parents[1] / "avi_home"
-# AVI's home is its own little world of top-level modules, and one of them is
+# V's home is its own little world of top-level modules, and one of them is
 # called memory, like assistant/memory.py. Imported in isolation, so neither
 # shadows the other for the rest of the test run.
 _OURS = ("mind", "alarms", "plans", "outcomes", "state", "tools", "connectors", "memory", "skills",

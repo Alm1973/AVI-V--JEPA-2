@@ -1,4 +1,4 @@
-"""The AVI dashboard: camera, joints, poses, gestures, in one page.
+"""The V dashboard: camera, joints, poses, gestures, in one page.
 
     python dashboard.py --minutes 60
 
@@ -242,7 +242,7 @@ class Arm:
         self.latent_last_ts = None
         self.latent_ms = None
         self.latent_error = None
-        # Where things are, as directions the arm can be commanded to. AVI is
+        # Where things are, as directions the arm can be commanded to. V is
         # bolted to a desk and cannot walk, so it never needs metres -- it
         # needs to know which way to turn. Loaded from disk so a survey is
         # worth doing once rather than every restart.
@@ -265,7 +265,7 @@ class Arm:
         # When he is at the desk, learned by watching. Launch-day rule: the
         # dev store unless AVI_PROFILE=live, same as the map and the latents.
         self.presence = presence_mod.Presence(self.presence_path())
-        # What AVI's mind can see of all this: events, in order, as text
+        # What V's mind can see of all this: events, in order, as text
         # (avi_bot/body_api.py). The mind runs elsewhere and only gets this.
         self.bus = body_api_mod.Bus()
         self.mind = body_api_mod.Mind()
@@ -571,7 +571,7 @@ class Arm:
                         at_seat=self.view_ok_for_presence()):
                     # Every joint from its own side (backlash): the seat
                     # view has to be the SAME view every time -- the poster
-                    # AVI learned is not him is remembered by where it sits
+                    # V learned is not him is remembered by where it sits
                     # in that picture.
                     arrive(self, {j: seat[j] for j in poses.JOINTS})
                     self.note(f"back to {self.SEAT_VIEW}: absence only "
@@ -776,8 +776,8 @@ class Arm:
             self.mood_event("left")
         elif ev.kind == "gesture":
             self.last_gesture = {"name": ev.detail.get("name"), "ts": ev.ts}
-            # An open palm toward AVI while it is doing something is a stop.
-            # It's the one stop that works while AVI is talking: the laptop
+            # An open palm toward V while it is doing something is a stop.
+            # It's the one stop that works while V is talking: the laptop
             # mic can't hear him over the speakers.
             if ev.detail.get("name") == "Open_Palm" and self.acting():
                 self.halt("open palm")
@@ -786,7 +786,7 @@ class Arm:
                       f"(a picture?): {ev.detail}")
 
     def acting(self):
-        """Is AVI moving or making sound right now?"""
+        """Is V moving or making sound right now?"""
         host = getattr(self, "brain_host", None)
         talking = bool(self.listener is not None and self.listener.deaf)
         return self.engine.busy() or talking or (
@@ -1621,7 +1621,7 @@ class Arm:
         return api
 
     def from_mind(self, client):
-        """Is this dashboard request from AVI's own account? The dashboard
+        """Is this dashboard request from V's own account? The dashboard
         shows the camera, and the mind must not see frames."""
         user = settings_mod.load(settings_mod.path()).get("mind_user")
         if not user or not str(client[0]).startswith(("127.", "100.", "::1")):
@@ -1723,7 +1723,7 @@ class Arm:
                 time.sleep(1.0)
             time.sleep(period)
 
-    # The map is something AVI learned about the room, so it follows the same
+    # The map is something V learned about the room, so it follows the same
     # launch-day rule as the latents: dev work accumulates in its own file and
     # launch day genuinely starts from nothing. Discovering his room is part of
     # what he wants to watch happen, not something to restore from a backup.
@@ -1740,7 +1740,7 @@ class Arm:
         return self.play(name, why)
 
     def observed_notes(self):
-        """What AVI has noticed about him, for "what do you know about me"."""
+        """What V has noticed about him, for "what do you know about me"."""
         try:
             _, objects = self.desk.last()
         except Exception:
@@ -1832,7 +1832,7 @@ class Arm:
 
     def _speaker_play(self):
         """Out through a named device (ear.SPEAKERS): the ReSpeaker when one
-        is plugged in, so its echo canceller knows what AVI said, otherwise
+        is plugged in, so its echo canceller knows what V said, otherwise
         the laptop's speakers. Windows' default only if neither is found."""
         try:
             import sounddevice as sd
@@ -2161,7 +2161,7 @@ class Arm:
         return "told"
 
     def avi_status(self):
-        """Is AVI okay? For the line at the top of the page."""
+        """Is V okay? For the line at the top of the page."""
         thinking = getattr(self, "thinking", None)
         left = thinking.left() if thinking is not None else {}
         loop = self.senses
@@ -2289,7 +2289,7 @@ class Arm:
         def voice_model():
             # dashboard-settings.json "voice": a Piper model file in
             # assistant/ (its .onnx.json beside it). Read per sentence, so
-            # a new voice is heard from the next thing AVI says.
+            # a new voice is heard from the next thing V says.
             name = settings_mod.load(settings_mod.path()).get("voice")
             return voice_path(name)
 
@@ -2670,7 +2670,7 @@ POV = b"""<!doctype html>
     :root:not([data-theme="dark"]) header { border-color:#d1d9e0 }
   }
 </style></head><body>
-<header><h1>AVI \\u00b7 POV</h1><span id="age">connecting\\u2026</span></header>
+<header><h1>V \\u00b7 POV</h1><span id="age">connecting\\u2026</span></header>
 <main>
   <img class="shot" id="shot" alt="camera view">
   <div class="grid" id="grid"></div>
@@ -2799,7 +2799,7 @@ PAGE = b"""<!doctype html>
  #said .bad{color:#fca5a5}
 </style></head>
 <body>
- <h1>AVI <span id="sub"></span></h1>
+ <h1>V <span id="sub"></span></h1>
  <div id="avi" style="border:1px solid #2a2a30;border-radius:10px;padding:10px 12px;margin:0 0 12px">
   <div id="avi-line" style="margin-bottom:8px">Checking on V...</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2871,7 +2871,7 @@ async function api(path, body){
 }
 function msg(s){ document.getElementById("msg").textContent = s || ""; }
 
-// The conversation, newest last: what he said, what AVI said, and what it
+// The conversation, newest last: what he said, what V said, and what it
 // DID -- each move with the camera's verdict (perception/verify.py).
 const CHAT = [];
 function esc(t){
@@ -2912,7 +2912,7 @@ function didLine(d){
   }
   return {bad: false, text: s};
 }
-// The dances AVI made up: play one again (no model needed) or forget it.
+// The dances V made up: play one again (no model needed) or forget it.
 function movesHtml(list){
   if (!list || !list.length) return "none yet: ask it to dance like something";
   return list.map(m => {
@@ -2925,7 +2925,7 @@ function movesHtml(list){
   }).join("");
 }
 // Shortcuts (words it answers without the model), the "people" it learned
-// are not him, and today's self-check: AVI's learning, made visible.
+// are not him, and today's self-check: V's learning, made visible.
 function learnedHtml(r){
   const out = [];
   for (const k of (r.shortcuts || [])) {
@@ -2972,7 +2972,7 @@ async function forgetMove(name){
   await api("/forget_move", {name: name});
   loadMoves();
 }
-// AVI's body (motion/body.py) drawn from where the joints are now: the desk,
+// V's body (motion/body.py) drawn from where the joints are now: the desk,
 // the arm, and the way the camera looks. Seen from front-left and above.
 function bodySvg(b){
   if (!b || !b.points) return "";
@@ -3499,7 +3499,7 @@ def make_handler(st):
                      "near": arm.roommap.nearest_anchor(p.yaw, p.wrist)[0]}
                     for p, w in arm.roommap.known()[:12]],
                 "track_label": arm.track_label,
-                # What AVI said on its own (timers, reminders, the
+                # What V said on its own (timers, reminders, the
                 # rundown): spoken only, it never reached the page, so a
                 # timer going off with the speaker off was invisible.
                 "announced": list(getattr(getattr(arm, "brain_host", None),
@@ -3760,7 +3760,7 @@ def make_handler(st):
                 else:
                     self._json(brain.ask(body.get("text", "")))
             elif self.path in ("/learned", "/forget_shortcut"):
-                # What AVI learned by itself, for the page: shortcuts, the
+                # What V learned by itself, for the page: shortcuts, the
                 # decoys presence ignores, today's self-check.
                 if self.path == "/forget_shortcut":
                     return self._json({"forgot": brain.forget_shortcut(
@@ -3772,7 +3772,7 @@ def make_handler(st):
                     "decoys": arm.presence.decoys(),
                     "selfcheck": arm.last_selfcheck()})
             elif self.path in ("/perform", "/moves", "/forget_move"):
-                # The dances AVI made up (motion/choreo.py): list, play one
+                # The dances V made up (motion/choreo.py): list, play one
                 # by name with no model in the loop, or forget one.
                 if brain is None:
                     return self._json({"error": "no brain in this process"},
@@ -4155,7 +4155,7 @@ DEFAULT_VOICE = "en_US-amy-medium.onnx"
 
 
 def kill_jobs():
-    """End every background program AVI started (avi_home/jobs.py marks them). The mind
+    """End every background program V started (avi_home/jobs.py marks them). The mind
     ends them on his stop, and killing the mind ends its own, but one left from a mind
     that crashed has no parent to take it down."""
     import subprocess
@@ -4521,7 +4521,7 @@ def desk_scan(arm, latest, min_conf=0.30, el_step=10.0, az_step=16.0,
                                                          or [])}
 
 
-# How long AVI keeps looking at a thing it found before going back to
+# How long V keeps looking at a thing it found before going back to
 # watching his seat. Presence can only count him as away from the seat view,
 # and a find used to leave the arm staring at a pen until something else
 # moved it.
@@ -4713,7 +4713,7 @@ def steady_detections(arm, latest, frames=3, floor=0.25, sure=0.50,
                       agree=2):
     """Detections that held up over `frames` frames (see camera_now), one
     per CANONICAL label: the open-vocabulary detector called one mug both
-    "cup" and "mug", and AVI said "a cup (centre), a mug (centre)".
+    "cup" and "mug", and V said "a cup (centre), a mug (centre)".
     Returns (detections, width, height, frames), or None with no stream."""
     looks = [f for f in _look(latest, frames)]
     if not looks:

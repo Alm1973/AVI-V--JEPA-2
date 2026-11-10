@@ -1,4 +1,4 @@
-"""Shortcuts AVI learns from its own turns (brain/shortcuts.py): the same
+"""Shortcuts V learns from its own turns (brain/shortcuts.py): the same
 words answered the same way twice stop needing the cloud."""
 import sys
 import unittest

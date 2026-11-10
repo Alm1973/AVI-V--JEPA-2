@@ -2,7 +2,7 @@
 
 The mind may change anything in its home, including its own code. So something
 outside it has to be able to start it again and, if it keeps dying, put back the
-last version that worked. History is kept by the body, outside AVI's home, so a
+last version that worked. History is kept by the body, outside V's home, so a
 mind that wrecks itself can't wreck the way back.
 
 Decisions here; subprocess, git and task calls in assistant/watchdog.py.

@@ -1,7 +1,7 @@
-"""AVI's digital twin: its real shape, moved by its joint angles, without moving at all.
+"""V's digital twin: its real shape, moved by its joint angles, without moving at all.
 
 `body.py` is the arm as lines. This is the arm as a cloud of points taken from a 3D scan,
-cut into the parts that move together. Turning the joints turns the parts, so AVI can try
+cut into the parts that move together. Turning the joints turns the parts, so V can try
 any pose or whole move here first: does it hit the desk, does it hit itself, where does
 the camera end up. That costs milliseconds and no wear on the servos, which is how it can
 learn the shape of what it can reach without moving (`sweep`).

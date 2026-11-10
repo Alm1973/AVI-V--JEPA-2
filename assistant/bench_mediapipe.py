@@ -1,4 +1,4 @@
-"""Can the MSI's CPU carry AVI's three always-on senses at once?
+"""Can the MSI's CPU carry V's three always-on senses at once?
 
 docs/REDESIGN.md puts hands, body and face on MediaPipe, on the CPU, so the
 GPU stays free for Qwen. That only works if all three fit together at their

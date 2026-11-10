@@ -1,6 +1,6 @@
 """A background sense of its own movement: did the picture slide the way the move says?
 
-The servos report nothing, so AVI only knows what it commanded. On 2026-10-31 the
+The servos report nothing, so V only knows what it commanded. On 2026-10-31 the
 servo power was off and every move still reported fine. Only the camera can tell.
 The old per-move check (Arm.check_moves) cost GPU and delayed the move, so it is off.
 This is the cheap version: the CPU only (ORB), after the move has finished, in a

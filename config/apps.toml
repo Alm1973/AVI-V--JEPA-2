@@ -1,4 +1,4 @@
-# Apps AVI may open. A WHITELIST, and the only one.
+# Apps V may open. A WHITELIST, and the only one.
 #
 # BUILD_SPEC 9: "Whitelist in config/apps.toml (name -> path or URL) only" and
 # the test is that an unlisted app is refused. That is not bureaucracy: this is

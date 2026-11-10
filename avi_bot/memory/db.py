@@ -1,4 +1,4 @@
-"""The tables AVI remembers things in. BUILD_SPEC 10.
+"""The tables V remembers things in. BUILD_SPEC 10.
 
 Added alongside the existing logger tables (observations, sightings,
 sessions), not instead of them: there are already real rows in desk_memory.db
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS mood_log (
   valence REAL, arousal REAL, social REAL,
   emotion TEXT
 );
--- Performances AVI made up itself ("dance like a dolphin"), kept so the
+-- Performances V made up itself ("dance like a dolphin"), kept so the
 -- same request gets the same dance, and changed by how it went: scaled up
 -- when the camera saw nothing move, dropped when he disliked it.
 CREATE TABLE IF NOT EXISTS learned_moves (
@@ -148,7 +148,7 @@ class Store:
                                        (text,)).fetchone()
             if existing:
                 return existing["id"], None
-            # The same fact in other words is not a new fact: once AVI
+            # The same fact in other words is not a new fact: once V
             # remembers what he mentions in passing, "Math test on Monday."
             # and "math test Monday" both arrive. A full scan is fine at
             # MAX_FACTS rows.
@@ -337,7 +337,7 @@ class Store:
                         (key, None if value is None else str(value)))
         self.db.commit()
 
-    # --- performances AVI composed -----------------------------------------
+    # --- performances V composed -----------------------------------------
     # Words that say "a performance" rather than which one: "do an
     # interpretive dance like a dolphin" and "dolphin dance" are one dance.
     _MOVE_FILLER = {"a", "an", "the", "like", "do", "your", "my", "of", "me",

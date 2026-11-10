@@ -1,7 +1,7 @@
-"""AVI's nightly review: retrain from the day, write lessons, set small goals.
+"""V's nightly review: retrain from the day, write lessons, set small goals.
 
 It runs when the Mind decides the moment is right, and at least once a day.
-Everything trained here is trained on AVI's own experience.
+Everything trained here is trained on V's own experience.
 """
 import json
 import time

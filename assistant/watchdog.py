@@ -1,4 +1,4 @@
-"""Keeps AVI running: starts the body at boot, restarts the mind, saves the mind's
+"""Keeps V running: starts the body at boot, restarts the mind, saves the mind's
 history outside its reach, rolls back a version that keeps dying.
 
 Runs as his account, elevated, from a task that starts at boot. See
@@ -52,7 +52,7 @@ def git(*args, check=False):
 
 
 def ensure_home():
-    """The seed goes in once. After that the home is AVI's."""
+    """The seed goes in once. After that the home is V's."""
     h = home()
     if not (h / "mind.py").exists():
         log(f"planting the seed in {h}")
@@ -70,7 +70,7 @@ def snapshot(why="autosave"):
     git("add", "-A")
     r = git("commit", "-m", why)
     if r.returncode == 0:
-        log(f"saved AVI's home: {why}")
+        log(f"saved V's home: {why}")
 
 
 def mark_good():
@@ -138,7 +138,7 @@ ACTIONS = {"start_body": start_body, "snapshot": snapshot, "mark_good": mark_goo
 
 
 def save_memory_day():
-    """A copy of what AVI knows, once a day. The four-week proof compares what the same
+    """A copy of what V knows, once a day. The four-week proof compares what the same
     model does with day 1's memory and with week 4's, and day 1 only happens once."""
     src, folder = home() / "mind.db", REMOTE / "mind-days"
     out = folder / f"{time.strftime('%Y-%m-%d')}-{birth_mod.profile()}.db"

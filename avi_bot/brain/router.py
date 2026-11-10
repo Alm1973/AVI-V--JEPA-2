@@ -329,7 +329,7 @@ class Router:
                             f"({', '.join(f'{k}={v!r}' for k, v in args.items())})"
                             ". Use it unless he clearly meant something else.")
                     if name == "perform":
-                        # Copied as-is it is a name with no moves, and AVI
+                        # Copied as-is it is a name with no moves, and V
                         # improvises offline instead of the model composing
                         # (robot, 2026-10-09 08:15).
                         hint += (" It is only the name: compose new moves "

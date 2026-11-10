@@ -1,4 +1,4 @@
-"""Facts he told AVI that name a day: "chemistry test on Friday".
+"""Facts he told V that name a day: "chemistry test on Friday".
 
 The store kept the sentence and nothing looked at the day in it. On
 Thursday 2026-10-08 he sat down, the morning rundown found no calendar and
