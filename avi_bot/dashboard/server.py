@@ -1844,7 +1844,30 @@ class Arm:
     def listen_on(self):
         return bool(settings_mod.load(settings_mod.path()).get("listen", True))
 
+    hearing_restarts = 0
+    hearing_errors = 0
+    hearing_dropped = 0
+
     def hear_loop(self, deadline):
+        """Hearing, kept alive (Milestone 4, 2026-11-09). It used to end for good on
+        any failure -- no mic at start, a model that wouldn't load, a stream that died
+        -- and the worker could die silently while /health said "ok". Now each run
+        that ends early is started again after a pause that grows while it keeps
+        failing, and the state says what happened."""
+        pause = HEAR_RETRY_S
+        while time.time() < deadline:
+            started = time.time()
+            self._hear_once(deadline)
+            if time.time() >= deadline:
+                return
+            self.hearing_restarts += 1
+            why = (self.hearing or {}).get("why") or (self.hearing or {}).get("state")
+            self.note(f"hearing ended ({why}); starting it again in {pause:.0f} s")
+            time.sleep(pause)
+            pause = (HEAR_RETRY_S if time.time() - started > HEAR_HEALTHY_S
+                     else min(pause * 2, HEAR_RETRY_MAX_S))
+
+    def _hear_once(self, deadline):
         """Mic -> "hey AVI" -> one command -> the brain, as if typed.
 
         Every command goes through brain_host.ask, the same path as the
@@ -1883,14 +1906,21 @@ class Arm:
 
         def worker():
             # One at a time: the CPU models must not pile up on each other.
-            while time.time() < deadline:
+            while time.time() < deadline and not done.is_set():
                 try:
                     samples, began = said.get(timeout=1.0)
                 except queue.Empty:
                     continue
-                self._heard(hearing, samples, began)
-        threading.Thread(target=worker, name="hearing-worker",
-                         daemon=True).start()
+                try:
+                    self._heard(hearing, samples, began)
+                except Exception as exc:
+                    # One bad line (birth, the bus, the alarm, the brain) used to end
+                    # this thread, and every later word went nowhere.
+                    self.hearing_errors += 1
+                    self.note(f"hearing: handling words failed: {exc!r}")
+        done = threading.Event()
+        work = threading.Thread(target=worker, name="hearing-worker", daemon=True)
+        work.start()
 
         ch = sd.query_devices(mic)["max_input_channels"]
         try:
@@ -1899,12 +1929,17 @@ class Arm:
                                 blocksize=ear_mod.FRAME, callback=got):
                 self.note(f"hearing: {sd.query_devices(mic)['name']} "
                           f"(device {mic}), say \"hey V\"")
-                peak, seen = 0, 0
+                peak, seen, last_frame = 0, 0, time.time()
                 while time.time() < deadline:
+                    if not work.is_alive():
+                        raise RuntimeError("the hearing worker stopped")
                     try:
                         frame = frames.get(timeout=1.0)
                     except queue.Empty:
+                        if time.time() - last_frame > HEAR_STALL_S:
+                            raise RuntimeError(f"no sound from the mic for {HEAR_STALL_S:.0f} s")
                         continue
+                    last_frame = time.time()
                     seen += 1
                     if seen % 125 == 0:
                         peak = 0                     # the loudest in ~10 s
@@ -1920,7 +1955,9 @@ class Arm:
                         "blank": hearing.blank, "near": hearing.near,
                         "rescued": hearing.rescued,
                         "fillers": hearing.fillers, "cut": ear.cut,
-                        "clicks": ear.clicks}
+                        "clicks": ear.clicks, "errors": self.hearing_errors,
+                        "dropped": self.hearing_dropped,
+                        "restarts": self.hearing_restarts}
                     if not on:
                         continue
                     was_listening = ear.listening
@@ -1933,10 +1970,14 @@ class Arm:
                         try:
                             said.put_nowait((utt, ear.last_began))
                         except queue.Full:
-                            pass
+                            self.hearing_dropped += 1
         except Exception as exc:
-            self.hearing = {"state": "broken", "why": repr(exc)[:160]}
+            self.hearing = {"state": "broken", "why": repr(exc)[:160],
+                            "restarts": self.hearing_restarts}
             self.note(f"hearing stopped: {exc!r}")
+        finally:
+            if "done" in locals():
+                done.set()
 
     hearing_commands = 0
     last_heard_at = 0.0
@@ -4598,6 +4639,10 @@ ANSWER_S = 90.0           # he spoke to it this recently: its answer isn't stopp
 TYPED_S = 120.0           # typed this recently with nobody in view: answers go on the page
 SAY_WAIT_S = 1.5          # how long a say holds the mind before speech is under way
 FACING_FRACTION = 0.12    # he is "in front of it" within this share of the view from the middle
+HEAR_RETRY_S = 5.0        # hearing ended early: try again after this...
+HEAR_RETRY_MAX_S = 300.0  # ...doubling while it keeps failing, up to this
+HEAR_HEALTHY_S = 600.0    # a run this long was healthy: the next pause starts over
+HEAR_STALL_S = 10.0       # no frames from an open stream this long: it died
 FACE_AGAIN_S = 3.0        # turning to him when he starts talking, at most this often
 BEAT_EVERY_S = (1.6, 2.3)  # between the small moves it makes while talking
 STAY_PUT_S = 600.0        # after talking with him, this long before the seat view again
