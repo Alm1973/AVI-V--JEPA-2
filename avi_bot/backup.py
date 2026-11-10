@@ -142,6 +142,37 @@ def restore_test(path, workdir=None):
             shutil.rmtree(work, ignore_errors=True)
 
 
+def restore(backup_path, target, clock=time.time):
+    """Put a verified backup in place of `target`. The process that owns the database
+    must be stopped first. What was there is kept beside it as
+    <target>.replaced-<stamp>, so a restore can itself be undone. Returns what it did."""
+    backup_path, target = Path(backup_path), Path(target)
+    manifest = verify(backup_path)                    # raises if it isn't what was taken
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(clock()))
+    part = target.with_name(target.name + ".restoring")
+    shutil.copyfile(backup_path, part)
+    ok, counts = inspect(part)
+    if ok != "ok" or counts != manifest["rows"]:
+        _remove(part)
+        raise BackupError("the copy made for restoring doesn't match the backup")
+    aside = None
+    if target.exists():
+        aside = target.with_name(f"{target.name}.replaced-{stamp}")
+        try:
+            a, b = sqlite3.connect(target), sqlite3.connect(aside)
+            try:
+                a.backup(b)                           # takes the WAL with it
+            finally:
+                b.close(); a.close()
+        except sqlite3.Error:                         # too damaged to read: keep the file itself
+            shutil.copyfile(target, aside)
+    for ext in ("-wal", "-shm"):
+        _remove(str(target) + ext)
+    os.replace(part, target)
+    return {"restored": manifest["file"], "rows": sum(manifest["rows"].values()),
+            "kept_aside": aside.name if aside else None}
+
+
 def prune(dest_dir, stem, now=None, recent=KEEP_RECENT, daily=KEEP_DAILY, weekly=KEEP_WEEKLY):
     """Delete old snapshots of `stem`, keeping the newest `recent`, the newest of each
     of the last `daily` days and of the last `weekly` weeks. Labelled snapshots (taken
@@ -181,3 +212,27 @@ def latest(dest_dir, stem):
     """The newest unlabelled snapshot of `stem`, or None."""
     shots = sorted(Path(dest_dir).glob(f"{stem}-*.db"))
     return shots[-1] if shots else None
+
+
+if __name__ == "__main__":                            # python -m avi_bot.backup ...
+    import sys
+    usage = "usage: backup.py list <dir> | verify <file> | test <file> | restore <file> <target-db>"
+    args = sys.argv[1:]
+    try:
+        if args[:1] == ["list"] and len(args) == 2:
+            for p in sorted(Path(args[1]).glob("*.db")):
+                try:
+                    m = verify(p)
+                    print(f"{p.name}  {sum(m['rows'].values())} rows  ok" + (f"  [{m['label']}]" if m.get("label") else ""))
+                except BackupError as exc:
+                    print(f"{p.name}  BAD: {exc}")
+        elif args[:1] == ["verify"] and len(args) == 2:
+            print("ok", verify(args[1])["sha256"][:12])
+        elif args[:1] == ["test"] and len(args) == 2:
+            print(restore_test(args[1]))
+        elif args[:1] == ["restore"] and len(args) == 3:
+            print(restore(args[1], args[2]))
+        else:
+            sys.exit(usage)
+    except BackupError as exc:
+        sys.exit(f"FAILED: {exc}")

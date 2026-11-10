@@ -1,5 +1,13 @@
-"""What V remembers. Its own SQLite file, in its own home."""
+"""What V remembers. Its own SQLite file, in its own home.
+
+The file has a schema version (Phase 2.4, 2026-11-10). Opening an older file brings
+it up to date one step at a time: a verified copy is taken first, each step runs in
+one transaction that is undone if it fails, and a file that comes out damaged is
+put back from the copy. A step is never edited once released; a change is a new one.
+"""
 import json
+import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -25,11 +33,52 @@ CREATE TABLE IF NOT EXISTS thoughts (
 CREATE TABLE IF NOT EXISTS curves (
   ts REAL NOT NULL, name TEXT NOT NULL, value REAL, baseline REAL, note TEXT);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS turns (
-  id INTEGER PRIMARY KEY, ts REAL NOT NULL, convo INTEGER NOT NULL, who TEXT NOT NULL,
-  text TEXT NOT NULL, via TEXT);
-CREATE INDEX IF NOT EXISTS turns_ts ON turns(ts);
-"""
+"""          # version 1: everything before 2026-11-10
+
+# One entry per step, keyed by the version it starts from. Plain statements only, so a
+# step runs inside one transaction.
+MIGRATIONS = {
+    1: ("the conversation as it was said", [
+        "CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, ts REAL NOT NULL, "
+        "convo INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, via TEXT)",
+        "CREATE INDEX IF NOT EXISTS turns_ts ON turns(ts)"]),
+    2: ("who V is, and its own history", [
+        "CREATE TABLE IF NOT EXISTS identity_log (ts REAL NOT NULL, field TEXT NOT NULL, "
+        "old TEXT, new TEXT, why TEXT, by TEXT)",
+        "CREATE TABLE IF NOT EXISTS history (ts REAL NOT NULL, day TEXT NOT NULL, text TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS history_day ON history(day)"]),
+}
+SCHEMA_VERSION = max(MIGRATIONS) + 1
+KEEP_PRE_COPIES = 2
+
+
+class MigrationError(Exception):
+    pass
+
+
+def _counts(con):
+    names = [r[0] for r in con.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+    return {n: con.execute(f'SELECT count(*) FROM "{n}"').fetchone()[0] for n in names}
+
+
+def _copy_verified(db, dest):
+    """A whole copy of an open database (WAL included), checked before it counts."""
+    part = dest + ".part"
+    out = sqlite3.connect(part)
+    try:
+        db.backup(out)
+        out.execute("PRAGMA journal_mode=DELETE")
+        out.commit()
+        ok = out.execute("PRAGMA integrity_check").fetchone()[0]
+        same = _counts(out) == _counts(db)
+    finally:
+        out.close()
+    if ok != "ok" or not same:
+        os.remove(part)
+        raise MigrationError(f"the copy before migrating didn't verify ({ok})")
+    os.replace(part, dest)
+    return dest
 
 
 class Memory:
@@ -39,6 +88,64 @@ class Memory:
         self.db.executescript(SCHEMA)
         self.clock = clock
         self.lock = threading.RLock()
+        self.path = path
+        self.migrated = self._migrate()
+
+    def schema_version(self):
+        row = self.db.execute("SELECT value FROM kv WHERE key='schema_version'").fetchone()
+        return int(json.loads(row[0])) if row else 1
+
+    def _migrate(self):
+        """Bring the file to SCHEMA_VERSION. Returns the steps taken, as
+        [(from, to, what)]. Raises MigrationError and leaves the file as it was."""
+        have = self.schema_version()
+        if have > SCHEMA_VERSION:
+            raise MigrationError(f"this memory is version {have}; this code knows up to "
+                                 f"{SCHEMA_VERSION}. Not opening it with older code.")
+        if have == SCHEMA_VERSION:
+            return []
+        on_disk = self.path not in (":memory:", "") and not str(self.path).startswith("file:")
+        empty = not any(_counts(self.db).values())
+        copy = None
+        if on_disk and not empty:
+            copy = _copy_verified(self.db, f"{self.path}.pre-v{SCHEMA_VERSION}")
+            old = sorted((f for f in os.listdir(os.path.dirname(os.path.abspath(self.path)))
+                          if f.startswith(os.path.basename(self.path) + ".pre-v")
+                          and not f.endswith(".part")),
+                         key=lambda f: int(f.rsplit("v", 1)[1]))
+            for f in old[:-KEEP_PRE_COPIES]:
+                os.remove(os.path.join(os.path.dirname(os.path.abspath(self.path)), f))
+        steps = []
+        for v in range(have, SCHEMA_VERSION):
+            what, statements = MIGRATIONS[v]
+            self.db.commit()
+            try:
+                self.db.execute("BEGIN IMMEDIATE")
+                for sql in statements:
+                    self.db.execute(sql)
+                self.db.execute("INSERT OR REPLACE INTO kv VALUES ('schema_version', ?)",
+                                (json.dumps(v + 1),))
+                self.db.commit()
+            except Exception as exc:
+                self.db.rollback()
+                raise MigrationError(f"step {v} -> {v + 1} ({what}) failed and was undone: "
+                                     f"{exc!r}") from exc
+            steps.append((v, v + 1, what))
+        ok = self.db.execute("PRAGMA integrity_check").fetchone()[0]
+        if ok != "ok":
+            if copy:
+                self.db.close()
+                for ext in ("", "-wal", "-shm"):
+                    if os.path.exists(self.path + ext):
+                        os.remove(self.path + ext)
+                shutil.copyfile(copy, self.path)
+            raise MigrationError(f"the memory failed its check after migrating ({ok})"
+                                 + ("; put back from the copy taken before" if copy else ""))
+        log = self.get("migrations", []) or []
+        log.append({"ts": time.time(), "from": have, "to": SCHEMA_VERSION,
+                    "copy": os.path.basename(copy) if copy else None})
+        self.put("migrations", log[-20:])
+        return steps
 
     def _exec(self, sql, args=()):
         with self.lock:
