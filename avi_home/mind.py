@@ -71,6 +71,9 @@ TALK_EVENTS = 4
 TALK_LINE = 160             # and the longest a line of it runs
 CONVO_S = 600.0             # while he talks, the last this-many seconds of talk are shown
 CONVO_TURNS = 8
+CONVO_GAP_S = 900.0         # a silence this long ends a conversation; the next line starts a new one
+CONVO_CHARS = 2400          # how much of the current conversation it is shown, newest kept
+CONVO_LINE = 400            # and the longest one line of it runs
 # prompt.md marks the parts that are only for its own time between these lines.
 OWN_TIME = re.compile(r"^<!--quiet-->\n.*?^<!--/quiet-->\n", re.S | re.M)
 MARKS = re.compile(r"^<!--/?quiet-->\n", re.M)
@@ -175,11 +178,28 @@ class Mind:
                 self.jobs.stop(why="he stopped me")     # his off switch ends them too
             if ev["kind"] in ("reply", "command"):
                 self.heard = (self.heard + [str((ev.get("detail") or {}).get("text") or "")])[-3:]
+            self.record_turn(ev)
             if self.seen_bus and (ev["kind"] in ALWAYS_WAKE or ev["kind"] not in self.ignore):
                 self.pending.append(ev)
         self.seen_bus = True
         self.after = got["head"]
         self.memory.put("after", self.after)
+
+    def record_turn(self, ev):
+        """Keep the conversation as it was said (Phase 2): his words meant for it, what
+        the quick rules answered, and its own lines once they were actually heard
+        (avi_said comes only after the sound finished)."""
+        d = ev.get("detail") or {}
+        kind, ts = ev.get("kind"), ev.get("ts")
+        if kind == "reply":
+            self.memory.turn("him", d.get("text"), "typed" if d.get("typed") else "voice",
+                             ts, CONVO_GAP_S)
+        elif kind == "command":
+            self.memory.turn("him", d.get("text"), "quick", ts, CONVO_GAP_S)
+            if d.get("said"):
+                self.memory.turn("you", str(d["said"]), "quick", (ts or 0) + 0.5, CONVO_GAP_S)
+        elif kind == "avi_said":
+            self.memory.turn("you", d.get("text"), "voice", ts, CONVO_GAP_S)
 
     def ring_alarms(self, now):
         """An alarm's job starts on time without a thought: he may be asleep, and a
@@ -462,10 +482,11 @@ class Mind:
                 for a in did[-(TALK_ACTIONS if talking else 10):]))
             if not words:
                 lines.append(self._his_silence(now, did))
-        if talking:
-            convo = self._conversation(now, did, words)
-            if convo:
-                lines.append(convo)
+        # Shown while the conversation is still going, not only mid-reply: a thought a
+        # few minutes later used to start with none of it (Phase 2).
+        convo = self._conversation(now, did, words)
+        if convo:
+            lines.append(convo)
         jobs = self.jobs.words()
         if jobs:
             lines.append("Jobs you have running: " + "; ".join(jobs))
@@ -673,7 +694,27 @@ class Mind:
     def _conversation(self, now, did, words):
         """The last few minutes of talk, his lines and its own, in order: it couldn't
         follow "the other action of the LED you mentioned" with only his newest words and
-        its own lines cut short (2026-11-05)."""
+        its own lines cut short (2026-11-05). From the conversation record when it has
+        one: every line of the conversation still going, whole, newest kept when long."""
+        current = {(e.get("detail") or {}).get("text") for e in words}
+        newest = min([e.get("ts") or now for e in words] or [now + 1])
+        turns = [t for t in self.memory.conversation(now, CONVO_GAP_S)
+                 if not (t["who"] == "him" and t["text"] in current and t["ts"] >= newest - 1.0)]
+        if len(turns) >= 2 or (turns and words):
+            shown, used = [], 0
+            for t in reversed(turns):
+                line = f"- {t['who']}: {json.dumps(t['text'][:CONVO_LINE])}" + (
+                    " (answered by your quick rules)" if t["via"] == "quick" and t["who"] == "you" else "")
+                if shown and used + len(line) > CONVO_CHARS:
+                    break
+                shown.append(line)
+                used += len(line)
+            earlier = len(turns) - len(shown)
+            started = time.strftime("%H:%M", time.localtime(turns[0]["ts"]))
+            head = f"This conversation so far (it began at {started}), oldest first"
+            if earlier:
+                head += f"; {earlier} earlier lines not shown"
+            return head + ":\n" + "\n".join(reversed(shown))
         his = [(ts, "him", d.get("text") or "") for ts, _, d in
                self.memory.events(since=now - CONVO_S, kinds=("reply",))
                if (d.get("text") or "").strip()]

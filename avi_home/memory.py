@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS thoughts (
 CREATE TABLE IF NOT EXISTS curves (
   ts REAL NOT NULL, name TEXT NOT NULL, value REAL, baseline REAL, note TEXT);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS turns (
+  id INTEGER PRIMARY KEY, ts REAL NOT NULL, convo INTEGER NOT NULL, who TEXT NOT NULL,
+  text TEXT NOT NULL, via TEXT);
+CREATE INDEX IF NOT EXISTS turns_ts ON turns(ts);
 """
 
 
@@ -56,6 +60,36 @@ class Memory:
 
     def put(self, key, value):
         self._exec("INSERT OR REPLACE INTO kv VALUES (?,?)", (key, json.dumps(value)))
+
+    # --- the conversation, as it was said (Phase 2, 2026-11-10) -------------
+    def turn(self, who, text, via="voice", ts=None, gap_s=900.0):
+        """One line of talk: who is "him" or "you". Lines closer than gap_s belong to
+        the same conversation; a longer silence starts a new one. Returns the
+        conversation's id, or None for an empty line or the same line twice."""
+        text = (text or "").strip()
+        if not text:
+            return None
+        ts = self.clock() if ts is None else float(ts)
+        with self.lock:
+            last = self._all("SELECT ts, convo, who, text FROM turns ORDER BY ts DESC, id DESC LIMIT 1")
+            if last and last[0][2] == who and last[0][3] == text and abs(ts - last[0][0]) < 3.0:
+                return None
+            convo = 1 if not last else last[0][1] + (1 if ts - last[0][0] > gap_s else 0)
+            self._exec("INSERT INTO turns (ts, convo, who, text, via) VALUES (?,?,?,?,?)",
+                       (ts, convo, who, text, via))
+            return convo
+
+    def conversation(self, now=None, gap_s=900.0):
+        """The conversation still going at `now` (its last line under gap_s ago), oldest
+        first, as dicts; [] when there is none."""
+        now = self.clock() if now is None else float(now)
+        last = self._all("SELECT ts, convo FROM turns WHERE ts <= ? ORDER BY ts DESC, id DESC LIMIT 1",
+                         (now,))
+        if not last or now - last[0][0] > gap_s:
+            return []
+        rows = self._all("SELECT ts, who, text, via FROM turns WHERE convo = ? AND ts <= ? "
+                         "ORDER BY ts, id", (last[0][1], now))
+        return [{"ts": ts, "who": who, "text": text, "via": via} for ts, who, text, via in rows]
 
     # --- events -----------------------------------------------------------
     def event(self, ev):

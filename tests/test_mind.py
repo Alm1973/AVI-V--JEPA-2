@@ -1026,8 +1026,9 @@ class WhatTheQuickRulesDid(Base):
             self.command(f"look {n}", seq=n + 1, ts=BASE - 100 + n)
         self.body.events_out.append({"seq": 20, "ts": BASE, "kind": "reply", "detail": {"text": "ok"}})
         m.tick()
-        self.assertIn('"look 7"', self.user())
-        self.assertNotIn('"look 3"', self.user())
+        quick = self.user().split("The quick rules took these")[1].split("\n\n")[0]
+        self.assertIn('"look 7"', quick)
+        self.assertNotIn('"look 3"', quick)       # the conversation record keeps the lines
 
     def test_what_he_asked_the_quick_rules_is_not_repeated_back_to_him(self):
         m = self.mind([_calls(("wait", {"minutes": 60}))])
@@ -1155,6 +1156,56 @@ class SmallerThoughts(Base):
         self.assertIn('him: "look at my bed"', text)
         self.assertIn('you: "Turning to your bed. Want the LED on?"', text)
         self.assertNotIn("the LED you mentioned", text)          # shown as his newest words
+
+    def test_the_conversation_record_is_shown_whole_and_in_order(self):
+        # Phase 2: lines used to be cut to 160 characters and to the last 8.
+        m = self.mind()
+        long_line = "about the essay: " + "word " * 60                  # ~320 characters
+        for i in range(12):
+            self.memory.turn("him" if i % 2 == 0 else "you", f"line {i}", ts=BASE - 600 + i * 10)
+        self.memory.turn("you", long_line, ts=BASE - 30)
+        words = [{"kind": "reply", "ts": BASE, "detail": {"text": "and the second one?"}}]
+        self.memory.turn("him", "and the second one?", ts=BASE)
+        text = m._conversation(BASE, [], words)
+        self.assertIn('him: "line 0"', text)
+        self.assertIn('you: "line 11"', text)
+        self.assertIn(long_line.strip(), text)                           # not cut at 160
+        self.assertLess(text.index("line 0"), text.index("line 11"))
+        self.assertNotIn("and the second one?", text)                    # his newest words
+
+    def test_a_long_conversation_keeps_the_newest_and_says_what_is_left_out(self):
+        m = self.mind()
+        for i in range(40):
+            self.memory.turn("him" if i % 2 == 0 else "you", f"turn {i} " + "x" * 150,
+                             ts=BASE - 800 + i * 10)
+        text = m._conversation(BASE, [], [])
+        self.assertIn("turn 39", text)
+        self.assertNotIn('"turn 0 ', text)
+        self.assertRegex(text, r"\d+ earlier lines not shown")
+        self.assertLess(len(text), 3200)
+
+    def test_a_silence_starts_a_new_conversation(self):
+        m = self.mind()
+        self.memory.turn("him", "old topic", ts=BASE - 3600)
+        self.memory.turn("you", "old answer", ts=BASE - 3590)
+        self.memory.turn("him", "new topic", ts=BASE - 60)
+        self.memory.turn("you", "new answer", ts=BASE - 50)
+        text = m._conversation(BASE, [], [])
+        self.assertIn("new topic", text)
+        self.assertNotIn("old topic", text)
+        self.assertIsNone(m._conversation(BASE + 3600, [], []))          # it ended
+
+    def test_turns_come_from_what_was_heard_and_what_was_actually_said(self):
+        m = self.mind()
+        m.record_turn({"ts": BASE, "kind": "reply", "detail": {"text": "what's the time"}})
+        m.record_turn({"ts": BASE + 2, "kind": "avi_said", "detail": {"text": "Half past nine."}})
+        m.record_turn({"ts": BASE + 2.5, "kind": "avi_said", "detail": {"text": "Half past nine."}})
+        m.record_turn({"ts": BASE + 9, "kind": "command",
+                       "detail": {"text": "look left", "said": "Looking left."}})
+        m.record_turn({"ts": BASE + 12, "kind": "avi_unsaid", "detail": {"text": "never played"}})
+        got = [(t["who"], t["text"], t["via"]) for t in self.memory.conversation(BASE + 20)]
+        self.assertEqual(got, [("him", "what's the time", "voice"), ("you", "Half past nine.", "voice"),
+                               ("him", "look left", "quick"), ("you", "Looking left.", "quick")])
 
     def test_a_second_welcome_back_is_discouraged(self):
         m = self.mind()
