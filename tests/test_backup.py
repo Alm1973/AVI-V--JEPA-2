@@ -38,6 +38,26 @@ class Backups(unittest.TestCase):
         self.assertEqual(backup.verify(self.out / m["file"])["sha256"], m["sha256"])
         self.assertFalse(list(self.out.glob("*.part")))
 
+    def test_every_connection_it_opens_is_closed(self):
+        # Windows can't rename an open file: an unclosed connection broke the first
+        # real backup on the MSI (2026-11-10).
+        make_db(self.src).close()
+        real, opened = sqlite3.connect, []
+
+        def tracking(*a, **k):
+            con = real(*a, **k)
+            opened.append(con)
+            return con
+        backup.sqlite3.connect = tracking
+        try:
+            m = backup.snapshot(self.src, self.out)
+            backup.restore_test(self.out / m["file"])
+        finally:
+            backup.sqlite3.connect = real
+        for con in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):   # closed
+                con.execute("select 1")
+
     def test_a_restore_test_reopens_and_matches(self):
         make_db(self.src).close()
         m = backup.snapshot(self.src, self.out)

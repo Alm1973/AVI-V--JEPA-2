@@ -63,9 +63,16 @@ def snapshot(src, dest_dir, label=None, clock=time.time):
     final = dest_dir / name
     tmp = dest_dir / (name + ".part")
     try:
-        with sqlite3.connect(src) as a, sqlite3.connect(tmp) as b:
+        # Closed explicitly: `with sqlite3.connect()` only commits, and Windows won't
+        # rename or delete a file that is still open (watchdog, 2026-11-10).
+        a, b = sqlite3.connect(src), sqlite3.connect(tmp)
+        try:
             a.backup(b)
             b.execute("pragma journal_mode=delete")      # one self-contained file
+            b.commit()
+        finally:
+            b.close()
+            a.close()
         ok, counts = inspect(tmp)
         if ok != "ok":
             raise BackupError(f"the copy failed its integrity check: {ok}")
@@ -76,11 +83,18 @@ def snapshot(src, dest_dir, label=None, clock=time.time):
         (dest_dir / (name + ".json")).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         return manifest
     except BackupError:
-        tmp.unlink(missing_ok=True)
+        _remove(tmp)
         raise
     except Exception as exc:
-        tmp.unlink(missing_ok=True)
+        _remove(tmp)
         raise BackupError(f"backup failed: {exc!r}") from exc
+
+
+def _remove(path):
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        pass                              # reported by the caller's BackupError
 
 
 def verify(path):
