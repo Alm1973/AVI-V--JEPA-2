@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "assistant"))
+from avi_bot import backup as backup_mod              # noqa: E402
 from avi_bot import birth as birth_mod                # noqa: E402
 from avi_bot.body_watch import Watch                  # noqa: E402
 from avi_bot.dashboard import settings as settings_mod  # noqa: E402
@@ -31,6 +32,8 @@ EXCLUDE = ["python/", "outputs/", "*.db", "*.db-wal", "*.db-shm", "__pycache__/"
            "connectors/vault.json", "*.log"]
 PERIOD_S = 15.0
 SOAK_EVERY_S = 300.0
+BACKUP_EVERY_S = 6 * 3600.0     # V's memory, verified, every six hours
+RESTORE_TEST_EVERY_S = 86400.0  # and a restore test of the newest once a day
 
 
 def log(msg):
@@ -150,6 +153,37 @@ def save_memory_day():
     log(f"kept today's memory: {out.name}")
 
 
+def back_up(state, now=None):
+    """Snapshot mind.db when due, verify it, prune old ones, and once a day prove the
+    newest restores. Results go to the log and to backups/status.json for /health."""
+    now = time.time() if now is None else now
+    src, folder = home() / "mind.db", REMOTE / "backups"
+    status = {"checked": now}
+    if now - state.get("backup", 0.0) >= BACKUP_EVERY_S and src.exists():
+        state["backup"] = now
+        try:
+            m = backup_mod.snapshot(src, folder)
+            removed = backup_mod.prune(folder, "mind")
+            status.update(last=m["file"], rows=sum(m["rows"].values()), pruned=len(removed))
+            log(f"backed up V's memory: {m['file']} ({status['rows']} rows, verified)")
+        except backup_mod.BackupError as exc:
+            status["error"] = str(exc)
+            log(f"BACKUP FAILED: {exc}")
+    if now - state.get("restore", 0.0) >= RESTORE_TEST_EVERY_S:
+        newest = backup_mod.latest(folder, "mind")
+        if newest is not None:
+            state["restore"] = now
+            try:
+                status["restore_test"] = backup_mod.restore_test(newest)
+                log(f"restore test passed: {newest.name}")
+            except backup_mod.BackupError as exc:
+                status["restore_test"] = {"ok": False, "error": str(exc)}
+                log(f"RESTORE TEST FAILED: {exc}")
+    if len(status) > 1:
+        folder.mkdir(exist_ok=True)
+        (folder / "status.json").write_text(json.dumps(status), encoding="utf-8")
+
+
 def soak_row():
     """One line for the long test: is everything up, and is anything growing?"""
     import psutil
@@ -180,6 +214,7 @@ def main():
     ensure_home()
     watch = Watch(settle_s=60.0)
     last_soak = 0.0
+    backups = {}
     while True:
         try:
             for action in watch.step(*look()):
@@ -189,6 +224,7 @@ def main():
                 with open(REMOTE / "soak.jsonl", "a") as f:
                     f.write(json.dumps(soak_row()) + "\n")
                 save_memory_day()
+                back_up(backups)
         except Exception as exc:
             log(f"error (continuing): {exc!r}")
         time.sleep(PERIOD_S)
