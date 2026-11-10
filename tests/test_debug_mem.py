@@ -35,18 +35,24 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class NightlyRefresh(unittest.TestCase):
+class MemoryWatch(unittest.TestCase):
+    """The nightly self-restart is gone (2026-11-10): the body warns, never exits."""
+
     def setUp(self):
-        tree = ast.parse(SRC.read_text(encoding="utf-8"))
-        names = ("REFRESH_HOURS", "REFRESH_GB")
-        nodes = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name == "should_refresh")
-                 or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in names)]
+        self.src = SRC.read_text(encoding="utf-8")
+        tree = ast.parse(self.src)
+        nodes = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name == "too_big")
+                 or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "MEMORY_WARN_GB")]
         self.ns = {}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SRC), "exec"), self.ns)
 
-    def test_only_at_night_only_when_grown_only_when_quiet(self):
-        f = self.ns["should_refresh"]
-        self.assertTrue(f(3, 11.0, True))
-        self.assertFalse(f(3, 8.0, True))          # not grown
-        self.assertFalse(f(3, 11.0, False))        # someone's talking, or the alarm is near
-        self.assertFalse(f(14, 11.0, True))        # daytime
+    def test_warns_only_above_a_warm_bodys_size(self):
+        f = self.ns["too_big"]
+        self.assertFalse(f(9.6))                   # a warm body after talking
+        self.assertTrue(f(12.5))
+
+    def test_it_never_exits_itself(self):
+        i = self.src.index("    def refresh_loop(self, deadline):")
+        body = self.src[i:self.src.index("\n    def ", i + 10)]
+        self.assertNotIn("os._exit", body)
+        self.assertNotIn("should_refresh", self.src)
