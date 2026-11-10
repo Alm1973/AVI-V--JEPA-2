@@ -1942,30 +1942,22 @@ class Arm:
         except Exception as exc:
             self.note(f"hearing: transcription failed: {exc!r}")
             return
-        if hearing.trace:
-            # His words, so only while hearing_debug is on: off by default and
-            # off by itself 15 minutes after he turns it on (settings.py).
-            try:
-                log = os.path.join(os.path.dirname(settings_mod.path()),
-                                   "hearing-debug.log")
-                with open(log, "a", encoding="utf-8") as f:
-                    f.write(ear_mod.trace_line(hearing.trace))
-            except OSError:
-                pass
         if got is None:
-            return
+            return               # nothing for it, and nothing kept: not even the trace
         kind, text = got
         host = self.brain_host
         if kind != "stop" and birth_mod.ready() and birth_mod.hears_wake_up(text):
             self.be_born()
             return
         if kind == "stop":
+            self._trace(hearing)
             self.note(f"heard {text!r}")
             self.halt("he said stop")
             return
         if kind != "wake":
             self.engine.release()    # he's talking to it again
         if kind == "wake":
+            self._trace(hearing)
             self.note("heard \"hey V\", waiting for the command")
             # Calling it by name ends sleep and quiet mode: he wants it. A "good night"
             # before his nap left it mute all evening while he talked to it (2026-11-05).
@@ -1983,19 +1975,36 @@ class Arm:
         speaker = getattr(host, "speaker", None)
         if (speaker is not None and time.time() - speaker.last_at < ear_mod.ECHO_WINDOW_S
                 and ear_mod.echo_of(text, speaker.last_text)):
-            self.note(f"my own voice, not him: {text!r}")
+            self.note("my own voice, not him")
             return
+        alarm = self.wake_alarm() if hasattr(self, "wake_alarm") else None
+        ringing = (alarm is not None and alarm.ringing_since is not None
+                   and wake_alarm_mod.TURN_OFF.search(text))
+        if ON_A_CALL.search(text):
+            # On the phone, everything he said went to V and it answered his call
+            # ("a name", 2026-11-05). Until it's over, only "hey V" reaches it.
+            # Read here, never kept: it's a sign, not something said to V.
+            self.only_hey_v(CALL_MIN)
+        spoke_at = getattr(hearing, "spoke_at", 0.0) or 0.0
+        since_v = ((began if began is not None else t0) - spoke_at) if spoke_at else None
+        v_asked = bool(speaker is not None
+                       and str(getattr(speaker, "last_text", "") or "").rstrip().endswith("?"))
+        if not ringing and not ear_mod.for_v(kind, text, since_v, v_asked,
+                                             self._someone_looking(), NAMES_V, ASKS):
+            # Talk in the room that wasn't for V: no reply, and not kept anywhere.
+            # The Phase 0 test logged family conversation word for word (2026-11-09).
+            self.overheard = getattr(self, "overheard", 0) + 1
+            self.note(f"overheard {len(text.split())} words, not for me")
+            return
+        self._trace(hearing)
         self.hearing_commands += 1
         self.last_heard_at = self.social_at = t0
-        if kind == "command" or NAMES_V.search(text) or ASKS.search(text):
-            # Only words for it lift his stop: "Let me." to himself set the arm looking
-            # around again an hour after "stop moving" (2026-11-07).
-            self.spoke_to_me_at = t0
+        # Only words for it lift his stop: "Let me." to himself set the arm looking
+        # around again an hour after "stop moving" (2026-11-07).
+        self.spoke_to_me_at = t0
         self.his_words.append((t0, text))
         self.note(f"heard {text!r} ({time.time() - t0:.1f}s to transcribe)")
-        alarm = self.wake_alarm() if hasattr(self, "wake_alarm") else None
-        if (alarm is not None and alarm.ringing_since is not None
-                and wake_alarm_mod.TURN_OFF.search(text)):
+        if ringing:
             # His word ends it, in the body: the mind apologised three times and the
             # alarm rang on (2026-11-07).
             alarm.finish("he turned it off", how=f"his words: {text[:60]}")
@@ -2006,11 +2015,6 @@ class Arm:
             if host is not None and speaker is not None:
                 speaker.say(wake_alarm_mod.OFF_LINE)
             return
-        if ON_A_CALL.search(text):
-            # On the phone, everything he said went to V and it answered his call
-            # ("a name", "a remark about someone else's computer", 2026-11-05). Until it's
-            # over, only "hey V" reaches it.
-            self.only_hey_v(CALL_MIN)
         quick = host is not None and host.reads_as_command(text)
         if self.mind_will_hear() and not quick:
             # The mind can plan, compose and build. A plain request takes the
@@ -2037,6 +2041,28 @@ class Arm:
             hearing.spoke()
             if body_api_mod.came_to_nothing(out):
                 self.unanswered(text)
+
+    def _trace(self, hearing):
+        """hearing-debug.log, only for words meant for V: off by default and off by
+        itself 15 minutes after he turns it on (settings.py)."""
+        if not getattr(hearing, "trace", None):
+            return
+        try:
+            log = os.path.join(os.path.dirname(settings_mod.path()), "hearing-debug.log")
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(ear_mod.trace_line(hearing.trace))
+        except OSError:
+            pass
+
+    def _someone_looking(self):
+        """A face in view turned toward V, from the latest frame. False if unknown."""
+        loop = getattr(self, "senses", None)
+        obs = getattr(loop, "last_obs", None) if loop is not None else None
+        try:
+            return bool(obs is not None and obs.faces
+                        and any(loop.senses._looking(f) for f in obs.faces))
+        except Exception:
+            return False
 
     def mind_will_hear(self):
         """It can think, or it will in a moment: after his stop, a deploy or a crash the

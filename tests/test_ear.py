@@ -821,3 +821,33 @@ class EchoOfItsOwnVoice(unittest.TestCase):
         self.assertFalse(ear_mod.echo_of("I'm out of bed, look.", said))
         self.assertTrue(ear_mod.echo_of("until you're out of bed", said))
         self.assertTrue(ear_mod.echo_of("It's 7:02, I'm not stopping until you're out of bed", said))
+
+
+class ForV(unittest.TestCase):
+    """Only words meant for V reach the mind (Phase 0, 2026-11-09)."""
+    import re as _re
+    NAMES = _re.compile(r"\b(V|AVI|Vee)\b")
+    ASKS = _re.compile(r"^\W*(what|can you|look)\b", _re.I)
+
+    def f(self, text, kind="followup", since=None, asked=False, looking=False):
+        return ear_mod.for_v(kind, text, since, asked, looking, self.NAMES, self.ASKS)
+
+    def test_rules(self):
+        self.assertTrue(self.f("anything", kind="command"))
+        self.assertTrue(self.f("thanks V"))
+        self.assertTrue(self.f("green", since=5, asked=True))
+        self.assertTrue(self.f("sure", since=5, looking=True))
+        self.assertTrue(self.f("what time is it", looking=True))
+        self.assertFalse(self.f("what time is it"))
+        self.assertFalse(self.f("did you see the game", since=17))
+        self.assertFalse(self.f("green", since=40, asked=True))
+        self.assertFalse(self.f("green", since=-3, asked=True))
+        self.assertFalse(self.f("so anyway", looking=True))
+
+    def test_speaking_marks_when_v_finished(self):
+        t = [100.0]
+        h = ear_mod.Hearing(lambda s, r: "", lambda s, r: "", clock=lambda: t[0])
+        self.assertEqual(h.spoke_at, 0.0)
+        h.spoke()
+        self.assertEqual(h.spoke_at, 100.0)
+

@@ -37,7 +37,8 @@ def arm_class(*names):
     return type("FakeArm", (), {n: space[n] for n in names})
 
 
-FakeArm = arm_class("_heard", "unanswered", "mind_can_think", "mind_will_hear", "only_hey_v")
+FakeArm = arm_class("_heard", "unanswered", "mind_can_think", "mind_will_hear", "only_hey_v",
+                    "_trace", "_someone_looking")
 
 
 class Bus:
@@ -50,6 +51,7 @@ class Bus:
 
 class Hearing:
     trace = None
+    spoke_at = 0.0
 
     def __init__(self, got):
         self.got = got
@@ -117,6 +119,75 @@ def hear(a, text="what are you up to", kind="command"):
 
 
 EMPTY = {"say": None, "tools": [], "route": "confused", "did": [], "ok": True}
+
+
+class OnlyWordsForV(unittest.TestCase):
+    """Phase 0 (2026-11-09): with anyone in view, everything said in the room reached the
+    mind and the log. V told a joke because of a line it overheard, and family talk was
+    kept word for word. Only words meant for V reach the mind or any log."""
+
+    def overhear(self, text, since_v=None, v_said="", looking=False, kind="followup"):
+        a = arm(Host(EMPTY))
+        a.brain_host.speaker = type("Speaker", (), {"last_text": v_said, "last_at": 0.0,
+                                                 "chirp_later": lambda self, e: None})()
+        a._someone_looking = lambda: looking
+        h = Hearing((kind, text))
+        h.spoke_at = (time.time() - since_v) if since_v is not None else 0.0
+        a._heard(h, [0], time.time())
+        return a
+
+    def reached(self, a):
+        return [d["text"] for k, d in a.bus.published if k == "reply"]
+
+    def test_room_talk_with_someone_in_view_is_dropped_and_not_kept(self):
+        a = self.overhear("Did you see the game last night? It was really close again")
+        self.assertEqual(self.reached(a), [])
+        self.assertEqual(list(a.his_words), [])
+        self.assertFalse(any("game" in n for n in a.notes), a.notes)
+        self.assertEqual(a.notes, ["overheard 12 words, not for me"])
+
+    def test_the_joke_case_after_a_statement_is_dropped(self):
+        # 17 s after V's joke, not facing it, worded as a question: still not for V.
+        a = self.overhear("Did you see the game last night?", since_v=17, v_said="It had too many bytes.")
+        self.assertEqual(self.reached(a), [])
+
+    def test_his_answer_to_a_question_v_asked_reaches_it(self):
+        a = self.overhear("green", since_v=5, v_said="What's your favourite colour?")
+        self.assertEqual(self.reached(a), ["green"])
+
+    def test_facing_v_and_answering_reaches_it(self):
+        a = self.overhear("sure, go ahead", since_v=8, v_said="I can dim the lamp.", looking=True)
+        self.assertEqual(self.reached(a), ["sure, go ahead"])
+
+    def test_facing_v_and_asking_needs_no_name(self):
+        a = self.overhear("what time is it", looking=True)
+        self.assertEqual(self.reached(a), ["what time is it"])
+
+    def test_its_name_anywhere_reaches_it(self):
+        a = self.overhear("ok V turn the lamp off")
+        self.assertEqual(self.reached(a), ["ok V turn the lamp off"])
+
+    def test_hey_v_always_reaches_it(self):
+        a = self.overhear("what time is it", kind="command")
+        self.assertEqual(self.reached(a), ["what time is it"])
+
+    def test_an_old_answer_window_is_closed(self):
+        a = self.overhear("yes", since_v=60, v_said="Want the lamp off?")
+        self.assertEqual(self.reached(a), [])
+
+    def test_hearing_he_is_on_a_call_still_quiets_it_without_keeping_words(self):
+        a = self.overhear("sorry I'm on a call right now")
+        self.assertGreater(a.hey_v_only_until, time.time() + 50 * 60)
+        self.assertEqual(list(a.his_words), [])
+
+    def test_the_debug_trace_never_gets_room_talk(self):
+        a = self.overhear("we should repaint the fence this weekend")
+        written = []
+        a._trace = lambda h: written.append(h)
+        h = Hearing(("followup", "we should repaint the fence this weekend"))
+        h.trace = {"spot": "x"}
+        a._heard(h, [0], time.time())
+        self.assertEqual(written, [])
 
 
 class OnACall(unittest.TestCase):

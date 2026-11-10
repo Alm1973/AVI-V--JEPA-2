@@ -215,6 +215,24 @@ NOT_A_REPLY = {"watching", "it was time", "you", "the end"}
 ECHO_WINDOW_S = 20.0
 
 
+def for_v(kind, text, since_v_s, v_asked, looking, names, asks):
+    """Whether words it heard were meant for V. Only these reach the mind or any log.
+
+    In the Phase 0 test (2026-11-09) 32 of 42 lines it heard were people talking in
+    the room: with anyone in view, everything said reached the mind, and V told a joke
+    because of a line it overheard. Being in view is no longer enough. It's for V if:
+      - he said "hey V" (kind "command"), or its name anywhere;
+      - V spoke under FOLLOW_S ago and either asked something or he's facing V;
+      - he's facing V and it's worded as a request or a question.
+    since_v_s: seconds from V finishing speaking to these words, None if never.
+    """
+    if kind == "command" or names.search(text or ""):
+        return True
+    if since_v_s is not None and 0 <= since_v_s <= FOLLOW_S and (v_asked or looking):
+        return True
+    return bool(looking and asks.search(text or ""))
+
+
 def not_a_reply(text):
     """Noise Whisper turned into words: no reply to anything AVI said."""
     clean = " ".join(re.findall(r"[a-z']+", (text or "").lower()))
@@ -352,6 +370,7 @@ class Hearing:
         self.awake_until = 0.0
         self.follow_until = 0.0
         self.follow_cap = 0.0             # his words can't hold it open past this
+        self.spoke_at = 0.0               # when V last finished speaking or acting
         self.spotted = 0                  # utterances checked for the wake
         self.woke = 0
         self.blank = 0
@@ -372,6 +391,7 @@ class Hearing:
         """AVI just finished speaking, or acted: his next words may be the
         reply."""
         now = self.clock()
+        self.spoke_at = now
         self.follow_until = now + follow_s
         self.follow_cap = now + max(follow_s, FOLLOW_CAP_S)
 
