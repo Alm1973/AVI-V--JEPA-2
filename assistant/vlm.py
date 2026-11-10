@@ -32,9 +32,45 @@ def build_choice_prompt(question, wordings):
     return "\n".join(lines)
 
 
+def local_4bit(model_id, folder=None):
+    """The folder of a local 4-bit copy of `model_id`, or None.
+
+    Loading the original reads ~9 GB of bf16 weights and quantizes them on the way to
+    the card: +12.4 GB of RAM for 20 s, the body's 14.8 GB startup peak with 245 MB
+    of RAM left (measured 2026-11-10). scripts/remote/make_vlm4.py saves the model as
+    it sits on the card (3.07 GB); loading that peaks +3.0 GB, in 7 s, and answers
+    the same. The copy names the model it came from, so a changed VLM_MODEL never
+    loads a stale one."""
+    import os
+    folder = folder or os.environ.get("AVI_VLM_4BIT") or os.path.join(
+        os.environ.get("USERPROFILE", os.path.expanduser("~")), "avi-remote", "vlm-4bit")
+    try:
+        with open(os.path.join(folder, "source.txt"), encoding="utf-8") as f:
+            if f.read().strip() == model_id and os.path.exists(os.path.join(folder, "config.json")):
+                return folder
+    except OSError:
+        pass
+    return None
+
+
 class DeskVLM:
     def __init__(self, model_id=settings.VLM_MODEL,
                  max_pixels=settings.VLM_MAX_PIXELS):
+        local = local_4bit(model_id)
+        if local:
+            try:
+                self._load(local, max_pixels)
+                self.loaded_from = "local 4-bit copy"
+                return
+            except Exception as exc:                 # a damaged copy: the original still works
+                print(f"[vlm] local 4-bit copy failed ({exc!r}); loading {model_id}", flush=True)
+                self.model = self.proc = None
+                import gc
+                gc.collect()
+        self._load(model_id, max_pixels)
+        self.loaded_from = model_id
+
+    def _load(self, model_id, max_pixels):
         import torch
         from transformers import (AutoProcessor, AutoModelForImageTextToText,
                                   BitsAndBytesConfig)
