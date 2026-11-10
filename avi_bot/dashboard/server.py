@@ -162,6 +162,8 @@ class Arm:
         self.sent = dict(self.target)
         self.events = []
         self.engine = engine.MotionEngine(config, backend, start_pose=self.target)
+        if hasattr(backend, "on_link"):
+            backend.on_link = self._arm_link
         # Breathing is 2 degrees rather than the default 1.5, and it moves the
         # wrist as well as the shoulder, because the camera is on the wrist:
         # a bob there is visible in the feed, which is how this gets reviewed.
@@ -803,16 +805,20 @@ class Arm:
         except OSError:
             pass
         self.engine.hold(STOP_HOLD_S)
+        firmware = self.engine.estop_acked
         host = getattr(self, "brain_host", None)
         if host is not None and host.speaker is not None:
             host.speaker.halt()
         killed = self.kill_mind()
         threading.Thread(target=kill_jobs, name="stop-jobs", daemon=True).start()
         ms = round((time.time() - t0) * 1000)
-        self.bus.publish("stopped", {"why": why, "ms": ms, "mind": killed})
+        self.bus.publish("stopped", {"why": why, "ms": ms, "mind": killed,
+                                     "firmware": firmware})
         self.note(f"STOP ({why}): done in {ms} ms"
-                  + (", mind stopped" if killed else ""))
-        return {"stopped": True, "ms": ms, "mind": killed}
+                  + (", mind stopped" if killed else "")
+                  + {True: ", firmware stop acknowledged", False: ", FIRMWARE DID NOT ACKNOWLEDGE",
+                     None: ""}[firmware])
+        return {"stopped": True, "ms": ms, "mind": killed, "firmware": firmware}
 
     def kill_mind(self):
         """End the mind and everything it started. The watchdog brings it back
@@ -2510,9 +2516,30 @@ class Arm:
         be = self.backend
         if not hasattr(be, "healthy"):
             return "ok"                      # sim and dry-run cannot fail
+        if hasattr(be, "link"):
+            ln = be.link()
+            if ln.get("estop"):
+                return "emergency stop latched in the firmware"
+            if not ln["ok"]:
+                return be.last_error or f"no answer from the firmware for {ln['ack_age_s']} s"
+            return "ok"
         if be.healthy:
             return "ok"
         return be.last_error or "serial link down"
+
+    def _arm_link(self, ok):
+        """The firmware stopped answering, or came back. Lost: drop every queued
+        move; the firmware already holds after 500 ms without frames. Back: a
+        reopened port reset the Uno, which forgets a latched stop, so latch it again."""
+        if not ok:
+            self.engine.clear()
+            self.note("arm: no answer from the firmware; holding, no new moves")
+            return
+        if self.engine.estopped:
+            stop = getattr(self.backend, "estop", None)
+            self.engine.estop_acked = bool(stop and stop())
+        self.note("arm: the firmware answers again"
+                  + (", stop latched again" if self.engine.estopped else ""))
 
     def run(self, hz=None):
         """Repeat the current target forever, and play gestures.

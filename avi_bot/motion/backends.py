@@ -4,11 +4,34 @@ BUILD_SPEC 6.5. Every gesture runs through SimBackend before it is ever allowed
 near SerialBackend.
 """
 import logging
+import threading
 import time
 
 from . import poses
 
 log = logging.getLogger("avi.motion")
+
+HEARTBEAT_S = 0.5      # how often the host asks the firmware "?" while sending
+LINK_LOST_S = 1.5      # no status line this long: the link is down
+ACK_WAIT_S = 0.5       # how long E and R wait for "E ok" / "R ok"
+
+
+def parse_status(text):
+    """A firmware status line -> dict, or None.
+
+    v2: "S a0 a1 a2 a3 v2"; v3 adds "E0|E1 W0|W1" (stop latched, watchdog holding).
+    The angles are what it is outputting, not measured: the servos report nothing.
+    """
+    parts = (text or "").strip().split()
+    if len(parts) < 6 or parts[0] != "S":
+        return None
+    try:
+        angles = dict(zip(poses.JOINTS, [float(v) for v in parts[1:5]]))
+    except ValueError:
+        return None
+    flags = {p[0]: p[1:] == "1" for p in parts[6:] if len(p) == 2 and p[0] in "EW"}
+    return {"angles": angles, "version": parts[5],
+            "estop": flags.get("E"), "watchdog": flags.get("W")}
 
 
 class MotionBackend:
@@ -114,6 +137,24 @@ class SerialBackend(MotionBackend):
         # itself, which resets the Uno and moves the servos -- the exact
         # surprise that CLAUDE.md says must never happen without a go-ahead.
         self._was_opened = False
+        # What the firmware has told us (Milestone 2): read by a thread, so a
+        # 50 Hz sender never blocks on the port.
+        self._lock = threading.Lock()
+        self._acks = threading.Condition(self._lock)
+        # One writer at a time. Two threads writing at once (his stop's E over
+        # the 50 Hz P stream) broke a write with "Write timeout" on Windows; the
+        # port reopened, the Uno reset and forgot the stop (bench, 2026-11-09).
+        self._wlock = threading.Lock()
+        self.latched = False           # we asked for the stop and haven't cleared it
+        self._reader = None
+        self.status = None             # last parse_status() result
+        self.status_at = 0.0           # when it arrived
+        self.acked = {}                # "E"/"R" -> time of its "ok"
+        self.refused = 0               # "! estop" replies
+        self.sent_at = 0.0             # last P that went out
+        self._beat_at = 0.0
+        self.lost_since = None         # when the link went quiet, None if fine
+        self.on_link = None            # callback(ok: bool), set by the owner
         if open_now:
             self.open()
 
@@ -132,12 +173,80 @@ class SerialBackend(MotionBackend):
         self._was_opened = True
         self.healthy = True
         self.last_error = None
+        self.status_at = time.time()      # a fresh port gets a grace period
+        if self._reader is None or not self._reader.is_alive():
+            self._reader = threading.Thread(target=self._read_loop, name="serial-read",
+                                            daemon=True)
+            self._reader.start()
         return self
 
+    def _read_loop(self):
+        """Every line the firmware sends: status, acknowledgements, refusals."""
+        while self._was_opened:
+            ser = self.ser
+            if ser is None:
+                time.sleep(0.05)
+                continue
+            try:
+                raw = ser.readline()
+            except Exception:
+                time.sleep(0.05)
+                continue
+            if raw:
+                self._got(raw.decode("ascii", "replace").strip(), time.time())
+
+    def _got(self, text, now):
+        with self._acks:
+            st = parse_status(text)
+            if st is not None:
+                self.status, self.status_at = st, now
+            elif text in ("E ok", "R ok"):
+                self.acked[text[0]] = now
+            elif text == "! estop":
+                self.refused += 1
+            self._acks.notify_all()
+
+    def link(self, now=None):
+        """The link as the host knows it. "sent" is only that a frame went out;
+        "acked" is the firmware answering; nothing here is a measured position."""
+        now = time.time() if now is None else now
+        st = self.status or {}
+        age = (now - self.status_at) if self.status_at else None
+        return {"ok": bool(self.ser is not None and age is not None and age < LINK_LOST_S),
+                "ack_age_s": None if age is None else round(age, 2),
+                "sent_age_s": round(now - self.sent_at, 2) if self.sent_at else None,
+                "estop": st.get("estop"), "watchdog": st.get("watchdog"),
+                "version": st.get("version"), "output": st.get("angles"),
+                "verified": False, "reopens": self.reopens, "error": self.last_error}
+
+    def _check_link(self, now):
+        ok = self.link(now)["ok"]
+        if not ok and self.lost_since is None:
+            self.lost_since = now
+            log.error("serial link to the firmware lost (no status for %.1f s)", LINK_LOST_S)
+            if self.on_link:
+                self.on_link(False)
+        elif ok and self.lost_since is not None:
+            log.warning("serial link back after %.1f s", now - self.lost_since)
+            self.lost_since = None
+            if self.on_link:
+                self.on_link(True)
+
+    def _wait_ack(self, key, since, timeout=ACK_WAIT_S):
+        end = time.time() + timeout
+        with self._acks:
+            while self.acked.get(key, 0.0) < since:
+                left = end - time.time()
+                if left <= 0:
+                    return False
+                self._acks.wait(left)
+        return True
+
     def _write(self, line):
-        if self.ser is None:
-            raise RuntimeError("serial port is not open; call open() first")
-        self.ser.write((line + "\n").encode("ascii"))
+        with self._wlock:
+            if self.ser is None:
+                raise RuntimeError("serial port is not open; call open() first")
+            self.ser.write((line + "\n").encode("ascii"))
 
     def _reopen(self):
         """Try to get the port back, no more often than retry_s.
@@ -165,6 +274,11 @@ class SerialBackend(MotionBackend):
         self.reopens += 1
         self.healthy = True
         self.last_error = None
+        if self.latched:
+            # Reopening reset the Uno, and a reset forgets the stop: latch it again
+            # before anything else is sent.
+            if not self.estop():
+                self.last_error = "reopened, but the firmware did not acknowledge the stop"
         log.warning("serial port %s reopened (%d time(s) so far)",
                     self.port, self.reopens)
         return True
@@ -180,6 +294,12 @@ class SerialBackend(MotionBackend):
             return False
         try:
             self._write("P " + " ".join(f"{pose[j]:.1f}" for j in poses.JOINTS))
+            now = time.time()
+            self.sent_at = now
+            if now - self._beat_at >= HEARTBEAT_S:
+                self._beat_at = now
+                self._write("?")
+            self._check_link(now)
             self.healthy = True
             return True
         except Exception as exc:
@@ -217,6 +337,30 @@ class SerialBackend(MotionBackend):
     def resume(self):
         self._write("R")
 
+    def estop(self):
+        """The firmware's latched emergency stop. True once it answered "E ok"."""
+        t = time.time()
+        self.latched = True
+        try:
+            self._write("E")
+        except Exception as exc:
+            self.last_error = f"estop write failed: {exc}"
+            return False
+        return self._wait_ack("E", t)
+
+    def clear_estop(self):
+        """Clear the stop. Nothing moves until the next P. True once "R ok" came."""
+        t = time.time()
+        try:
+            self._write("R")
+        except Exception as exc:
+            self.last_error = f"resume write failed: {exc}"
+            return False
+        if self._wait_ack("R", t):
+            self.latched = False
+            return True
+        return False
+
     def read_state(self, attempts=4):
         """Ask the firmware where it is. Returns ({joint: deg}, version) or None.
 
@@ -224,6 +368,18 @@ class SerialBackend(MotionBackend):
         banner and any stray output share this port: taking the first line that
         comes back would hand the caller a comment and call it a position.
         """
+        if self._reader is not None and self._reader.is_alive():
+            # The reader owns the port: ask, and wait for a newer status line.
+            for _ in range(attempts):
+                t = time.time()
+                self._write("?")
+                end = t + 1.0
+                with self._acks:
+                    while self.status_at < t and time.time() < end:
+                        self._acks.wait(end - time.time())
+                    if self.status_at >= t and self.status:
+                        return dict(self.status["angles"]), self.status["version"]
+            return None
         for _ in range(attempts):
             try:
                 self.ser.reset_input_buffer()
@@ -234,17 +390,14 @@ class SerialBackend(MotionBackend):
                 raw = self.ser.readline()
                 if not raw:
                     break
-                parts = raw.decode("ascii", "replace").strip().split()
-                if len(parts) == 6 and parts[0] == "S":
-                    try:
-                        vals = [float(v) for v in parts[1:5]]
-                    except ValueError:
-                        continue
-                    return dict(zip(poses.JOINTS, vals)), parts[5]
+                st = parse_status(raw.decode("ascii", "replace"))
+                if st is not None:
+                    return dict(st["angles"]), st["version"]
             time.sleep(0.25)
         return None
 
     def close(self):
+        self._was_opened = False           # ends the reader
         if self.ser is not None:
             self.ser.close()
             self.ser = None

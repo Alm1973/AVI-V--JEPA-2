@@ -395,6 +395,8 @@ class MotionEngine:
 
         self.queue = []
         self.held_until = 0.0        # his stop: nothing starts until then
+        self.estopped = False         # the firmware's latched stop is on
+        self.estop_acked = None       # did the firmware answer "E ok"
         self.primary = None
         self._primary_t0 = 0.0
         self._fading = None          # (move, t0, fade_t0)
@@ -421,9 +423,19 @@ class MotionEngine:
         restarted mind can't start the arm again until he speaks or this runs out."""
         self.clear()
         self.held_until = time.time() + seconds
+        # And in the firmware, latched: it holds even if this process hangs, and
+        # ignores frames until it is cleared (Milestone 2, 2026-11-09).
+        stop = getattr(self.backend, "estop", None)
+        if stop is not None:
+            self.estopped = True
+            self.estop_acked = bool(stop())
 
     def release(self):
         self.held_until = 0.0
+        if self.estopped:
+            clear = getattr(self.backend, "clear_estop", None)
+            if clear is None or clear():
+                self.estopped = False
 
     def held(self):
         return time.time() < self.held_until

@@ -5,8 +5,17 @@
 //                   The firmware eases toward them under its own speed cap.
 //   H               go home slowly.
 //   ?               reply "S a0 a1 a2 a3 v2" with the angles it is holding now.
-//   E               hold position and ignore P until R.
-//   R               resume.
+//   E               EMERGENCY STOP, latched: hold where it is now, drop any
+//                   pending target, ignore P, H and C until R. Replies "E ok".
+//   R               clear the stop. Nothing moves until a fresh P arrives, so a
+//                   resume can never jump to an old target. Replies "R ok".
+//
+// Acknowledgements (v3, Milestone 2, 2026-11-09):
+//   ?  -> "S a0 a1 a2 a3 v3 E<0|1> W<0|1>"   E: stop latched, W: the watchdog
+//         is holding (no P for 500 ms). The host sends ? as a heartbeat; no
+//         answer means the link is down. Angles are what it is OUTPUTTING,
+//         not measured positions: the servos report nothing back.
+//   H or C during a stop -> "! estop" and nothing moves.
 //
 // Safety, all enforced here and NOT trusted to the host:
 //   - every channel clamped to its bench-calibrated min/max
@@ -86,7 +95,7 @@ static uint32_t   calibUntil = 0;       // C grants a short calibration window
 static float      current[NJ];          // degrees we are actually outputting
 static float      target[NJ];           // degrees we are easing toward
 static bool       haveTarget = false;   // nothing is written before the first P
-static bool       holding    = false;   // E / R
+static bool       holding    = false;   // E / R: the latched emergency stop
 static bool       homing     = false;   // H uses the slower cap
 static StartMode  startMode  = MODE_UNKNOWN;
 static uint32_t   lastCmdMs  = 0;
@@ -245,6 +254,7 @@ static void setup_start_pose() {
 
 // --- commands ---------------------------------------------------------------
 static void handleP(char *args) {
+  if (holding) return;                   // stopped: P is ignored until R
   float v[NJ];
   uint8_t n = 0;
   char *tok = strtok(args, " \t");
@@ -267,10 +277,11 @@ static void handleLine() {
   switch (line[0]) {
     case 'P': handleP(line + 1); break;
     case 'H':
+      // v2 cleared the stop here, so "go home" undid an emergency stop.
+      if (holding) { Serial.println(F("! estop")); break; }
       for (uint8_t j = 0; j < NJ; j++) target[j] = 90.0f;
       haveTarget = true;
       homing = true;
-      holding = false;
       lastCmdMs = millis();
       break;
     case 'C': {
@@ -280,6 +291,7 @@ static void handleLine() {
       // limits, still at the slow homing rate, and the permission expires on
       // its own after CALIB_WINDOW_MS so a dropped connection cannot leave the
       // interlock open.
+      if (holding) { Serial.println(F("! estop")); break; }
       char *tok = strtok(line + 1, " \t");
       if (!tok) break;
       int ch = atoi(tok);
@@ -307,15 +319,32 @@ static void handleLine() {
       }
       break;
     }
-    case 'E': holding = true; break;
-    case 'R': holding = false; lastCmdMs = millis(); break;
+    case 'E':
+      // Latched. Hold exactly where the output is now and forget where it
+      // was going, so clearing the stop can't resume a half-finished move.
+      holding = true;
+      homing = false;
+      calibUntil = 0;
+      for (uint8_t j = 0; j < NJ; j++) target[j] = current[j];
+      Serial.println(F("E ok"));
+      break;
+    case 'R':
+      holding = false;
+      haveTarget = false;                // nothing moves until a fresh P
+      for (uint8_t j = 0; j < NJ; j++) target[j] = current[j];
+      lastCmdMs = millis();
+      Serial.println(F("R ok"));
+      break;
     case '?':
       Serial.print('S');
       for (uint8_t j = 0; j < NJ; j++) {
         Serial.print(' ');
         Serial.print(current[j], 1);
       }
-      Serial.println(F(" v2"));
+      Serial.print(F(" v3 E"));
+      Serial.print(holding ? 1 : 0);
+      Serial.print(F(" W"));
+      Serial.println((haveTarget && millis() - lastCmdMs > WATCHDOG_MS) ? 1 : 0);
       break;
     case 'M':                            // not in the spec; bench diagnostic
       Serial.print(F("M mode="));
