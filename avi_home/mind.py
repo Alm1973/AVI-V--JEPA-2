@@ -23,6 +23,7 @@ import attention as attention_mod                     # noqa: E402
 import outcomes as outcomes_mod                       # noqa: E402
 import plans as plans_mod                             # noqa: E402
 import recall as recall_mod                           # noqa: E402
+import runtime as runtime_mod                         # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
 import brief as brief_mod                             # noqa: E402
 import deferred as deferred_mod                       # noqa: E402
@@ -150,6 +151,8 @@ class Mind:
         self.plans = plans_mod.Plans(memory, clock=clock)
         self.attention = attention_mod.Attention(memory, clock=clock)
         self.deferred = deferred_mod.Deferred(memory, clock=clock)
+        self.runtime = runtime_mod.Runtime(memory, clock=clock)
+        self.status = None                # its runtime state, set each tick
         self.seated_since = None          # his face at the desk, without a break, since
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
         self.tools = tools_mod.Tools(body, memory, self.skills, self.connectors,
@@ -500,9 +503,28 @@ class Mind:
                 + (f" ({counts[r['what']]} times)" if counts[r["what"]] > 1 else "")
                 for r in out]
 
+    def working(self):
+        """Work of its own that is going, in a few words, or None."""
+        jobs = self.jobs.words()
+        return ("jobs running: " + "; ".join(jobs))[:120] if jobs else None
+
+    def assess(self, now, body_ok=True):
+        """Its runtime state for this tick: idle, active, conversation, degraded, paused."""
+        self.status = self.runtime.assess(
+            self.state, self.attention.interaction(self.state, self.pending, now),
+            working=self.working(), body_ok=body_ok,
+            models_out_s=max(0.0, self.not_before - now), now=now)
+        return self.status
+
     def wants_to_think(self):
         now = self.clock()
         if now < self.not_before:
+            return None
+        if self.status and self.status["state"] == "paused":
+            # He pressed stop, or paused it. Only his words and what's urgent get a
+            # thought; the rest stays pending, and its check-in waits, until it lifts.
+            if any(e["kind"] == "reply" or self.attention.urgent(e, now) for e in self.pending):
+                return ", ".join(sorted({e["kind"] for e in self.pending}))
             return None
         if self.pending:
             if self.attention.hold(self.pending, now):
@@ -532,11 +554,15 @@ class Mind:
         try:
             self.state = self.body.state()
         except BodyError:
+            self.assess(now, body_ok=False)
             return "body"
         self.outcomes.expire(here=bool(self.state.get("here")))
+        paused = not self.runtime.may("event", self.assess(now))[0]
         self.notice_his_day(now)
-        self.good_moment(now)
-        for p in self.plans.take_due(now):
+        if not paused:
+            self.good_moment(now)
+        # While paused a plan stays on its list, where a restart can't lose it.
+        for p in ([] if paused else self.plans.take_due(now)):
             self.pending.append({"kind": "plan_due", "ts": now,
                                  "detail": {"id": p["id"], "plan": p["text"]}})
         if (reflect_mod.due(self.memory, now)
@@ -589,7 +615,8 @@ class Mind:
             # What it's on, what he's doing, what speaking up would cost, what it has
             # already said. Facts for its judgement; nothing here is a limit.
             lines.append(attention_mod.Attention.words(
-                self.attention.picture(self.state, self.pending, now), outcomes_mod.PLAIN))
+                self.attention.picture(self.state, self.pending, now), outcomes_mod.PLAIN)
+                + "\n" + runtime_mod.Runtime.words(self.status or self.assess(now), now))
         did = self.memory.actions(since=now - RECALL_S)
         if did:
             lines.append("What you did lately, and how he reacted:\n" + "\n".join(

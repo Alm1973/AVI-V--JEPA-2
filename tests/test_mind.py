@@ -25,6 +25,7 @@ try:
     import email_tool
     import mind as mind_mod
     import outcomes
+    import runtime as runtime_mod
     import state as state_mod
     import tools as tools_mod
     from connectors import Connectors, ConnectorError
