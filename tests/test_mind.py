@@ -21,6 +21,7 @@ sys.path.insert(0, str(HOME))
 try:
     import numpy as np
     import attention as attention_mod
+    import deferred as deferred_mod
     import email_tool
     import mind as mind_mod
     import outcomes

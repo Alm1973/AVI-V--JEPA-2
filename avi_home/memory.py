@@ -47,6 +47,11 @@ MIGRATIONS = {
         "old TEXT, new TEXT, why TEXT, by TEXT)",
         "CREATE TABLE IF NOT EXISTS history (ts REAL NOT NULL, day TEXT NOT NULL, text TEXT NOT NULL)",
         "CREATE INDEX IF NOT EXISTS history_day ON history(day)"]),
+    3: ("what V found that can wait for a good moment", [
+        "CREATE TABLE IF NOT EXISTS deferred (id INTEGER PRIMARY KEY, ts REAL NOT NULL, "
+        "text TEXT NOT NULL, source TEXT, importance REAL NOT NULL, state TEXT NOT NULL, "
+        "offered INTEGER NOT NULL DEFAULT 0, offered_at REAL, closed_at REAL, outcome TEXT)",
+        "CREATE INDEX IF NOT EXISTS deferred_state ON deferred(state)"]),
 }
 SCHEMA_VERSION = max(MIGRATIONS) + 1
 KEEP_PRE_COPIES = 2

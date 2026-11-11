@@ -25,6 +25,7 @@ import plans as plans_mod                             # noqa: E402
 import recall as recall_mod                           # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
 import brief as brief_mod                             # noqa: E402
+import deferred as deferred_mod                       # noqa: E402
 import google_tool                                    # noqa: E402
 import identity as identity_mod                       # noqa: E402
 import state as state_mod                             # noqa: E402
@@ -86,10 +87,13 @@ PROMISE = re.compile(
     r"\b(?:later|tomorrow|tonight|in the morning|this (?:afternoon|evening)|next \w+|"
     r"when (?:you|he|it|i)|after|before|once|as soon as|in (?:a|an|\d+) (?:minute|min|hour|day)s?|"
     r"at \d|by \d)\b", re.I)
+TALK_ATTENTION = 260        # chars of attention lines a reply may carry; they displace one belief
+SAVED_SHOWN = 5             # deferred discoveries listed in its own time
+NO_SKIP = ("good_moment", "task_step")   # wakes it made for itself on purpose: the copy can't skip them
 RESUME_S = 300.0            # after a restart, his unanswered words this fresh are answered
 PROMISE_CHECK_MIN = 20.0    # a promise with nothing saved behind it comes back this soon
 KEEPS = ("plan", "set_alarm", "set_goal", "start_job")   # tools that make a promise real
-CARRY_QUIET = ("say", "ask", "wait", "set_goal", "plan", "remember", "lesson")   # shown elsewhere
+CARRY_QUIET = ("say", "ask", "wait", "set_goal", "plan", "remember", "lesson", "defer")   # shown elsewhere
 # prompt.md marks the parts that are only for its own time between these lines.
 OWN_TIME = re.compile(r"^<!--quiet-->\n.*?^<!--/quiet-->\n", re.S | re.M)
 MARKS = re.compile(r"^<!--/?quiet-->\n", re.M)
@@ -145,6 +149,7 @@ class Mind:
         self.alarms = alarms_mod.Alarms(self.home, memory, clock=clock)
         self.plans = plans_mod.Plans(memory, clock=clock)
         self.attention = attention_mod.Attention(memory, clock=clock)
+        self.deferred = deferred_mod.Deferred(memory, clock=clock)
         self.seated_since = None          # his face at the desk, without a break, since
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
         self.tools = tools_mod.Tools(body, memory, self.skills, self.connectors,
@@ -449,9 +454,26 @@ class Mind:
         to_tell = [f"[{r['id']}] {r['text']}" for r in self.plans.for_his_desk()]
         first = self.memory.get("sat_day") != today
         self.memory.put("sat_day", today)
-        if to_tell or first:
+        saved = self.deferred.offerable(now)          # discoveries kept for a moment like this
+        if to_tell or first or saved:
             self.pending.append({"kind": "sat_down", "ts": now, "detail": dict(
-                {"to_tell": to_tell} if to_tell else {}, **({"first_today": True} if first else {}))})
+                {"to_tell": to_tell} if to_tell else {}, **({"first_today": True} if first else {}),
+                **({"saved": saved} if saved else {}))})
+
+    def good_moment(self, now):
+        """A conversation has wound down, he's still there, and something is saved for a
+        moment like this: one thought, once per conversation, to look at it. Whether
+        to say any of it stays V's call. No model call when nothing is saved."""
+        if self.pending or not self.deferred.offerable(now):
+            return
+        turns = self.memory.conversation(now, CONVO_GAP_S)
+        if not turns or self.memory.get("break_for") == turns[0]["ts"]:
+            return
+        why = self.attention.natural_break(self.state, self.pending, now)
+        if not why or "wound down" not in why:
+            return
+        self.memory.put("break_for", turns[0]["ts"])
+        self.pending.append({"kind": "good_moment", "ts": now, "detail": {"why": why}})
 
     def note_trouble(self, name, args, out):
         """What went wrong for it, so it can see a pattern and offer to have it fixed."""
@@ -513,6 +535,7 @@ class Mind:
             return "body"
         self.outcomes.expire(here=bool(self.state.get("here")))
         self.notice_his_day(now)
+        self.good_moment(now)
         for p in self.plans.take_due(now):
             self.pending.append({"kind": "plan_due", "ts": now,
                                  "detail": {"id": p["id"], "plan": p["text"]}})
@@ -528,7 +551,7 @@ class Mind:
         if trigger is None:
             return None
         features = state_mod.features(self.state, self.memory_view())
-        strong = any(e["kind"] in STRONG for e in self.pending)
+        strong = any(e["kind"] in STRONG + NO_SKIP for e in self.pending)
         # Its own check-ins are where it works on its goals and builds skills, so the
         # copy, which learns that most moments need nothing, never skips those.
         if (not strong and trigger != "your check-in"
@@ -586,6 +609,8 @@ class Mind:
         jobs = self.jobs.words()
         if jobs:
             lines.append("Jobs you have running: " + "; ".join(jobs))
+        extra = self._saved_words(now, talking)
+        lines += extra
         plans = self.plans.words(limit=3 if talking else None)
         if plans:
             lines.append("Plans you made (`plan` done: id when done):\n" + "\n".join(
@@ -630,7 +655,8 @@ class Mind:
             lines.append("Lessons you wrote:\n" + "\n".join("- " + cut(s) for s in lessons))
         beliefs = recall_mod.rank(
             self.memory.beliefs(limit=1000), lambda b: f"{b['key'].replace('_', ' ')} {b['value']}",
-            about, newest, limit=TALK_BELIEFS if talking else 12, keep_recent=1 if talking else 2,
+            about, newest, limit=TALK_BELIEFS - bool(extra) if talking else 12,
+            keep_recent=1 if talking else 2,
             updated_of=lambda b: b["updated"], now=now)
         if beliefs:
             lines.append(
@@ -685,6 +711,31 @@ class Mind:
         lines.append("Decide what to do, with your tools. All of this is for you: he can't "
                      "see it, and none of it is a question.")
         return "\n\n".join(lines)
+
+    def _saved_words(self, now, talking):
+        """What it kept for a good moment (Phase 3). In its own time: the list. At a
+        natural break: the top ones, marked as offered. Mid-reply only at a break, one
+        line, inside TALK_ATTENTION."""
+        why = self.attention.natural_break(self.state, self.pending, now)
+        if talking:
+            rows = self.deferred.offer(1, now) if why else []
+            return [("Saved for a good moment, and " + why + " (say it if it still fits): "
+                     + deferred_mod.Deferred.words(rows, now, line=TALK_LINE - 40)[0])[:TALK_ATTENTION]
+                    ] if rows else []
+        rows = self.deferred.offer(3, now) if why else []
+        rest = [r for r in self.deferred.waiting(now) if all(r["id"] != o["id"] for o in rows)]
+        out = []
+        if rows:
+            out.append(f"Saved for a good moment, and now may be one ({why}). Tell him one if it "
+                       "still matters; `defer` done: id once told or not worth it:\n" + "\n".join(
+                           "- " + w for w in deferred_mod.Deferred.words(rows, now)))
+        if rest:
+            more = len(rest) - SAVED_SHOWN
+            out.append(("Also saved" if rows else "Saved for a good moment") + f" ({len(rest)}; "
+                       "you're shown them again at a natural break):\n" + "\n".join(
+                           "- " + w for w in deferred_mod.Deferred.words(rest, now, SAVED_SHOWN))
+                       + (f"\n- and {more} more" if more > 0 else ""))
+        return out
 
     def people_in_view(self):
         """Whose faces it sees now, and what it has remembered about each, keyed by
@@ -1089,6 +1140,9 @@ class Mind:
         self.memory.thought(trigger, steps, ended)
         self.carry(found)
         self.keep_promise(spoken, kept)
+        told = self.deferred.note_spoken(spoken)
+        if told:
+            self.log(f"told him what was saved: {told}")
 
     def introduce(self, events, said):
         """Make sure anyone new hears who it is (he asked, 2026-11-03: "make sure you
