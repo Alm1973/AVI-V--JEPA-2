@@ -13,13 +13,14 @@ HOME = Path(__file__).resolve().parents[1] / "avi_home"
 # V's home is its own little world of top-level modules, and one of them is
 # called memory, like assistant/memory.py. Imported in isolation, so neither
 # shadows the other for the rest of the test run.
-_OURS = ("mind", "alarms", "plans", "outcomes", "state", "tools", "connectors", "memory", "skills",
+_OURS = ("mind", "attention", "deferred", "runtime", "tasks", "alarms", "plans", "outcomes", "state", "tools", "connectors", "memory", "skills",
          "body", "email_tool", "learn", "learn.copy_model", "learn.curiosity", "learn.gestures",
          "learn.helps", "learn.identity", "learn.reflect", "learn.routine")
 _saved = {k: sys.modules.pop(k) for k in _OURS if k in sys.modules}
 sys.path.insert(0, str(HOME))
 try:
     import numpy as np
+    import attention as attention_mod
     import email_tool
     import mind as mind_mod
     import outcomes
@@ -1743,7 +1744,8 @@ class DecisionCopy(Base):
         self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
                                      "detail": {"text": "yes"}})
         self.assertEqual(m.tick(), "thought")
-        self.body.events_out.append({"seq": 2, "ts": BASE, "kind": "arrived", "detail": {}})
+        self.now[0] = BASE + 60          # past the lull: mid-exchange it would wait (Phase 3)
+        self.body.events_out.append({"seq": 2, "ts": BASE + 60, "kind": "arrived", "detail": {}})
         self.assertEqual(m.tick(), "skipped")
 
 

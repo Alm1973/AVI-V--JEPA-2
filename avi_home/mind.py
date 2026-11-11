@@ -19,6 +19,7 @@ HOME = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOME))
 
 import alarms as alarms_mod                           # noqa: E402
+import attention as attention_mod                     # noqa: E402
 import outcomes as outcomes_mod                       # noqa: E402
 import plans as plans_mod                             # noqa: E402
 import recall as recall_mod                           # noqa: E402
@@ -143,6 +144,7 @@ class Mind:
                                   clock=clock)
         self.alarms = alarms_mod.Alarms(self.home, memory, clock=clock)
         self.plans = plans_mod.Plans(memory, clock=clock)
+        self.attention = attention_mod.Attention(memory, clock=clock)
         self.seated_since = None          # his face at the desk, without a break, since
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
         self.tools = tools_mod.Tools(body, memory, self.skills, self.connectors,
@@ -481,6 +483,10 @@ class Mind:
         if now < self.not_before:
             return None
         if self.pending:
+            if self.attention.hold(self.pending, now):
+                # He's mid-exchange with it and none of this is urgent: it waits for
+                # his next line or the lull, rather than a thought cutting across him.
+                return None
             return ", ".join(sorted({e["kind"] for e in self.pending}))
         if now >= self.next_think:
             return "your check-in"
@@ -545,15 +551,22 @@ class Mind:
             lines.append(people)
         words = [e for e in self.pending if e["kind"] == "reply"]
         others = [e for e in self.pending if e["kind"] != "reply"]
+        now = self.clock()
         if others:
-            now = self.clock()
+            # The most pressing ones when there are more than fit, still in the order
+            # they happened (Phase 3: it used to be simply the newest).
+            top = self.attention.rank(others, now)[:TALK_EVENTS if talking else 12]
+            shown = [e for e in others if any(e is t for t, _ in top)]
             lines.append("What just happened: " + "; ".join(
                 f"{e['kind']} ({state_mod._ago(now, e.get('ts') or now)}) "
                 f"{json.dumps(e.get('detail') or {})}"
-                for e in others[-(TALK_EVENTS if talking else 12):]))
+                for e in shown))
         if not talking:
             lines.append("These don't wake you: " + ", ".join(sorted(self.ignore)) + ".")
-        now = self.clock()
+            # What it's on, what he's doing, what speaking up would cost, what it has
+            # already said. Facts for its judgement; nothing here is a limit.
+            lines.append(attention_mod.Attention.words(
+                self.attention.picture(self.state, self.pending, now), outcomes_mod.PLAIN))
         did = self.memory.actions(since=now - RECALL_S)
         if did:
             lines.append("What you did lately, and how he reacted:\n" + "\n".join(
@@ -905,8 +918,19 @@ class Mind:
                 m["content"] = "(older output dropped)"
         return messages
 
+    def refocus(self, events, now):
+        """What its attention is on now, kept across restarts: the conversation while
+        there is one, else what it was on before."""
+        if any(e["kind"] == "reply" for e in events):
+            return self.attention.set_focus("conversation", "talking with him")
+        cur = self.attention.focus()
+        if cur["kind"] == "conversation" and not self.memory.conversation(now, CONVO_GAP_S):
+            return self.attention.set_focus("own", "your own time")
+        return cur
+
     def think(self, trigger, features):
         hurry = self.talking()                                    # he's waiting
+        self.refocus(self.pending, self.clock())
         messages = [{"role": "system", "content": self.system(hurry)},
                     {"role": "user", "content": self.context(trigger, features)}]
         woke_for, self.pending = self.pending, []
