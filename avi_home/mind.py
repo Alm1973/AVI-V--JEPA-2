@@ -49,6 +49,11 @@ BACKOFF_S = 120.0           # the models are unreachable
 QUIET_EVENTS = ("looked_at_avi", "yawn", "eyes_opened", "avi_said", "command",
                 "room_brighter", "room_darker",
                 "woke_me", "learned_decoy", "mind_note")
+# Its own line finishing. It's kept as a turn of the conversation and is never by itself
+# a reason to think: a saved `ignore` list from before avi_said existed left the dev
+# mind spending a model call on its own echo after every reply (seen live, 2026-11-11).
+# avi_unsaid, a line that did not play, still wakes it.
+NEVER_WAKE = ("avi_said",)
 # His own words and his off switch. No `wait` can drop these: it's how he reaches it.
 # new_person: he asked that it always meet anyone new in his room (2026-11-03).
 ALWAYS_WAKE = ("reply", "stopped", "code_done", "new_person", "plan_due", "sat_down", "new_day")   # code_done: Claude finished his change
@@ -179,6 +184,16 @@ class Mind:
         # happen for reasons of their own, and each thought is out of a small budget.
         self.next_think = memory.get("next_think", clock())
         self.ignore = set(memory.get("ignore", list(QUIET_EVENTS)))
+        # A quiet default added after this memory was made is applied once. A saved list
+        # never used to pick new ones up, and what V itself chose to `notice` since is
+        # left alone. A memory from before this was tracked starts from today's defaults.
+        known = memory.get("quiet_known")
+        if known is None:
+            memory.put("quiet_known", sorted(QUIET_EVENTS))
+        elif set(QUIET_EVENTS) - set(known):
+            self.ignore |= set(QUIET_EVENTS) - set(known)
+            memory.put("ignore", sorted(self.ignore))
+            memory.put("quiet_known", sorted(QUIET_EVENTS))
         self.pending = self.unanswered()  # events that should wake it
         self.heard = []                   # his latest words
         self.not_before = 0.0             # the models are down until then
@@ -199,7 +214,7 @@ class Mind:
         self.memory.put("next_think", self.next_think)
         self.waited = True
         if ignore or notice:
-            self.ignore = (self.ignore | set(ignore or ())) - set(notice or ())
+            self.ignore = (self.ignore | set(ignore or ())) - (set(notice or ()) - set(NEVER_WAKE))
             self.memory.put("ignore", sorted(self.ignore))
 
     # --- reading the world ------------------------------------------------
@@ -213,6 +228,8 @@ class Mind:
             if ev["kind"] in ("reply", "command"):
                 self.heard = (self.heard + [str((ev.get("detail") or {}).get("text") or "")])[-3:]
             self.record_turn(ev)
+            if ev["kind"] in NEVER_WAKE:
+                continue
             if self.seen_bus and (ev["kind"] in ALWAYS_WAKE or ev["kind"] not in self.ignore):
                 self.pending.append(ev)
         self.seen_bus = True
