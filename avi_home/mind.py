@@ -26,6 +26,7 @@ import recall as recall_mod                           # noqa: E402
 import runtime as runtime_mod                         # noqa: E402
 import single as single_mod                           # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
+import observed as observed_mod                       # noqa: E402
 import brief as brief_mod                             # noqa: E402
 import deferred as deferred_mod                       # noqa: E402
 import google_tool                                    # noqa: E402
@@ -141,6 +142,14 @@ WAKE_TALK = re.compile(r"\b(alarm|wake|morning|tomorrow|sleep|bed ?time|get up)\
 ASKS_ABOUT_IT = re.compile(r"\b(you (good|ok|okay|alright|all right)|what'?s wrong|what happened|"
                            r"anything (to share|you want|wrong)|how are you|are you (ok|okay|good)|"
                            r"everything (ok|okay|good|alright|fine)|what'?s up with you|problem)", re.I)
+# He asks what it saw or what changed: only then is a reply shown its record of changes.
+ASKS_SEEN = re.compile(
+    r"\b(what (did|do|have|can) you (see|seen|notice|noticed)|(did|have) you (see|seen|notice|noticed)|"
+    r"what('?s| is| has)? ?(changed|moved|different)|(anything|something|someone|anyone) "
+    r"(change|changed|move|moved|different|come|came)|while i was (gone|away|out)|"
+    r"where('?s| is| did| are) (my|the))\b", re.I)
+SEEN_TALK = 3               # changes shown in a reply when he asks
+SEEN_OWN = 6                # and in its own time
 TROUBLE_S = 6 * 3600.0      # how far back it's shown what went wrong for it
 TROUBLE = re.compile(r"^(failed|it failed|error)|\berror\b|\"(found|looked|ok)\": false|"
                      r"couldn'?t|can'?t recognise|traceback|timed out", re.I)
@@ -166,6 +175,7 @@ class Mind:
         self.deferred = deferred_mod.Deferred(memory, clock=clock)
         self.runtime = runtime_mod.Runtime(memory, clock=clock)
         self.tasks = tasks_mod.Tasks(memory, clock=clock)
+        self.observed = observed_mod.Observed(memory, clock=clock)
         self.task_saved = set()           # tasks this thought saved a checkpoint for
         self.status = None                # its runtime state, set each tick
         self.seated_since = None          # his face at the desk, without a break, since
@@ -222,7 +232,14 @@ class Mind:
     def read_events(self):
         got = self.body.events(self.after)
         for ev in got["events"]:
+            if ev["kind"] == "scene":
+                # One look by its detector (Phase 4). It goes into the record of what
+                # it has observed, where a change is believed only once it has been
+                # seen again. It is not something to think about, and is not kept twice.
+                self.observed.scene(ev.get("detail"), self.clock())
+                continue
             self.memory.event(ev)
+            self.observed.event(ev)
             self.outcomes.on_event(ev)
             if ev["kind"] == "stopped":
                 self.jobs.stop(why="he stopped me")     # his off switch ends them too
@@ -688,6 +705,10 @@ class Mind:
             lines.append("Jobs you have running: " + "; ".join(jobs))
         extra = self._task_words(now, talking) + self._saved_words(now, talking)
         lines += extra
+        seen = self._seen_words(now, talking, words, room=TALK_BELIEFS - 1 - len(extra))
+        lines += seen
+        # Mid-reply, each change shown is in place of one belief: the size of a reply.
+        extra = extra + [None] * (seen[0].count("\n- ") if talking and seen else 0)
         plans = self.plans.words(limit=3 if talking else None)
         if plans:
             lines.append("Plans you made (`plan` done: id when done):\n" + "\n".join(
@@ -817,6 +838,33 @@ class Mind:
             out.append("Tasks that stopped themselves (`task` resume: id with a higher max_steps "
                        "to go on, or tell him where it stands):\n" + "\n".join(
                            "- " + tasks_mod.Tasks.line(t) for t in ended[-3:]))
+        return out
+
+    def _seen_words(self, now, talking, words, room=SEEN_TALK):
+        """What it has seen change, from its own record (Phase 4): each line says how
+        it is known. In its own time, with what it believes is in view. Mid-reply only
+        when he asks what it saw or what changed, and then only as many as there are
+        belief lines left to give up (`room`): each is shown in place of one."""
+        if talking and not any(ASKS_SEEN.search((e.get("detail") or {}).get("text") or "")
+                               for e in words):
+            return []
+        changes = self.observed.words(
+            now, limit=max(1, min(SEEN_TALK, room)) if talking else SEEN_OWN)
+        out = []
+        if changes and talking:
+            out.append("What you've seen change (\"maybe\" = one look, say it as a maybe):\n"
+                       + "\n".join("- " + c[:TALK_LINE] for c in changes))
+        elif changes:
+            out.append("What you've seen change (\"maybe\" = one look, not confirmed: say it "
+                       "as a maybe, or look again with `robot` observe; the rest were seen more than once):\n"
+                       + "\n".join("- " + c for c in changes))
+        elif talking:
+            out.append("You've seen nothing change lately. Don't make one up.")
+        if not talking:
+            there = self.observed.believed(now)
+            if there:
+                out.append("What you believe is in view, from repeated looks and not a live "
+                           "picture: " + "; ".join(there) + ".")
         return out
 
     def _saved_words(self, now, talking):

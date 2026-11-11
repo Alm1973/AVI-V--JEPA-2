@@ -62,6 +62,7 @@ from avi_bot.perception import parallax                           # noqa: E402
 from avi_bot.perception import depth as depth_mod                 # noqa: E402
 from avi_bot.perception import desk_changes as desk_mod           # noqa: E402
 from avi_bot.perception import camera_health as camera_health_mod  # noqa: E402
+from avi_bot.perception import scene as scene_mod                 # noqa: E402
 from avi_bot.perception import habits as habits_mod               # noqa: E402
 from avi_bot.perception import verify as verify_mod               # noqa: E402
 from avi_bot.perception import dome as dome_mod                   # noqa: E402
@@ -877,6 +878,47 @@ class Arm:
             except Exception as exc:
                 self.note(f"camera watch (continuing): {exc!r}")
 
+    def scene_look(self):
+        """One look by the detector, put on the bus for the mind's record of what it
+        has observed (avi_home/observed.py), where it counts as ONE look. It moves
+        nothing and keeps no picture: labels, places in the picture, and when the
+        picture was taken."""
+        latest = self.latest
+        view, _ = self.view_now()
+        ok, why = scene_mod.may_glance(self.sight(), view, self.scanning)
+        if latest is None or not ok:
+            return {"ok": False, "error": why or "no camera"}
+        got = steady_detections(self, latest)
+        taken = getattr(latest, "at", None) or time.time()
+        if got is None:
+            return {"ok": False, "error": "no new picture"}
+        if self.view_now()[0] != view:
+            return {"ok": False, "error": "the camera moved during the look"}
+        kept, w, h, looks = got
+        scene = scene_mod.pack(kept, w, h, taken, view, float(looks[-1].mean()), len(looks))
+        self.bus.publish("scene", scene)
+        return {"ok": True, "data": scene}
+
+    def glance_loop(self, deadline):
+        """A look every so often while it holds still (V_GLANCE_S; 0 = off), so that a
+        change can be seen twice before V believes it. No model in the cloud is
+        called: the mind files these without a thought."""
+        period = scene_mod.period(os.environ)
+        if not period:
+            self.note("glances: off (V_GLANCE_S=0)")
+            return
+        said = None
+        while not self.stop.is_set() and time.time() < deadline:
+            self.stop.wait(period)
+            try:
+                out = self.scene_look()
+                why = out.get("error")
+            except Exception as exc:
+                why = repr(exc)
+            if why != said:              # said when it changes, not every time
+                self.note("glances: " + (f"skipped ({why})" if why else "looking"))
+                said = why
+
     def body_state(self):
         """Right now, as the mind may know it: words and numbers, no pictures."""
         now = time.time()
@@ -1416,6 +1458,8 @@ class Arm:
         return bad is None
 
     def body_tool(self, name, args):
+        if name == "observe":            # a look moves nothing, so his stop doesn't bar it
+            return self.scene_look()
         host = getattr(self, "brain_host", None)
         if host is None:
             return {"error": "no brain yet"}
@@ -1493,6 +1537,10 @@ class Arm:
                     set(poses.POSES) | set(load_taught() or {}))
             out.append({"name": f["name"], "description": f.get("description"),
                         "parameters": params})
+        out.append({"name": "observe", "description":
+                    "One look with your detector: what is in view and where. Moves nothing. "
+                    "A change needs two separate looks before you believe it.",
+                    "parameters": {"type": "object", "properties": {}}})
         out.append({"name": "scan_room", "description":
                     "Build your 3D model of the room again now: you turn through the whole "
                     "room and learn where everything is. A few minutes, quietly. It also "
@@ -7448,6 +7496,8 @@ def main():
     arm.latest = latest
     threading.Thread(target=arm.sight_loop, args=(deadline,),
                      name="sight", daemon=True).start()
+    threading.Thread(target=arm.glance_loop, args=(deadline,),
+                     name="glance", daemon=True).start()
     brain = arm.make_brain_host(latest)
     threading.Thread(target=brain.loop, args=(deadline,),
                      name="brain", daemon=True).start()

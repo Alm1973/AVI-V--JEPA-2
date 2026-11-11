@@ -525,7 +525,14 @@ class Tools:
         return "\n".join(lines)
 
     def t_look(self, question):
-        return json.dumps(self.body.look(question))
+        out = self.body.look(question)
+        seen = getattr(self.mind, "observed", None)
+        if seen is not None and isinstance(out, dict) and out.get("answer"):
+            # Kept as a description: one frame, by the least sure of its senses. It
+            # never becomes a belief by itself, and the answer says what it is.
+            seen.described(question, out["answer"], out.get("at"))
+            out = dict(out, basis="one picture, one look: 'it looks like', not 'it is'")
+        return json.dumps(out)
 
     # --- memory --------------------------------------------------------------
     def t_remember(self, key, value, confidence=0.6, evidence=""):
