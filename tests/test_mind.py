@@ -1469,6 +1469,7 @@ class WhenTheModelsAreOut(Base):
     def test_with_no_word_from_the_body_he_waits_less_than_the_idle_mind(self):
         error = {"error": "provider", "why": "429"}
         self.assertEqual(self.run_with(error, True)[1], [mind_mod.HURRY_S] * 2)
+        self.setUp()      # a fresh memory: on the same one, a new mind picks up his unanswered words
         self.assertEqual(self.run_with(error, False)[1], [mind_mod.RETRY_S] * 2)
 
     def test_it_does_not_hold_a_thought_for_a_model_that_is_hours_off(self):

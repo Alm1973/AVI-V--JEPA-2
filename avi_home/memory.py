@@ -198,6 +198,12 @@ class Memory:
                          "ORDER BY ts, id", (last[0][1], now))
         return [{"ts": ts, "who": who, "text": text, "via": via} for ts, who, text, via in rows]
 
+    def turns(self, limit=2000):
+        """The newest `limit` lines of every conversation, newest first."""
+        rows = self._all("SELECT ts, convo, who, text FROM turns ORDER BY ts DESC, id DESC LIMIT ?",
+                         (int(limit),))
+        return [{"ts": ts, "convo": c, "who": who, "text": text} for ts, c, who, text in rows]
+
     # --- events -----------------------------------------------------------
     def event(self, ev):
         self._exec("INSERT INTO events VALUES (?,?,?,?)",

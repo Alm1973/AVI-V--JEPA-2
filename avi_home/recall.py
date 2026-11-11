@@ -29,12 +29,13 @@ def tokens(text):
     return [stem(w) for w in WORD.findall((text or "").lower()) if w not in STOP and len(w) > 1]
 
 
-def rank(items, text_of, query, newest="", limit=12, keep_recent=2, updated_of=None, now=None):
+def rank(items, text_of, query, newest="", limit=12, keep_recent=2, updated_of=None, now=None,
+         scored=False):
     """`items` newest first. Up to `limit` of them: the `keep_recent` newest, then the
     best matches to `query` (+ `newest`, counted double). Each is returned with its
     score, as (item, score); with nothing to match on, simply the newest."""
     items = list(items)
-    if len(items) <= limit:
+    if len(items) <= limit and not scored:     # all of them fit: no need to choose
         return [(it, 0.0) for it in items]
     q = tokens(query) + tokens(newest) * 2
     docs = [tokens(text_of(it)) for it in items]

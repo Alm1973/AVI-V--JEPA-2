@@ -15,6 +15,7 @@ import urllib.request
 
 import email_tool
 import google_tool
+import recall as recall_mod
 
 from skills import run_bounded
 
@@ -79,7 +80,8 @@ SCHEMAS = [
           {"key": _s("what it's about"), "value": _s("what you believe"),
            "confidence": {"type": "number", "description": "0 to 1"},
            "evidence": _s("what makes you think so")}, ["key", "value"]),
-    _tool("recall", "Search what you believe.", {"query": _s("words")}),
+    _tool("recall", "Search what you believe and what was said in past conversations.",
+          {"query": _s("words")}),
     _tool("forget", "Drop a belief.", {"key": _s("its key")}, ["key"]),
     _tool("plan", "Something to do or tell him later, kept across restarts; you're woken "
           "with it then. at a time (prep before his test, a reminder the night before, "
@@ -476,8 +478,18 @@ class Tools:
 
     def t_recall(self, query=None):
         rows = self.memory.beliefs(query=query)
-        return "\n".join(f"{b['key']}: {b['value']} ({b['confidence']:.0%}; {b['evidence']})"
-                         for b in rows) or "nothing yet"
+        out = [f"{b['key']}: {b['value']} ({b['confidence']:.0%}; {b['evidence']})" for b in rows]
+        if query:
+            # What was actually said, in conversations it no longer has in front of it
+            # (Phase 2.6): a detail from last week is found, not guessed.
+            past = recall_mod.rank(self.memory.turns(2000), lambda t: t["text"], query,
+                                   limit=5, keep_recent=0, scored=True)
+            said = [f"{time.strftime('%a %d %b %H:%M', time.localtime(t['ts']))} "
+                    f"{'he' if t['who'] == 'him' else 'you'} said: {json.dumps(t['text'][:300])}"
+                    for t, score in past if score > 0]
+            if said:
+                out.append("From past conversations:\n" + "\n".join(said))
+        return "\n".join(out) or "nothing yet"
 
     def t_forget(self, key):
         return f"dropped {self.memory.forget(key)}"

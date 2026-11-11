@@ -85,6 +85,7 @@ PROMISE = re.compile(
     r"\b(?:later|tomorrow|tonight|in the morning|this (?:afternoon|evening)|next \w+|"
     r"when (?:you|he|it|i)|after|before|once|as soon as|in (?:a|an|\d+) (?:minute|min|hour|day)s?|"
     r"at \d|by \d)\b", re.I)
+RESUME_S = 300.0            # after a restart, his unanswered words this fresh are answered
 PROMISE_CHECK_MIN = 20.0    # a promise with nothing saved behind it comes back this soon
 KEEPS = ("plan", "set_alarm", "set_goal", "start_job")   # tools that make a promise real
 CARRY_QUIET = ("say", "ask", "wait", "set_goal", "plan", "remember", "lesson")   # shown elsewhere
@@ -159,7 +160,7 @@ class Mind:
         # happen for reasons of their own, and each thought is out of a small budget.
         self.next_think = memory.get("next_think", clock())
         self.ignore = set(memory.get("ignore", list(QUIET_EVENTS)))
-        self.pending = []                 # events that should wake it
+        self.pending = self.unanswered()  # events that should wake it
         self.heard = []                   # his latest words
         self.not_before = 0.0             # the models are down until then
         self._robot_words = None
@@ -198,6 +199,20 @@ class Mind:
         self.seen_bus = True
         self.after = got["head"]
         self.memory.put("after", self.after)
+
+    def unanswered(self):
+        """After a restart: his last words, heard but never answered because the mind
+        stopped mid-thought (Phase 2.6). Fresh ones are answered now; older ones are
+        still in the conversation it is shown, and he isn't waiting any more."""
+        turns = self.memory.conversation(self.clock(), CONVO_GAP_S)
+        if not turns or turns[-1]["who"] != "him" or turns[-1]["via"] == "quick":
+            return []
+        last = turns[-1]
+        if self.clock() - last["ts"] > RESUME_S:
+            return []
+        self.log("picking up his unanswered words from before the restart")
+        return [{"seq": 0, "ts": last["ts"], "kind": "reply",
+                 "detail": {"text": last["text"], "called": True, "resumed": True}}]
 
     def keep_promise(self, spoken, kept):
         """It told him it would do something later, and saved nothing to make that
