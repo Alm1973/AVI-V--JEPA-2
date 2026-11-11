@@ -24,6 +24,7 @@ import outcomes as outcomes_mod                       # noqa: E402
 import plans as plans_mod                             # noqa: E402
 import recall as recall_mod                           # noqa: E402
 import runtime as runtime_mod                         # noqa: E402
+import single as single_mod                           # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
 import brief as brief_mod                             # noqa: E402
 import deferred as deferred_mod                       # noqa: E402
@@ -1424,6 +1425,11 @@ def main():
     home = HOME
     if "--home" in sys.argv:
         home = Path(sys.argv[sys.argv.index("--home") + 1])
+    # In outputs/, which the home's history leaves out.
+    if not single_mod.only_one("mind", str(home / "outputs")):
+        print(f"[mind {time.strftime('%m-%d %H:%M:%S')}] another mind is already running on "
+              "this home: not starting a second", flush=True)
+        return 0
     memory = Memory(str(home / "mind.db"))
     mind = Mind(Body(), memory, home,
                 log=lambda m: print(f"[mind {time.strftime('%m-%d %H:%M:%S')}] {m}", flush=True))

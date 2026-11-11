@@ -27,6 +27,11 @@ if ($Fresh) {
 & git @git commit -m "pushed from the Mac" 2>&1 | Out-Null
 # Otherwise the watchdog's rollback would undo the push.
 & git @git tag -f last-good 2>&1 | Out-Null
-Start-ScheduledTask -TaskName "AVI mind"
-Write-Output "Pushed and restarted."
+# While V is switched off (scripts/msi.sh off), a push doesn't bring its mind up.
+if (Test-Path "$prof\avi-remote\v-off.json") {
+  Write-Output "Pushed. V is switched off, so the mind was not started."
+} else {
+  Start-ScheduledTask -TaskName "AVI mind"
+  Write-Output "Pushed and restarted."
+}
 exit 0

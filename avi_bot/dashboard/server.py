@@ -83,6 +83,7 @@ from avi_bot.motion import body as body_mod                      # noqa: E402
 from avi_bot.motion import aim_tilt as aim_tilt_mod              # noqa: E402
 from avi_bot.perception import room3d as room3d_mod               # noqa: E402
 from avi_bot import birth as birth_mod                             # noqa: E402
+from avi_bot import run_switch                                     # noqa: E402
 from avi_bot.perception import room_model as room_mod             # noqa: E402
 from avi_bot.perception import selfmodel as selfmodel_mod          # noqa: E402
 from avi_bot.perception import feel as feel_mod                    # noqa: E402
@@ -7308,6 +7309,11 @@ def main():
     ap.add_argument("--wait-min", type=float, default=30.0,
                     help="how long to wait for Tailscale and the arm")
     args = ap.parse_args()
+    # One body at a time, however it was started (its task, a test rig, by hand): a
+    # second would fight the first for the camera, the microphone and the arm's port.
+    if not run_switch.only_one("body"):
+        log("another body is already running: not starting a second")
+        return 0
 
     host = args.bind or health_mod.wait_until(
         tailscale_ip, args.wait_min, "a Tailscale address", note=log)

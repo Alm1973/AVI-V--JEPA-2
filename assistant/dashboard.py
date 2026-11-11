@@ -9,7 +9,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from avi_bot.dashboard.server import main   # noqa: E402
+from avi_bot import run_switch              # noqa: E402
 
 if __name__ == "__main__":
+    # The scheduled task's way in, at boot too. While V is switched off it stops here,
+    # before the body is even imported: no camera, microphone or serial port.
+    refused = run_switch.refusal("the body")
+    if refused:
+        print(refused, flush=True)
+        sys.exit(0)
+    from avi_bot.dashboard.server import main
     sys.exit(main())

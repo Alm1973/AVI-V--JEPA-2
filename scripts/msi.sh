@@ -8,7 +8,10 @@
 #   msi.sh cat <name> [N]             last N lines (default all) of avi-remote/<name>
 #   msi.sh wait <name> <regex> [sec]  until avi-remote/<name> matches (default 1800 s)
 #   msi.sh status                     V's python processes (pid, MB, threads) and the GPU
-#   msi.sh off                        stop V completely (tasks, python, samplers); verify
+#   msi.sh off                        stop V completely (tasks, python, samplers); verify.
+#                                     Also writes the off switch (avi-remote/v-off.json):
+#                                     until "on", a boot or a task start won't bring V up.
+#   msi.sh on                         remove the off switch. Starts nothing.
 #   msi.sh push <local> [remote-rel]  copy a file into avi-remote/
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -49,7 +52,9 @@ case "${1:-}" in
     done ;;
   status)
     ps "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? { $NOT_V } | % { \"\$(\$_.ProcessId) \$([math]::Round(\$_.PrivatePageCount/1MB))MB \$(\$_.ThreadCount)thr \$(\$_.CommandLine.Substring([math]::Max(0,\$_.CommandLine.Length-50)))\" }; \"gpu: \$(nvidia-smi --query-gpu=memory.used --format=csv,noheader)\"" ;;
+  on)
+    ps "Remove-Item \"\$env:USERPROFILE\\avi-remote\\v-off.json\" -ErrorAction SilentlyContinue; \"V may run again. Nothing was started: start the 'AVI watchdog' and 'AVI dashboard' tasks, or reboot.\"" ;;
   off)
-    ps "foreach(\$t in 'AVI watchdog','AVI dashboard','AVI mind'){ Stop-ScheduledTask -TaskName \$t -ErrorAction SilentlyContinue }; Get-CimInstance Win32_Process | ? { (\$_.Name -eq 'python.exe' -and $NOT_V) -or (\$_.Name -eq 'powershell.exe' -and \$_.CommandLine -match '_sample') } | % { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 3; \"python left: \$(@(Get-CimInstance Win32_Process -Filter \\\"Name='python.exe'\\\" | ? { $NOT_V }).Count)  gpu: \$(nvidia-smi --query-gpu=memory.used --format=csv,noheader)\"" ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+    ps "Set-Content -Path \"\$env:USERPROFILE\\avi-remote\\v-off.json\" -Value ('{\"at\": ' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + ', \"why\": \"msi.sh off\"}'); foreach(\$t in 'AVI watchdog','AVI dashboard','AVI mind'){ Stop-ScheduledTask -TaskName \$t -ErrorAction SilentlyContinue }; Get-CimInstance Win32_Process | ? { (\$_.Name -eq 'python.exe' -and $NOT_V) -or (\$_.Name -eq 'powershell.exe' -and \$_.CommandLine -match '_sample') } | % { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 3; \"python left: \$(@(Get-CimInstance Win32_Process -Filter \\\"Name='python.exe'\\\" | ? { $NOT_V }).Count)  gpu: \$(nvidia-smi --query-gpu=memory.used --format=csv,noheader)\"" ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac

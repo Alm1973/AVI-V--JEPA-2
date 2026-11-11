@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "assistant"))
 from avi_bot import backup as backup_mod              # noqa: E402
 from avi_bot import birth as birth_mod                # noqa: E402
+from avi_bot import run_switch                        # noqa: E402
 from avi_bot.body_watch import Watch                  # noqa: E402
 from avi_bot.dashboard import settings as settings_mod  # noqa: E402
 
@@ -210,6 +211,13 @@ def soak_row():
 
 
 def main():
+    refused = run_switch.refusal("the watchdog")
+    if refused:                     # at boot too: it would start the body and the mind
+        log(refused)
+        return 0
+    if not run_switch.only_one("watchdog"):
+        log("another watchdog is already running: not starting a second")
+        return 0
     log("watching")
     ensure_home()
     watch = Watch(settle_s=60.0)
@@ -217,6 +225,9 @@ def main():
     backups = {}
     while True:
         try:
+            if run_switch.off() is not None:
+                log("V was switched off: the watchdog is stopping")
+                return 0
             for action in watch.step(*look()):
                 ACTIONS[action]()
             if time.time() - last_soak >= SOAK_EVERY_S:
