@@ -25,6 +25,7 @@ import recall as recall_mod                           # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
 import brief as brief_mod                             # noqa: E402
 import google_tool                                    # noqa: E402
+import identity as identity_mod                       # noqa: E402
 import state as state_mod                             # noqa: E402
 import tools as tools_mod                             # noqa: E402
 from body import FAST, MODELS, Body, BodyError        # noqa: E402,F401
@@ -78,6 +79,14 @@ CONVO_LINE = 400            # and the longest one line of it runs
 CARRY_THOUGHTS = 6          # what its last thoughts found is carried into the next ones
 CARRY_STEPS = 4             # tool results kept from one thought
 CARRY_RESULT = 220          # and how much of each result
+PROMISE = re.compile(
+    r"\bI(?:'ll| will| can)\s+(?:remind|tell|let you know|check|look into|find out|get back|"
+    r"have (?:it|that)|send|do (?:it|that)|set (?:it|that)|sort|fix|update)\b[^.?!]*"
+    r"\b(?:later|tomorrow|tonight|in the morning|this (?:afternoon|evening)|next \w+|"
+    r"when (?:you|he|it|i)|after|before|once|as soon as|in (?:a|an|\d+) (?:minute|min|hour|day)s?|"
+    r"at \d|by \d)\b", re.I)
+PROMISE_CHECK_MIN = 20.0    # a promise with nothing saved behind it comes back this soon
+KEEPS = ("plan", "set_alarm", "set_goal", "start_job")   # tools that make a promise real
 CARRY_QUIET = ("say", "ask", "wait", "set_goal", "plan", "remember", "lesson")   # shown elsewhere
 # prompt.md marks the parts that are only for its own time between these lines.
 OWN_TIME = re.compile(r"^<!--quiet-->\n.*?^<!--/quiet-->\n", re.S | re.M)
@@ -189,6 +198,23 @@ class Mind:
         self.seen_bus = True
         self.after = got["head"]
         self.memory.put("after", self.after)
+
+    def keep_promise(self, spoken, kept):
+        """It told him it would do something later, and saved nothing to make that
+        happen: a commitment that lived only in one thought (Phase 2.5). It becomes a
+        plan that wakes it soon, so it is either done, planned for its real time, or
+        he is told it can't. Returns the plan made, or None."""
+        if kept:
+            return None
+        said = next((line for line in spoken if PROMISE.search(line or "")), None)
+        if not said:
+            return None
+        at = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.clock() + PROMISE_CHECK_MIN * 60.0))
+        out = self.plans.add(f'You told him: "{said[:200]}" and nothing is saved to make it '
+                             f"happen. Do it now, or `plan` it for its real time, or tell him "
+                             f"you can't.", at=at)
+        self.log(f"a promise with nothing behind it became plan {out.get('id')}: {said[:80]}")
+        return out
 
     def carry(self, found):
         """Keep what this thought's tools returned for the next thoughts (Phase 2): each
@@ -848,6 +874,7 @@ class Mind:
         if talking:
             text = re.sub(r"\n{3,}", "\n\n", OWN_TIME.sub("", text))
         return ("Your goal: " + str(self.state.get("goal")) + "\n\n" + MARKS.sub("", text)
+                + "\n\n" + identity_mod.Identity(self.memory, self.clock).words(short=talking)
                 + "\n\nYour body's tools, for `robot`:\n" + self.robot_words())
 
     @staticmethod
@@ -876,6 +903,7 @@ class Mind:
         interrupts, asked_to_say = 0, False
         spoken = []                                              # what it said out loud
         found = []                                               # tool results worth carrying
+        kept = False                                             # it saved something for later
         while True:
             reply, new = self.ask_model(
                 self.trim(messages), schemas,
@@ -987,6 +1015,7 @@ class Mind:
                     self.log(f"{name} {json.dumps(args)[:160]}")
                     out = self.tools.run(name, args)
                     self.log(f"  -> {str(out)[:120]}")
+                    kept = kept or name in KEEPS
                     if name not in CARRY_QUIET:
                         found.append({"tool": name if name != "robot" else f"robot {args.get('name')}",
                                       "args": json.dumps(args.get("args") if name == "robot" else args)[:80],
@@ -1020,6 +1049,7 @@ class Mind:
         self.memory.decision(trigger, features, acted)
         self.memory.thought(trigger, steps, ended)
         self.carry(found)
+        self.keep_promise(spoken, kept)
 
     def introduce(self, events, said):
         """Make sure anyone new hears who it is (he asked, 2026-11-03: "make sure you

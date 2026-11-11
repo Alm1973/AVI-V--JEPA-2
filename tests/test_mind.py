@@ -1256,6 +1256,31 @@ class SmallerThoughts(Base):
         self.assertIn("physics test is Friday the 13th", user)
         self.assertRegex(user, r"physics_test: .*\(90%, today\)")
 
+    def test_a_promise_with_nothing_saved_becomes_a_plan(self):
+        # Phase 2.5: "I'll remind you tomorrow" used to live only in the thought that said it.
+        m = self.mind([_calls(("say", {"text": "Sure, I'll remind you about the essay tomorrow morning."}))])
+        m.seen_bus = True
+        self.body.events_out.append({"seq": 1, "ts": BASE, "kind": "reply",
+                                     "detail": {"text": "remind me about the essay tomorrow"}})
+        m.tick()
+        plans = m.plans.words()
+        self.assertEqual(len(plans), 1)
+        self.assertIn("I'll remind you about the essay tomorrow morning", plans[0])
+
+    def test_a_promise_it_already_planned_is_left_alone(self):
+        m = self.mind()
+        self.assertIsNone(m.keep_promise(["I'll remind you tomorrow at nine."], kept=True))
+        self.assertEqual(m.plans.words(), [])
+
+    def test_ordinary_lines_are_not_promises(self):
+        m = self.mind()
+        for line in ("It's half past nine.", "I'll turn the lamp on.", "Done, I set it for seven.",
+                     "I can check that now.", "Want me to remind you later?"):
+            self.assertIsNone(m.keep_promise([line], kept=False), line)
+        for line in ("I'll check the forecast in the morning.", "I'll let you know when it's done.",
+                     "I will send it after you've read it."):
+            self.assertIsNotNone(m.keep_promise([line], kept=False), line)
+
     def test_a_second_welcome_back_is_discouraged(self):
         m = self.mind()
         self.memory.action("say", json.dumps({"text": "Welcome back, Shaurya."}))
@@ -1369,8 +1394,9 @@ class SmallerThoughts(Base):
         msgs, tools = self.thought([_calls(("wait", {"minutes": 5}))], "what are you up to?")
         # 2150 since the google tool joined replies (2026-11-07): its Docs and mail asks went
         # through workshop first, a whole extra thought, and the tools and system prompt are
-        # cached, so these tokens cost little time.
-        self.assertLess(self.size(msgs, tools), 2150)
+        # cached, so these tokens cost little time. 2250 since its traits joined the
+        # system prompt (Phase 2.5, 2026-11-10): a reply is where its character shows.
+        self.assertLess(self.size(msgs, tools), 2250)
 
     def test_a_reply_costs_well_under_a_thought_in_its_own_time(self):
         talk = self.size(*self.thought([_calls(("wait", {"minutes": 5}))], "what are you up to?"))

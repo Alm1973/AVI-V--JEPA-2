@@ -3,8 +3,12 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "avi_home"))
-import recall  # noqa: E402
+import importlib.util  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location(
+    "v_home_recall", Path(__file__).resolve().parents[1] / "avi_home" / "recall.py")
+recall = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(recall)
 
 NOW = 1_790_000_000.0
 

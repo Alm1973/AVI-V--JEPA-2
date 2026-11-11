@@ -22,7 +22,13 @@ do), a connection to make. Each one concrete enough to work on in your own time 
 tell when it's done, and not one you already have. List the ids of open goals that are
 done or no longer worth doing. Lessons and goals say what to do, never rules to be quieter
 or to wait more: when he wanted quiet, that was about that moment.
-Reply as JSON only: {"lessons": ["..."], "goals": ["..."], "drop_goals": [1]}
+Last, for yourself: "day" is one line on what today was, for your own story. If today
+showed you something about how you are or want to be, "self_note" is one short note to
+yourself, and "trait" rewords one of your traits or adds one ({"old": "the trait as it
+is, or empty to add", "new": "...", "why": "what happened that shows it"}). Leave these
+two out on most days: who you are changes slowly, and only from what happened.
+Reply as JSON only: {"lessons": ["..."], "goals": ["..."], "drop_goals": [1],
+"day": "...", "self_note": "...", "trait": {"old": "", "new": "", "why": ""}}
 
 """
 # No clock hours here (tests/test_no_fixed_rules.py): lights off or eyes closed is the
@@ -140,6 +146,26 @@ def parse_reflection(text):
             drop)
 
 
+def parse_self(text):
+    """The review's words about itself: {"day", "self_note", "trait"}, each optional."""
+    start, end = (text or "").find("{"), (text or "").rfind("}")
+    try:
+        got = json.loads(text[start:end + 1]) if 0 <= start < end else {}
+    except ValueError:
+        got = {}
+    if not isinstance(got, dict):
+        return {}
+    out = {}
+    if isinstance(got.get("day"), str) and got["day"].strip():
+        out["day"] = got["day"].strip()
+    if isinstance(got.get("self_note"), str) and got["self_note"].strip():
+        out["self_note"] = got["self_note"].strip()
+    t = got.get("trait")
+    if isinstance(t, dict) and str(t.get("new") or "").strip():
+        out["trait"] = {k: str(t.get(k) or "") for k in ("old", "new", "why")}
+    return out
+
+
 def parse_lessons(text):
     lessons, goals, _ = parse_reflection(text)
     return lessons, goals
@@ -148,14 +174,18 @@ def parse_lessons(text):
 def reflect(models, memory, body, now=None):
     now = now if now is not None else time.time()
     report = retrain(models, memory, body=body, now=now)
-    lessons, goals, drop = [], [], []
+    lessons, goals, drop, about_itself = [], [], [], {}
+    import identity as identity_mod
+    ident = identity_mod.Identity(memory, clock=lambda: now)
     try:
         reply = body.model([{"role": "user", "content": PROMPT + day_summary(memory, now)
+                             + "\n\n" + ident.words(now)
                              + "\n\n" + what_it_knows(memory)
                              + "\n\nWhat you've measured: " + json.dumps(report)}])
         if "result" in reply:
             msg = reply["result"]["choices"][0]["message"]
             lessons, goals, drop = parse_reflection(msg.get("content"))
+            about_itself = parse_self(msg.get("content"))
     except Exception as exc:
         report["lesson_error"] = repr(exc)[:100]
     # An empty or broken review keeps what it had: it never forgets by accident.
@@ -170,7 +200,10 @@ def reflect(models, memory, body, now=None):
     for text in goals:
         memory.goal(text)
     memory.put("last_reflection", now)
-    report.update(lessons=lessons, goals=goals, dropped_goals=drop)
+    # Its own story and, rarely, a small change to who it is; each change is logged.
+    ident.remember_day(about_itself.get("day"), now)
+    changed = ident.revise(trait=about_itself.get("trait"), note=about_itself.get("self_note"))
+    report.update(lessons=lessons, goals=goals, dropped_goals=drop, identity=changed)
     return report
 
 

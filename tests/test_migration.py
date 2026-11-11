@@ -8,10 +8,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "avi_home"))
+import importlib.util  # noqa: E402
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import memory  # noqa: E402
 from avi_bot import backup  # noqa: E402
+
+# By path and under its own name: assistant/ has a `memory` module too, and other tests
+# import that one.
+_spec = importlib.util.spec_from_file_location(
+    "v_home_memory", Path(__file__).resolve().parents[1] / "avi_home" / "memory.py")
+memory = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(memory)
 
 
 def old_file(path, rows=7):
