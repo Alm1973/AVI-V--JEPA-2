@@ -12,6 +12,7 @@
 #   msi.sh push <local> [remote-rel]  copy a file into avi-remote/
 set -uo pipefail
 cd "$(dirname "$0")"
+SELF="$PWD/$(basename "$0")"     # "wait" calls this script again, after the cd
 source ./common.sh >/dev/null 2>&1
 USERNAME="${MSI_PROFILE##*\\}"
 
@@ -42,7 +43,7 @@ case "${1:-}" in
     else ps "Get-Content \"\$env:USERPROFILE\\avi-remote\\$2\" -ErrorAction SilentlyContinue"; fi ;;
   wait)
     end=$(( $(date +%s) + ${4:-1800} ))
-    until "$0" cat "$2" | grep -qE "$3"; do
+    until "$SELF" cat "$2" | grep -qE "$3"; do
       [ "$(date +%s)" -gt "$end" ] && { echo "timed out waiting for /$3/ in $2"; exit 1; }
       sleep 20
     done ;;

@@ -17,6 +17,10 @@ N = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 GAP = float(sys.argv[2]) if len(sys.argv) > 2 else 12.0
 sys.argv = [os.path.join(ROOT, "assistant", "dashboard.py"), "--port", "8000",
             "--minutes", "5256000", "--keep-awake"]
+if os.environ.get("V_TEST_BACKEND"):           # "dry-run": COM5 is never opened, nothing can move
+    sys.argv += ["--backend", os.environ["V_TEST_BACKEND"]]
+if os.environ.get("V_TEST_BIND"):              # "127.0.0.1": no wait for a Tailscale address
+    sys.argv += ["--bind", os.environ["V_TEST_BIND"]]
 
 from avi_bot.hearing import ear as ear_mod   # noqa: E402
 from piper import PiperVoice                 # noqa: E402
