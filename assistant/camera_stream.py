@@ -23,6 +23,7 @@ The C270 is exclusive through DirectShow, so the tracker and the logger must be
 stopped before this runs, and this must be stopped before they start again.
 """
 import argparse
+import os
 import socket
 import sys
 import threading
@@ -34,6 +35,9 @@ import cv2
 
 import settings
 from observer import open_camera, read_fresh
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from avi_bot.perception.camera_health import CameraHealth  # noqa: E402
 
 BOUNDARY = "avi-frame"
 
@@ -49,9 +53,11 @@ class Latest:
     would fail on DirectShow, so clients never touch the device.
     """
 
-    def __init__(self):
+    def __init__(self, clock=time.time):
         self.jpeg = None
         self.seq = 0
+        self.at = None               # when the newest frame was taken
+        self.health = CameraHealth(clock)
         self.lock = threading.Condition()
         self.stop = threading.Event()
         self.requests = []
@@ -77,11 +83,17 @@ class Latest:
             finally:
                 done.set()
 
-    def put(self, jpeg):
+    def put(self, jpeg, dark=False):
         with self.lock:
             self.jpeg = jpeg
             self.seq += 1
+            self.at = self.health.frame(jpeg, dark=dark)
             self.lock.notify_all()
+
+    def age(self, now=None):
+        """Seconds since the newest frame was taken; None before the first. A frame
+        stays here after the camera stops, so anything that calls it "now" asks this."""
+        return self.health.age(now)
 
     def get_after(self, seq, timeout=5.0):
         """Block until a frame newer than `seq` exists. Returns (jpeg, seq)."""
@@ -202,6 +214,7 @@ def make_handler(latest, deadline, fps):
 
 REOPEN_S = 20.0          # after the camera fails
 NO_FRAMES_S = 30.0       # reads failing this long: open it again
+DARK = 4.0               # mean level under which a frame is black, and black frames all encode alike
 
 
 def grabber(latest, args, deadline):
@@ -211,13 +224,19 @@ def grabber(latest, args, deadline):
         cap = None
         try:
             cap = open_camera(args.camera, dark_ok=True)
+            latest.health.opened()
             log("camera open")
             grab_frames(cap, latest, args, deadline)
         except Exception as exc:
+            if cap is None:
+                latest.health.open_failed(exc)
+            else:
+                latest.health.trouble(exc)
             log(f"camera failed, trying again in {REOPEN_S:.0f} s: {exc!r}")
             latest.stop.wait(REOPEN_S)
         finally:
             if cap is not None:
+                latest.health.closed()
                 cap.release()
                 log("camera released")
     latest.stop.set()
@@ -233,18 +252,23 @@ def grab_frames(cap, latest, args, deadline):
             latest.run_requests(cap)
         ok, frame = read_fresh(cap)
         if not ok or frame is None:
+            latest.health.read_failed()
             if t0 - last_frame > NO_FRAMES_S:
                 raise RuntimeError(f"no frames for {NO_FRAMES_S:.0f} s")
             time.sleep(0.2)
             continue
         last_frame = t0
+        try:
+            dark = float(frame[::16, ::16].mean()) < DARK
+        except Exception:
+            dark = True              # can't tell: don't call a picture frozen on it
         if args.width and frame.shape[1] != args.width:
             h = int(frame.shape[0] * args.width / frame.shape[1])
             frame = cv2.resize(frame, (args.width, h),
                                interpolation=cv2.INTER_AREA)
         ok, buf = cv2.imencode(".jpg", frame, params)
         if ok:
-            latest.put(buf.tobytes())
+            latest.put(buf.tobytes(), dark=dark)
         time.sleep(max(0.0, period - (time.time() - t0)))
 
 

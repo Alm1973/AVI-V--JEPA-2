@@ -18,6 +18,24 @@ def part_of_day(hour):
             else "afternoon" if hour < 18 else "evening" if hour < 23 else "night")
 
 
+BLIND = {"stalled": "it stopped giving pictures", "failing": "its reads are failing",
+         "missing": "it can't be opened", "frozen": "its picture is frozen"}
+
+
+def blind_words(state, now=None):
+    """Why it can't see right now, in a few words; None when the camera is fine (or
+    still starting, or the body is one that doesn't report it)."""
+    sight = state.get("sight") or {}
+    if sight.get("ok", True) or sight.get("state") in (None, "starting"):
+        return None
+    now = state.get("now") or time.time() if now is None else now
+    last = sight.get("frame_at")
+    return ("your camera isn't working (" + BLIND.get(sight["state"], sight["state"]) + "); "
+            + (f"its last picture was {_ago(now, last)}" if last
+               else "it has given no picture since you started")
+            + ", so you can't see the room now")
+
+
 def describe(state, extra=None):
     """The state line. Facts only, no advice: what to make of them is V's."""
     now = state.get("now") or time.time()
@@ -28,7 +46,15 @@ def describe(state, extra=None):
         bits.append("you were born just now, and he just woke you for the first time" if hours < 0.2
                     else f"you were born {hours:.0f} h ago" if hours < 48
                     else f"you are {hours / 24:.0f} days old")
-    if state.get("here"):
+    blind = blind_words(state, now)
+    if blind:
+        # What the camera told it is from before the camera stopped, and is said so:
+        # "someone at the desk for 40 min" used to go on being shown for as long as
+        # the last frame sat there (Phase 4).
+        bits.append(blind)
+        bits.append("someone was at the desk then" if state.get("here")
+                    else "nobody was in view then")
+    elif state.get("here"):
         since = state.get("here_since")
         bits.append("someone at the desk" + (
             f" for {(now - since) / 60:.0f} min" if since else ""))
@@ -37,16 +63,17 @@ def describe(state, extra=None):
         bits.append("nobody seen" + (f" since {seen}" if seen else " yet"))
         if state.get("lights_on") is False:
             bits.append("but it's dark, so he could be right there and you wouldn't see him")
-    if state.get("lying"):
-        bits.append("lying down")
-    if state.get("eyes_closed"):
-        bits.append("eyes closed")
-    if state.get("looking_at_avi"):
-        bits.append("looking at you")
-    if (state.get("faces") or 0) >= 2:
-        bits.append(f"{state['faces']} faces in view")
-    if state.get("lights_on") is not None:
-        bits.append("lights on" if state["lights_on"] else "lights off")
+    if not blind:
+        if state.get("lying"):
+            bits.append("lying down")
+        if state.get("eyes_closed"):
+            bits.append("eyes closed")
+        if state.get("looking_at_avi"):
+            bits.append("looking at you")
+        if (state.get("faces") or 0) >= 2:
+            bits.append(f"{state['faces']} faces in view")
+        if state.get("lights_on") is not None:
+            bits.append("lights on" if state["lights_on"] else "lights off")
     voices = _ago(now, state.get("voices_at"))
     if voices and _his_words(state):
         voices = None             # the loud sound was him, and his words are shown

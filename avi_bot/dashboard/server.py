@@ -61,6 +61,7 @@ from avi_bot import wake_alarm as wake_alarm_mod                  # noqa: E402
 from avi_bot.perception import parallax                           # noqa: E402
 from avi_bot.perception import depth as depth_mod                 # noqa: E402
 from avi_bot.perception import desk_changes as desk_mod           # noqa: E402
+from avi_bot.perception import camera_health as camera_health_mod  # noqa: E402
 from avi_bot.perception import habits as habits_mod               # noqa: E402
 from avi_bot.perception import verify as verify_mod               # noqa: E402
 from avi_bot.perception import dome as dome_mod                   # noqa: E402
@@ -686,6 +687,11 @@ class Arm:
         if self.paused.is_set() or self.survey_lock.locked():
             watch.reset()
             return
+        if not self.sight().get("ok"):
+            # An old picture can't show whether a move moved it: with the camera
+            # stopped, every move would read as "the arm isn't moving".
+            watch.reset()
+            return
         jpeg, seq = latest.get_after(-1, timeout=0.2)
         # A copy, not snapshot(): the arm's lock is never taken here.
         pair = watch.poll(time.time(), dict(self.target), self.engine.busy(),
@@ -844,6 +850,33 @@ class Arm:
         self.note("V's mind: " + ("on" if on else "off, by him"))
 
     # --- the door to the mind (avi_bot/body_api.py) ------------------------
+    def sight(self, now=None):
+        """Can what the camera shows be trusted as now? (perception/camera_health.py)
+        A stand-in feed with no record of its own (a simulation) counts as fine."""
+        latest = self.latest
+        if latest is None:
+            return {"state": "missing", "ok": False, "frame_age_s": None, "for_s": 0.0}
+        health = getattr(latest, "health", None)
+        if health is None:
+            return {"state": "ok", "ok": True, "frame_age_s": 0.0, "for_s": 0.0}
+        return health.status(now)
+
+    def sight_loop(self, deadline, period=2.0):
+        """Say it once when the camera is lost and once when it is back: to the mind
+        (an event), the page and the log. Until now a camera that stopped was only a
+        line in the grabber's log."""
+        watch = camera_health_mod.Watch()
+        while not self.stop.is_set() and time.time() < deadline:
+            time.sleep(period)
+            try:
+                got = watch.update(self.sight(), time.time())
+                if got:
+                    kind, detail = got
+                    self.note(f"camera: {kind} {detail}")
+                    self.bus.publish(kind, detail)
+            except Exception as exc:
+                self.note(f"camera watch (continuing): {exc!r}")
+
     def body_state(self):
         """Right now, as the mind may know it: words and numbers, no pictures."""
         now = time.time()
@@ -852,7 +885,9 @@ class Arm:
                "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30),
                "working": sorted(self.working), "resting_to_work": bool(self.work_pose),
                "only_hey_v_for_min": max(0, round((self.hey_v_only_until - now) / 60.0)),
-               "scanning_room": self.scanning}
+               "scanning_room": self.scanning,
+               # Everything below that came from the camera is only as new as this.
+               "sight": self.sight(now)}
         if loop is not None:
             se = loop.senses
             obs = loop.last_obs
@@ -1518,8 +1553,12 @@ class Arm:
         if latest is None:
             return {"error": "no camera"}
         frame, _ = _frame(latest)
+        sight, taken = self.sight(), getattr(latest, "at", None)
         if frame is None:
-            return {"error": "no frame"}
+            # Not answered from an old picture: said, with why.
+            return {"error": "no new picture: " + (camera_health_mod.words(sight)
+                                                   or "the camera gave none"),
+                    "sight": sight}
         with self._vlm_lock:
             self._load_vlm()
             t0 = time.time()
@@ -1528,7 +1567,11 @@ class Arm:
             text = self.vlm.ask("This photo is what my camera sees right now. "
                                 + question + " Answer in a sentence or two.", frame)
         self.room_watch("it looked")
-        return {"answer": text, "seconds": round(time.time() - t0, 2)}
+        out = {"answer": text, "seconds": round(time.time() - t0, 2)}
+        if taken:
+            # When the picture it answered from was taken: one frame, one moment.
+            out["at"] = round(taken, 2)
+        return out
 
     def _load_vlm(self):
         """Under _vlm_lock. Loading takes about 45 s, which the first look of the day
@@ -2179,6 +2222,7 @@ class Arm:
                 "reserved": body_api_mod.RESERVE_THOUGHTS,
                 "last": latest[-1] if latest else None, "now": now,
                 "hearing": (getattr(self, "hearing", None) or {}).get("state"),
+                "sight": self.sight(now),
                 "senses": bool(loop and loop.alive_at and now - loop.alive_at < 30),
                 "arm": self.link_status(), "moving": self.engine.busy(),
                 "feel": self.feel.summary(),
@@ -2790,9 +2834,9 @@ PAGE = b"""<!doctype html>
  .mv .n{width:46px;text-align:right}
  #emo{color:#fbbf24;text-transform:none;letter-spacing:0;font-weight:600}
  #trkinfo{font:11px ui-monospace,monospace;color:#71717a;margin-top:4px}
- #link{display:none;background:#7f1d1d;color:#fecaca;padding:7px 11px;
+ #link,#sight{display:none;background:#7f1d1d;color:#fecaca;padding:7px 11px;
        border-radius:8px;margin:0 0 10px;font-size:13px;font-weight:600}
- #link.show{display:block}
+ #link.show,#sight.show{display:block}
  .ask{display:flex;gap:6px;margin:0 0 6px}
  .ask input{flex:1;min-width:0;font:inherit;padding:7px 10px;border-radius:7px;
             border:1px solid #3a3a42;background:#18181b;color:#e7e7ea}
@@ -2817,6 +2861,7 @@ PAGE = b"""<!doctype html>
   <details style="margin-top:4px"><summary>What it's learning</summary><div id="avi-curves" style="font-size:13px;overflow-x:auto"></div></details>
  </div>
  <div id="link"></div>
+ <div id="sight"></div>
  <div class="cols">
   <div class="cam">
     <img src="/stream.mjpg" alt="camera">
@@ -3256,6 +3301,7 @@ async function refresh(){
   document.getElementById("build").textContent =
     "build " + s.build + (s.reopens ? "  reconnects: " + s.reopens : "");
   showLink(s);
+  showSight(s);
   tick(s.ends_in);
 }
 function showLink(s){
@@ -3266,6 +3312,17 @@ function showLink(s){
   el.classList.toggle("show", bad);
   if (bad) el.textContent = "ARM NOT RESPONDING - " + s.link +
     " (reconnecting automatically; the sliders are not reaching the servos)";
+}
+function showSight(s){
+  // The last frame stays on screen after the camera stops, and looks live.
+  const el = document.getElementById("sight");
+  const g = s.sight || {ok: true};
+  const bad = !g.ok && g.state !== "starting";
+  el.classList.toggle("show", bad);
+  if (bad) el.textContent = "CAMERA NOT GIVING NEW PICTURES - " + g.state +
+    (g.for_s ? " for " + Math.round(g.for_s) + " s" : "") +
+    (g.error ? " (" + g.error + ")" : "") +
+    "; the picture shown is old, and it is reopened automatically";
 }
 function tick(left){
   document.getElementById("dl").textContent =
@@ -3301,6 +3358,7 @@ setInterval(async () => {
       v.textContent = j.deg.toFixed(1) + "\\u00b0 \\u00b7 " + j.count;
   }
   showLink(s);
+  showSight(s);
   paintCommon(s);
   tick(s.ends_in);
   heardFrom(s.announced || []);
@@ -3459,6 +3517,7 @@ def make_handler(st):
             return {
                 "backend": arm.backend.name,
                 "link": arm.link_status(),
+                "sight": arm.sight(),
                 "reopens": getattr(arm.backend, "reopens", 0),
                 "build": BUILD, "started": STARTED,
                 "ends_in": max(0.0, deadline - time.time()),
@@ -4062,11 +4121,17 @@ def _frame(latest, after=-1):
 
     Callers that want N independent looks must thread the returned sequence
     back in. _look() does that.
+
+    "Whatever is current" never means a picture from before the camera stopped
+    (Phase 4): the stored frame outlives the camera, and every look used to answer
+    from it. A stale one is passed over; this waits a few seconds for a new frame
+    and then returns None, which every caller already treats as "no picture".
     """
     import cv2
     import numpy as np
-    for _ in range(40):
-        jpeg, seq = latest.get_after(after, timeout=2.0)
+    want = camera_health_mod.newer_than(latest, after)
+    for _ in range(40 if want == after else 3):
+        jpeg, seq = latest.get_after(want, timeout=2.0)
         if jpeg:
             f = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
             if f is not None:
@@ -7381,6 +7446,8 @@ def main():
     threading.Thread(target=arm.feel_loop, args=(latest, deadline),
                      name="feel", daemon=True).start()
     arm.latest = latest
+    threading.Thread(target=arm.sight_loop, args=(deadline,),
+                     name="sight", daemon=True).start()
     brain = arm.make_brain_host(latest)
     threading.Thread(target=brain.loop, args=(deadline,),
                      name="brain", daemon=True).start()
