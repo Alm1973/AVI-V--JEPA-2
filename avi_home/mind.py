@@ -788,8 +788,11 @@ class Mind:
         rest = [t for t in tasks if not now_on or t["id"] != now_on["id"]]
         if rest:
             may, why = self.runtime.may("task", self.status or self.assess(now))
-            out.append(("Your other tasks" if now_on else "Your tasks") + " (you're woken for each "
-                       "step" + ("" if may else f"; waiting now: {why}") + "):\n" + "\n".join(
+            # The live check (2026-11-11) saw it write a checkpoint from a thought that
+            # wasn't a step, while he was still talking: so this says when, plainly.
+            out.append(("Your other tasks" if now_on else "Your tasks") + " (not for this thought: "
+                       "you're woken for each step" + ("" if may else f"; waiting now: {why}")
+                       + "):\n" + "\n".join(
                            "- " + tasks_mod.Tasks.line(t) for t in rest))
         ended = self.tasks.ended_lately(now)
         if ended:
