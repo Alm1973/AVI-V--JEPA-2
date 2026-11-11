@@ -59,6 +59,21 @@ MIGRATIONS = {
         "stop_when TEXT, stop_at REAL, next_at REAL, blank INTEGER NOT NULL DEFAULT 0, "
         "same INTEGER NOT NULL DEFAULT 0, ended_why TEXT, result TEXT)",
         "CREATE INDEX IF NOT EXISTS tasks_state ON tasks(state)"]),
+    5: ("what V has observed: reports, changes it may have seen, and what it believes is there", [
+        "CREATE TABLE IF NOT EXISTS observations (id INTEGER PRIMARY KEY, ts REAL NOT NULL, "
+        "kind TEXT NOT NULL, subject TEXT, value TEXT, confidence REAL NOT NULL, "
+        "source TEXT NOT NULL, view TEXT, detail TEXT)",
+        "CREATE INDEX IF NOT EXISTS observations_ts ON observations(ts)",
+        "CREATE TABLE IF NOT EXISTS env_changes (id INTEGER PRIMARY KEY, view TEXT NOT NULL, "
+        "subject TEXT NOT NULL, old TEXT, new TEXT NOT NULL, state TEXT NOT NULL, "
+        "looks INTEGER NOT NULL DEFAULT 1, first_ts REAL NOT NULL, last_ts REAL NOT NULL, "
+        "confidence REAL NOT NULL, source TEXT NOT NULL, baseline INTEGER NOT NULL DEFAULT 0, "
+        "detail TEXT)",
+        "CREATE INDEX IF NOT EXISTS env_changes_state ON env_changes(state)",
+        "CREATE TABLE IF NOT EXISTS env_beliefs (view TEXT NOT NULL, subject TEXT NOT NULL, "
+        "value TEXT NOT NULL, confidence REAL NOT NULL, source TEXT NOT NULL, "
+        "first_seen REAL NOT NULL, last_seen REAL NOT NULL, looks INTEGER NOT NULL DEFAULT 1, "
+        "detail TEXT, PRIMARY KEY (view, subject))"]),
 }
 SCHEMA_VERSION = max(MIGRATIONS) + 1
 KEEP_PRE_COPIES = 2

@@ -13,7 +13,7 @@ HOME = Path(__file__).resolve().parents[1] / "avi_home"
 # V's home is its own little world of top-level modules, and one of them is
 # called memory, like assistant/memory.py. Imported in isolation, so neither
 # shadows the other for the rest of the test run.
-_OURS = ("mind", "attention", "deferred", "runtime", "single", "tasks", "alarms", "plans", "outcomes", "state", "tools", "connectors", "memory", "skills",
+_OURS = ("mind", "attention", "deferred", "observed", "runtime", "single", "tasks", "alarms", "plans", "outcomes", "state", "tools", "connectors", "memory", "skills",
          "body", "email_tool", "learn", "learn.copy_model", "learn.curiosity", "learn.gestures",
          "learn.helps", "learn.identity", "learn.reflect", "learn.routine")
 _saved = {k: sys.modules.pop(k) for k in _OURS if k in sys.modules}
@@ -24,6 +24,7 @@ try:
     import deferred as deferred_mod
     import email_tool
     import mind as mind_mod
+    import observed as observed_mod
     import outcomes
     import runtime as runtime_mod
     import single as single_mod
