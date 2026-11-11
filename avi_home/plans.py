@@ -23,7 +23,7 @@ class Plans:
     def _save(self, rows):
         self.memory.put("plans", rows[-KEEP:])
 
-    def add(self, text, at=None, when_he_sits_down=False):
+    def add(self, text, at=None, when_he_sits_down=False, task=None):
         text = str(text or "").strip()
         if not text:
             return {"error": "plan what?"}
@@ -37,8 +37,10 @@ class Plans:
             return {"error": "give it a time (at), or when_he_sits_down"}
         rows = self._all()
         pid = max([r["id"] for r in rows] + [0]) + 1
-        rows.append({"id": pid, "text": text[:400], "at": due, "sit": due is None,
-                     "made": self.clock()})
+        rows.append(dict({"id": pid, "text": text[:400], "at": due, "sit": due is None,
+                          "made": self.clock()},
+                         # A paused task this plan picks up again when it comes due (Phase 3).
+                         **({"task": int(task)} if task is not None else {})))
         self._save(rows)
         return {"id": pid, "planned": True}
 

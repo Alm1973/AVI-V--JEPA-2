@@ -27,6 +27,7 @@ try:
     import outcomes
     import runtime as runtime_mod
     import state as state_mod
+    import tasks as tasks_mod
     import tools as tools_mod
     from connectors import Connectors, ConnectorError
     from learn import copy_model, curiosity, gestures, helps, identity, reflect, routine

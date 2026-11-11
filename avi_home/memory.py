@@ -52,6 +52,13 @@ MIGRATIONS = {
         "text TEXT NOT NULL, source TEXT, importance REAL NOT NULL, state TEXT NOT NULL, "
         "offered INTEGER NOT NULL DEFAULT 0, offered_at REAL, closed_at REAL, outcome TEXT)",
         "CREATE INDEX IF NOT EXISTS deferred_state ON deferred(state)"]),
+    4: ("work that resumes: tasks with checkpoints and limits", [
+        "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, made REAL NOT NULL, "
+        "updated REAL NOT NULL, text TEXT NOT NULL, why TEXT, state TEXT NOT NULL, "
+        "checkpoint TEXT, steps INTEGER NOT NULL DEFAULT 0, max_steps INTEGER NOT NULL, "
+        "stop_when TEXT, stop_at REAL, next_at REAL, blank INTEGER NOT NULL DEFAULT 0, "
+        "same INTEGER NOT NULL DEFAULT 0, ended_why TEXT, result TEXT)",
+        "CREATE INDEX IF NOT EXISTS tasks_state ON tasks(state)"]),
 }
 SCHEMA_VERSION = max(MIGRATIONS) + 1
 KEEP_PRE_COPIES = 2

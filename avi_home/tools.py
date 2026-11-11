@@ -90,13 +90,22 @@ SCHEMAS = [
           "it's done.",
           {"text": _s("what to do or tell him"), "at": _s("local 'YYYY-MM-DD HH:MM'"),
            "when_he_sits_down": {"type": "boolean"}, "done": {"type": "integer"}}),
-    _tool("defer", "Something you found or thought of that's worth telling him but not worth "
-          "interrupting him for. It's kept across restarts and put in front of you at a "
-          "natural break: he sits down, a conversation winds down, he asks what's new. "
-          "done: its id, once told or no longer worth telling.",
-          {"text": _s("what to tell him, in a line"),
-           "importance": {"type": "number", "description": "0 to 1"},
+    _tool("defer", "Worth telling him, but not worth interrupting him for: it's kept, and "
+          "shown to you again at a natural break (he sits down, a talk winds down, he asks "
+          "what's new). done: its id, once told or stale.",
+          {"text": _s("what to tell him"), "importance": {"type": "number", "description": "0 to 1"},
            "done": {"type": "integer"}}),
+    _tool("task", "Work of your own that takes several thoughts. text starts one: it's kept, "
+          "and you're woken for it a step at a time when he isn't talking to you. Each step, "
+          "save where you are: id + checkpoint. done: id (+ checkpoint: the result) when "
+          "finished. It stops itself at "
+          "max_steps, at `until`, or when steps save nothing.",
+          {"text": _s("the task"), "why": {"type": "string"},
+           "max_steps": {"type": "integer", "description": "8 unless given; 30 at most"},
+           "stop_when": _s("what would end it early"), "until": _s("local 'YYYY-MM-DD HH:MM'"),
+           "id": {"type": "integer"}, "checkpoint": _s("what's done, and what's next"),
+           "done": {"type": "integer"}, "pause": {"type": "integer"},
+           "resume": {"type": "integer"}, "resume_at": _s("local 'YYYY-MM-DD HH:MM'")}),
     _tool("set_goal", "Keep a goal to work on across thoughts.", {"text": _s("the goal")}, ["text"]),
     _tool("finish_goal", "Mark a goal done.", {"id": {"type": "integer"}}, ["id"]),
     _tool("lesson", "Write down something you learned.", {"text": _s("the lesson")}, ["text"]),
@@ -167,7 +176,7 @@ SCHEMAS = [
 # Sent with every thought. The rest are one call away: their descriptions alone cost
 # 1,700 tokens a thought, and a free day is only about 50 thoughts per 200,000 tokens.
 CORE_NAMES = ("say", "ask", "wait", "robot", "look", "remember", "lesson", "workshop",
-              "ask_claude", "plan", "defer")
+              "ask_claude", "plan", "defer", "task")
 CORE = [s for s in SCHEMAS if s["function"]["name"] in CORE_NAMES]
 # While he's talking to it, a thought is sent fewer tools, said shorter: the same tools,
 # without the ones for its own time, and `wait` without its list of events. Every
@@ -448,6 +457,38 @@ class Tools:
         if done is not None:
             return json.dumps(queue.close(done))
         return json.dumps(queue.add(text, importance))
+
+    def t_task(self, text=None, why=None, max_steps=None, stop_when=None, until=None, id=None,
+               checkpoint=None, next_in_min=None, done=None, result=None, pause=None,
+               resume=None, resume_at=None):
+        tasks = getattr(self.mind, "tasks", None)
+        if tasks is None:
+            return "tasks aren't available here"
+        saved = getattr(self.mind, "task_saved", set())
+        if done is not None:
+            saved.add(int(done))
+            return json.dumps(tasks.finish(done, result or checkpoint))
+        if pause is not None or (id is not None and resume_at):
+            tid = pause if pause is not None else id
+            if resume_at:
+                t = tasks.get(tid)
+                planned = self.mind.plans.add(
+                    f"go on with your task [{tid}] {(t or {}).get('text', '')[:120]}",
+                    at=resume_at, task=tid) if t else {"error": f"no task {tid}"}
+                if "error" in planned:
+                    return json.dumps(planned)
+            out = tasks.pause(tid, why or (f"until {resume_at}" if resume_at else None))
+            if "error" not in out:
+                saved.add(int(tid))
+            return json.dumps(out)
+        if resume is not None:
+            return json.dumps(tasks.resume(resume, max_steps))
+        if id is not None:
+            out = tasks.checkpoint(id, checkpoint, next_in_min)
+            if "error" not in out:
+                saved.add(int(id))
+            return json.dumps(out)
+        return json.dumps(tasks.add(text, why, max_steps, stop_when, until))
 
     def t_wait(self, minutes=None, ignore=None, notice=None, why=None):
         if self.mind is not None:

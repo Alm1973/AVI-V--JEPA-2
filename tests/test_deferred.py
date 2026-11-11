@@ -183,7 +183,7 @@ class InTheMind(Base):
         user = self.body.seen[0][1]["content"]
         line = next(l for l in user.split("\n\n") if l.startswith("Saved for a good moment"))
         self.assertIn("he just greeted you", line)
-        self.assertLessEqual(len(line), mind_mod.TALK_ATTENTION)
+        self.assertLessEqual(len(line), mind_mod.TALK_LINE)
         self.assertNotIn("a second thing", user)
         self.assertEqual([r["text"] for r in m.deferred.waiting()], ["a second thing"])
 

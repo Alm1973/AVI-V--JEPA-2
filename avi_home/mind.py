@@ -30,6 +30,7 @@ import deferred as deferred_mod                       # noqa: E402
 import google_tool                                    # noqa: E402
 import identity as identity_mod                       # noqa: E402
 import state as state_mod                             # noqa: E402
+import tasks as tasks_mod                             # noqa: E402
 import tools as tools_mod                             # noqa: E402
 from body import FAST, MODELS, Body, BodyError        # noqa: E402,F401
 from connectors import Connectors                     # noqa: E402
@@ -88,13 +89,19 @@ PROMISE = re.compile(
     r"\b(?:later|tomorrow|tonight|in the morning|this (?:afternoon|evening)|next \w+|"
     r"when (?:you|he|it|i)|after|before|once|as soon as|in (?:a|an|\d+) (?:minute|min|hour|day)s?|"
     r"at \d|by \d)\b", re.I)
-TALK_ATTENTION = 260        # chars of attention lines a reply may carry; they displace one belief
+# A reply may carry two lines about its own work: its task, and one thing saved for a
+# good moment. Each is at most TALK_LINE long and takes the place of one belief, so a
+# reply never grows past the size guard (SmallerThoughts) because of them.
+THOUGHT_CALLS = 40          # model calls in one thought, at most
+STEP_CALLS = 12             # and in one step of a task
+WRAP_UP = ("That's a long thought. Wrap up now: save where you are (`task` checkpoint, "
+           "`plan` or `remember`), then `wait`.")
 SAVED_SHOWN = 5             # deferred discoveries listed in its own time
 NO_SKIP = ("good_moment", "task_step")   # wakes it made for itself on purpose: the copy can't skip them
 RESUME_S = 300.0            # after a restart, his unanswered words this fresh are answered
 PROMISE_CHECK_MIN = 20.0    # a promise with nothing saved behind it comes back this soon
-KEEPS = ("plan", "set_alarm", "set_goal", "start_job")   # tools that make a promise real
-CARRY_QUIET = ("say", "ask", "wait", "set_goal", "plan", "remember", "lesson", "defer")   # shown elsewhere
+KEEPS = ("plan", "set_alarm", "set_goal", "start_job", "task", "defer")   # tools that make a promise real
+CARRY_QUIET = ("say", "ask", "wait", "set_goal", "plan", "remember", "lesson", "defer", "task")   # shown elsewhere
 # prompt.md marks the parts that are only for its own time between these lines.
 OWN_TIME = re.compile(r"^<!--quiet-->\n.*?^<!--/quiet-->\n", re.S | re.M)
 MARKS = re.compile(r"^<!--/?quiet-->\n", re.M)
@@ -152,6 +159,8 @@ class Mind:
         self.attention = attention_mod.Attention(memory, clock=clock)
         self.deferred = deferred_mod.Deferred(memory, clock=clock)
         self.runtime = runtime_mod.Runtime(memory, clock=clock)
+        self.tasks = tasks_mod.Tasks(memory, clock=clock)
+        self.task_saved = set()           # tasks this thought saved a checkpoint for
         self.status = None                # its runtime state, set each tick
         self.seated_since = None          # his face at the desk, without a break, since
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
@@ -505,8 +514,26 @@ class Mind:
 
     def working(self):
         """Work of its own that is going, in a few words, or None."""
+        active = [t for t in self.tasks.open() if t["state"] == "active"]
+        if active:
+            return "your task " + tasks_mod.Tasks.line(active[0], short=90)
         jobs = self.jobs.words()
         return ("jobs running: " + "; ".join(jobs))[:120] if jobs else None
+
+    def next_step(self, now):
+        """Resource-aware scheduling of its own work: with nothing else waiting, he not
+        talking to it, nothing it needs short and the arm still, the task whose step is
+        due gets one thought. Bounded by the task's own limits and DAILY_STEPS."""
+        if self.pending or now < self.not_before:
+            return None
+        if not self.runtime.may("task", self.status)[0]:
+            return None
+        t = self.tasks.due(now)
+        if t is None:
+            return None
+        self.pending.append({"kind": "task_step", "ts": now, "detail": {
+            "id": t["id"], "step": t["steps"] + 1, "of": t["max_steps"]}})
+        return t
 
     def assess(self, now, body_ok=True):
         """Its runtime state for this tick: idle, active, conversation, degraded, paused."""
@@ -563,8 +590,13 @@ class Mind:
             self.good_moment(now)
         # While paused a plan stays on its list, where a restart can't lose it.
         for p in ([] if paused else self.plans.take_due(now)):
+            if p.get("task") is not None:          # a task it paused until now
+                self.log(f"picking task {p['task']} up again: {self.tasks.resume(p['task'])}")
             self.pending.append({"kind": "plan_due", "ts": now,
                                  "detail": {"id": p["id"], "plan": p["text"]}})
+        for t in self.tasks.expire(now):
+            self.log(f"task {t['id']} stopped: its time ran out")
+        self.next_step(now)
         if (reflect_mod.due(self.memory, now)
                 or reflect_mod.bedtime(self.memory, now)):
             self.reflect_now()
@@ -636,7 +668,7 @@ class Mind:
         jobs = self.jobs.words()
         if jobs:
             lines.append("Jobs you have running: " + "; ".join(jobs))
-        extra = self._saved_words(now, talking)
+        extra = self._task_words(now, talking) + self._saved_words(now, talking)
         lines += extra
         plans = self.plans.words(limit=3 if talking else None)
         if plans:
@@ -682,7 +714,7 @@ class Mind:
             lines.append("Lessons you wrote:\n" + "\n".join("- " + cut(s) for s in lessons))
         beliefs = recall_mod.rank(
             self.memory.beliefs(limit=1000), lambda b: f"{b['key'].replace('_', ' ')} {b['value']}",
-            about, newest, limit=TALK_BELIEFS - bool(extra) if talking else 12,
+            about, newest, limit=max(1, TALK_BELIEFS - len(extra)) if talking else 12,
             keep_recent=1 if talking else 2,
             updated_of=lambda b: b["updated"], now=now)
         if beliefs:
@@ -739,16 +771,42 @@ class Mind:
                      "see it, and none of it is a question.")
         return "\n\n".join(lines)
 
+    def _task_words(self, now, talking):
+        """Its tasks (Phase 3). Woken for a step: that task in full. In its own time:
+        all open ones, and any that stopped themselves. Mid-reply: one short line, so
+        it can say what it was doing."""
+        tasks = self.tasks.open()
+        if talking:
+            active = [t for t in tasks if t["state"] == "active"]
+            return [("You're partway through your task " + tasks_mod.Tasks.line(active[0], short=90)
+                     + "; it waits while you talk.")[:TALK_LINE]] if active else []
+        out = []
+        step = next((e for e in self.pending if e["kind"] == "task_step"), None)
+        now_on = self.tasks.get(step["detail"]["id"]) if step else None
+        if now_on:
+            out.append(tasks_mod.Tasks.step_words(now_on))
+        rest = [t for t in tasks if not now_on or t["id"] != now_on["id"]]
+        if rest:
+            may, why = self.runtime.may("task", self.status or self.assess(now))
+            out.append(("Your other tasks" if now_on else "Your tasks") + " (you're woken for each "
+                       "step" + ("" if may else f"; waiting now: {why}") + "):\n" + "\n".join(
+                           "- " + tasks_mod.Tasks.line(t) for t in rest))
+        ended = self.tasks.ended_lately(now)
+        if ended:
+            out.append("Tasks that stopped themselves (`task` resume: id with a higher max_steps "
+                       "to go on, or tell him where it stands):\n" + "\n".join(
+                           "- " + tasks_mod.Tasks.line(t) for t in ended[-3:]))
+        return out
+
     def _saved_words(self, now, talking):
         """What it kept for a good moment (Phase 3). In its own time: the list. At a
-        natural break: the top ones, marked as offered. Mid-reply only at a break, one
-        line, inside TALK_ATTENTION."""
+        natural break: the top ones, marked as offered. Mid-reply only at a break, and
+        one line."""
         why = self.attention.natural_break(self.state, self.pending, now)
         if talking:
             rows = self.deferred.offer(1, now) if why else []
-            return [("Saved for a good moment, and " + why + " (say it if it still fits): "
-                     + deferred_mod.Deferred.words(rows, now, line=TALK_LINE - 40)[0])[:TALK_ATTENTION]
-                    ] if rows else []
+            return [(f"Saved for a good moment ({why}): [{rows[0]['id']}] {rows[0]['text']}"
+                     )[:TALK_LINE]] if rows else []
         rows = self.deferred.offer(3, now) if why else []
         rest = [r for r in self.deferred.waiting(now) if all(r["id"] != o["id"] for o in rows)]
         out = []
@@ -1001,10 +1059,15 @@ class Mind:
         there is one, else what it was on before."""
         if any(e["kind"] == "reply" for e in events):
             return self.attention.set_focus("conversation", "talking with him")
+        step = next((e for e in events if e["kind"] == "task_step"), None)
+        t = self.tasks.get(step["detail"]["id"]) if step else None
+        if t:
+            return self.attention.set_focus(
+                "task", "your task " + tasks_mod.Tasks.line(t, short=110), task=t["id"])
         cur = self.attention.focus()
-        if cur["kind"] == "conversation" and not self.memory.conversation(now, CONVO_GAP_S):
-            return self.attention.set_focus("own", "your own time")
-        return cur
+        over = (cur["kind"] == "conversation" and not self.memory.conversation(now, CONVO_GAP_S)) or (
+            cur["kind"] == "task" and (self.tasks.get(cur.get("task")) or {}).get("state") != "active")
+        return self.attention.set_focus("own", "your own time") if over else cur
 
     def think(self, trigger, features):
         hurry = self.talking()                                    # he's waiting
@@ -1015,13 +1078,23 @@ class Mind:
         self.thinking_about = woke_for          # what this thought answers, for the tools
         self.waited = False
         acted, steps, ended, retries, said_any = False, 0, "done", 0, False
-        schemas = tools_mod.TALK if hurry else tools_mod.CORE
+        # With his words waiting it's a reply, not a step: the step comes round again.
+        step = None if hurry else next((e for e in woke_for if e["kind"] == "task_step"), None)
+        self.task_saved = set()
+        # A task step is work: it gets every tool at once, not a round through workshop.
+        schemas = tools_mod.TALK if hurry else tools_mod.SCHEMAS if step else tools_mod.CORE
         waiting = hurry
         interrupts, asked_to_say = 0, False
         spoken = []                                              # what it said out loud
         found = []                                               # tool results worth carrying
         kept = False                                             # it saved something for later
+        cap = STEP_CALLS if step else THOUGHT_CALLS
         while True:
+            if steps >= cap:
+                # No thought runs on without end, whatever the model does (Phase 3).
+                self.log(f"thought stopped at {cap} model calls")
+                ended = "long"
+                break
             reply, new = self.ask_model(
                 self.trim(messages), schemas,
                 MODELS if schemas is tools_mod.SCHEMAS or not waiting else FAST,
@@ -1032,7 +1105,9 @@ class Mind:
                 if not acted and not said_any:
                     # Nothing done yet, so start again with what he just said, as a
                     # thought about him.
-                    self.pending = woke_for + new + self.pending
+                    # A task step set aside for him isn't lost or counted: the task is
+                    # saved, and its step comes round again once he's done talking.
+                    self.pending = [e for e in woke_for if e["kind"] != "task_step"] + new + self.pending
                     self.log("he spoke while I was thinking: thinking again with his words")
                     ended = "interrupted"
                     break
@@ -1070,7 +1145,7 @@ class Mind:
                 self.next_think = self.clock() + back
                 self.not_before = self.clock() + back
                 if steps - retries == 1:
-                    self.pending = woke_for + self.pending
+                    self.pending = [e for e in woke_for if e["kind"] != "task_step"] + self.pending
                 self.log(f"can't think right now: {reply}")
                 if not acted and not said_any and back > HOLD_FOR_HIM_S:
                     self.tell_outage(woke_for)
@@ -1151,11 +1226,15 @@ class Mind:
                                  "content": out})
             # A `wait` next to a tool, with his words unanswered, must not throw away
             # what the tool found: he's still waiting to hear it.
+            if steps == cap - 2:
+                messages.append({"role": "user", "content": WRAP_UP})
             holding = self.waited and hurry and tried and not said_any
             if (self.waited and not holding) or self.restart_wanted or spoke:
                 break
         if not self.waited and not ended.startswith(("budget", "provider", "interrupted")):
-            self.next_think = self.clock() + CHECK_IN_MIN * 60.0
+            soon = self.clock() + CHECK_IN_MIN * 60.0
+            # A step of a task doesn't pull forward a check-in it chose for later.
+            self.next_think = max(self.next_think, soon) if step else soon
         # Someone new and it didn't say who it is. Not when it's about to think about
         # them again in a moment: then it says it itself.
         again = (ended == "interrupted" or (
@@ -1170,6 +1249,11 @@ class Mind:
         told = self.deferred.note_spoken(spoken)
         if told:
             self.log(f"told him what was saved: {told}")
+        if step and ended != "interrupted" and (ended in ("done", "long") or steps - retries > 1):
+            tid = step["detail"]["id"]
+            t = self.tasks.step_done(tid, saved=tid in self.task_saved)
+            if t and t["state"] != "active":
+                self.log(f"task {tid} is {t['state']}: {t['ended_why']}")
 
     def introduce(self, events, said):
         """Make sure anyone new hears who it is (he asked, 2026-11-03: "make sure you
