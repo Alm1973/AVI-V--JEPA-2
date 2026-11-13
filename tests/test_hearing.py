@@ -116,12 +116,35 @@ class TheEchoGate(unittest.TestCase):
     def test_it_hears_again_after_the_tail(self):
         self.lis.speaking(True)
         self.lis.speaking(False)
-        self.clock.tick(hear.ECHO_TAIL_S + 0.01)
+        self.clock.tick(hear.ECHO_TAIL_S + hear.PATH_S + 0.01)
         self.assertFalse(self.lis.deaf)
         self.assertIsNotNone(self.lis.offer([0] * 16000))
 
-    def test_the_tail_is_three_hundred_milliseconds(self):
+    def test_the_tail_is_three_hundred_milliseconds_plus_the_way_back(self):
         self.assertAlmostEqual(hear.ECHO_TAIL_S, 0.3)
+        self.assertAlmostEqual(hear.PATH_S, 0.25)        # his decision, 2026-11-13
+        self.lis.speaking(True)
+        self.lis.speaking(False)
+        self.clock.tick(0.54)
+        self.assertTrue(self.lis.deaf)
+        self.clock.tick(0.02)
+        self.assertFalse(self.lis.deaf)
+
+    def test_the_gate_opens_exactly_a_quarter_second_later_than_before(self):
+        for padded in (0.0, 0.1, 0.2, 0.4, 1.0):
+            old = hear.Listener(clock=self.clock, path_s=0.0)
+            new = hear.Listener(clock=self.clock)
+            for lis in (old, new):
+                lis.speaking(True)
+                lis.speaking(False, padded_s=padded)
+            self.assertAlmostEqual(new._speaking_until - old._speaking_until, 0.25, msg=padded)
+
+    def test_no_way_back_is_the_old_gate(self):
+        lis = hear.Listener(clock=self.clock, path_s=0.0)
+        lis.speaking(True)
+        lis.speaking(False, padded_s=0.4)
+        self.clock.tick(hear.MIN_TAIL_S + 0.01)
+        self.assertFalse(lis.deaf)
 
     def test_silence_the_output_already_played_is_part_of_the_tail(self):
         """A named device plays 0.4 s of silence before the gate learns the
@@ -129,7 +152,7 @@ class TheEchoGate(unittest.TestCase):
         self.lis.speaking(True)
         self.lis.speaking(False, padded_s=0.4)
         self.assertTrue(self.lis.deaf)            # never open at once
-        self.clock.tick(hear.MIN_TAIL_S - 0.01)
+        self.clock.tick(hear.MIN_TAIL_S + hear.PATH_S - 0.01)
         self.assertTrue(self.lis.deaf)
         self.clock.tick(0.02)
         self.assertFalse(self.lis.deaf)
@@ -137,7 +160,7 @@ class TheEchoGate(unittest.TestCase):
     def test_a_little_padding_shortens_it_only_by_that_much(self):
         self.lis.speaking(True)
         self.lis.speaking(False, padded_s=0.1)
-        self.clock.tick(0.19)
+        self.clock.tick(0.19 + hear.PATH_S)
         self.assertTrue(self.lis.deaf)
         self.clock.tick(0.02)
         self.assertFalse(self.lis.deaf)

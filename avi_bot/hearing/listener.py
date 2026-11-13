@@ -26,6 +26,12 @@ import wave
 
 ECHO_TAIL_S = 0.3              # BUILD_SPEC 7.3: after the last audible sound
 MIN_TAIL_S = 0.1               # room and mic latency, whatever silence was played
+# On top of either, always (his decision, 2026-11-13). Measured through the ReSpeaker
+# Lite: V's sound comes back on its mic about 0.63 s after the play call, so the end
+# of its own line reached the detector about 30 ms AFTER the gate had opened (3 of 3
+# lines, scripts/remote/audio_measure.py rerun). This opens it 0.25 s later. Speech
+# he starts in that time is kept: the ear holds a 0.4 s pre-roll through the tail.
+PATH_S = 0.25
 WAKE_WORD = "hey v"            # spotted by speech recognition (ear.py)
 SAMPLE_RATE = 16000            # what both faster-whisper and oWW want
 # What Whisper writes for "hey AVI", said "AH-vee" or as letters. A greeting
@@ -64,13 +70,14 @@ def read_wav(path):
 
 class Listener:
     def __init__(self, detect_wake=None, transcribe=None, clock=time.time,
-                 echo_tail_s=ECHO_TAIL_S, wake_word=WAKE_WORD):
+                 echo_tail_s=ECHO_TAIL_S, wake_word=WAKE_WORD, path_s=PATH_S):
         # detect_wake(samples, rate) -> confidence 0..1
         # transcribe(samples, rate) -> text
         self.detect_wake = detect_wake or (lambda s, r: 0.0)
         self.transcribe = transcribe or (lambda s, r: "")
         self.clock = clock
         self.echo_tail_s = echo_tail_s
+        self.path_s = path_s
         self.wake_word = wake_word
         self._speaking_until = 0.0
         self._speaking = False
@@ -88,11 +95,12 @@ class Listener:
         padded_s: silence the output played after the sound, before this
         call. The tail is counted from the last audible sound, so that
         silence is part of it already (a named device adds 0.4 s, which with
-        the full tail kept the gate shut 0.7 s after V stopped).
+        the full tail kept the gate shut 0.7 s after V stopped). PATH_S comes on
+        top of that in every case: the sound's way back to the mic.
         """
         self._speaking = bool(on)
         if not on:
-            tail = max(MIN_TAIL_S, self.echo_tail_s - max(0.0, padded_s))
+            tail = max(MIN_TAIL_S, self.echo_tail_s - max(0.0, padded_s)) + self.path_s
             self._speaking_until = self.clock() + tail
 
     @property
