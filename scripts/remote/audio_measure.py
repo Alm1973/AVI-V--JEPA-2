@@ -383,5 +383,101 @@ def aec():
     return 0
 
 
+VOLUME_PS1 = os.path.join(os.environ["USERPROFILE"], "avi-remote", "endpoint_volume.ps1")
+LAPTOP = "Speakers (Realtek"
+
+
+def endpoint(*args):
+    import subprocess
+    out = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", VOLUME_PS1,
+                          *[str(a) for a in args]], capture_output=True, text=True).stdout
+    return [l.split("|") for l in out.splitlines() if "|" in l]
+
+
+def outside():
+    """How the board hears a voice that is not its own (his OK, 2026-11-12: the laptop
+    speakers made audible for one minute, then put back exactly). The laptop speakers
+    were muted, so the first run's stand-in voice made no sound. Here they are unmuted
+    at the volume they already had, the stand-in is played at three digital levels and
+    once over V's own voice, and mute and volume are restored whatever happens."""
+    rs_mic, rs_spk = find("input", ("respeaker",)), find("output", ("respeaker",))
+    lap_mic, lap_spk = find("input", ("microphone array",)), find("output", ("speakers (realtek",))
+    was = [r for r in endpoint("get") if r[0].startswith(LAPTOP)]
+    if None in (rs_mic, rs_spk, lap_mic, lap_spk) or len(was) != 1:
+        say(f"FAIL: a device is missing, or not exactly one laptop speaker ({len(was)})")
+        return 1
+    vol0, mute0 = float(was[0][1]), int(was[0][2])
+    say(f"laptop speakers as found: volume {vol0:.3f}, muted {mute0}")
+    ryan, other = voices()
+    v, v_rate = synth(ryan, V_TEXT, 1.15)
+    p, p_rate = synth(other, P_TEXT, 1.0)
+    v16, p16 = to16k(v, v_rate), to16k(p, p_rate)
+    asr = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey V")
+    mics = {"board": Mic(rs_mic), "witness": Mic(lap_mic)}
+    for m in mics.values():
+        m.stream.start()
+    time.sleep(1.0)
+    for m in mics.values():
+        m.take()
+    time.sleep(3.0)
+    floor = {}
+    for name, m in mics.items():
+        fr_ = frames_rms(m.take()[:, 0])
+        floor[name] = float(np.median(fr_)) if len(fr_) else 1.0
+    say("quiet floor dBFS: " + json.dumps({k: db(x) for k, x in floor.items()}))
+
+    def run(label, plays, seconds, refs):
+        for m in mics.values():
+            m.take()
+        threads = [play(*a, **k) for a, k in plays]
+        time.sleep(seconds)
+        for t in threads:
+            t.join(timeout=8)
+        time.sleep(0.6)
+        res = {}
+        for name, m in mics.items():
+            x = m.take()[:, 0]
+            one = {lab: {k: val for k, val in measure(x, ref, floor[name]).items() if k != "power"}
+                   for lab, ref in refs.items()}
+            fr_ = frames_rms(x)
+            one["loudest_frame_dbfs"] = db(fr_.max() if len(fr_) else 0)
+            if name == "board":
+                utts, ear, loud = detect(x)
+                heard = " ".join(asr(u) for u in utts)
+                one["detector"] = {"utterances": len(utts), "loud_frames": int(loud), "threshold": round(ear.threshold())}
+                one["heard"] = {"words": like(heard, P_TEXT)[1], "like_person": like(heard, P_TEXT)[0],
+                                "like_v": like(heard, V_TEXT)[0], "wake": bool(ear_mod.wake_split(heard)[0]),
+                                "echo_of_v": bool(ear_mod.echo_of(heard, V_TEXT))}
+                del heard
+            res[name] = one
+            del x
+        OUT[label] = res
+        say(f"{label}: " + json.dumps(res))
+        time.sleep(1.0)
+
+    vlen, plen = len(v) / v_rate, len(p) / p_rate
+    run("reference_v_through_board", [((rs_spk, v, v_rate), {})], vlen + 1.0, {"v": v16})
+    t0 = time.time()
+    try:
+        say("unmuting the laptop speakers: " + json.dumps(endpoint("set", LAPTOP, vol0, 0)))
+        for gain_db in (0, -12, -24):
+            run(f"person_{gain_db}db", [((lap_spk, p, p_rate), {"gain": 10 ** (gain_db / 20.0)})],
+                plen + 1.0, {"person": p16})
+        run("person_over_v", [((rs_spk, v, v_rate), {}), ((lap_spk, p, p_rate), {"delay": 0.5})],
+            max(vlen, plen + 0.5) + 1.0, {"v": v16, "person": p16})
+    finally:
+        back = endpoint("set", LAPTOP, vol0, mute0)
+        now = [r for r in endpoint("get") if r[0].startswith(LAPTOP)]
+        ok = len(now) == 1 and abs(float(now[0][1]) - vol0) < 0.005 and int(now[0][2]) == mute0
+        say(f"laptop speakers put back after {time.time() - t0:.0f} s: {json.dumps(back)}; "
+            f"now volume {now[0][1] if now else None}, muted {now[0][2] if now else None}; RESTORED: {ok}")
+        for m in mics.values():
+            m.stream.stop()
+            m.stream.close()
+    print("JSON " + json.dumps(OUT))
+    print("RESULT: DONE")
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(aec() if sys.argv[1:] == ["aec"] else main())
+    sys.exit({"aec": aec, "outside": outside}.get((sys.argv[1:] or [""])[0], main)())
