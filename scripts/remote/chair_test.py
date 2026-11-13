@@ -157,7 +157,9 @@ def run():
         say("NOT RUN: " + "; ".join(why))
         print("RESULT: NOT RUN")
         return 2
-    if sys.argv[1:] == ["--check"]:
+    work = "--work" in sys.argv[1:]
+    OUT["mode"] = "work" if work else "quiet room"
+    if "--check" in sys.argv[1:]:
         print("RESULT: CHECKS PASS (nothing played)")
         return 0
     ryan, _ = am.voices()
@@ -205,18 +207,33 @@ def run():
         say(json.dumps(res))
         return res
 
-    v_says("Hi. This is the hearing test. Every time I say go, say: hey V, what time is it. "
-           "Straight after I finish. The first ones in your normal voice.", 1.0)
     n = iter(NUMBERS + ["twelve", "thirteen", "fourteen"])
-    for _ in range(4):
-        trial("A", GO.format(next(n)), TARGET)
-    v_says("Now each one a little quieter than the last.", 1.0)
-    for part, prompt in STEPS:
+    if work:
+        # The room as it is when he works: fan and music left on (2026-11-13). What was
+        # already measured in a quiet room (the quieter steps) is not repeated.
+        v_says("Hi. This is the hearing test, with the room as it usually is. Every time I "
+               "say go, say: hey V, what time is it. In your normal voice.", 1.0)
+        for _ in range(4):
+            trial("A", GO.format(next(n)), TARGET)
         for _ in range(2):
-            trial(part, prompt.format(next(n)), TARGET)
-    v_says("Now please stay quiet while I say a few things.", 2.0)
-    for line in am.LINES[:4]:
-        trial("C", line, None, listen=3.0)
+            trial("B", WAIT.format(next(n)), TARGET, listen=LISTEN_S + 2.0)
+        trial("N", "Now stay quiet for half a minute. Leave the fan and the music on.",
+              None, listen=30.0)
+        v_says("Now please stay quiet while I say a few things.", 2.0)
+        for line in am.LINES[:4]:
+            trial("C", line, None, listen=3.0)
+    else:
+        v_says("Hi. This is the hearing test. Every time I say go, say: hey V, what time is it. "
+               "Straight after I finish. The first ones in your normal voice.", 1.0)
+        for _ in range(4):
+            trial("A", GO.format(next(n)), TARGET)
+        v_says("Now each one a little quieter than the last.", 1.0)
+        for part, prompt in STEPS:
+            for _ in range(2):
+                trial(part, prompt.format(next(n)), TARGET)
+        v_says("Now please stay quiet while I say a few things.", 2.0)
+        for line in am.LINES[:4]:
+            trial("C", line, None, listen=3.0)
     v_says("That's the end of the test. Thank you.", 0.5)
     mic.stream.stop()
     mic.stream.close()
@@ -231,7 +248,26 @@ def run():
                           "loudest_dbfs": [t["levels"].get("loudest_dbfs") for t in part(p)],
                           "frames_over_threshold": [t["levels"].get("frames_over_threshold") for t in part(p)],
                           "threshold_dbfs": [t["levels"].get("threshold_dbfs") for t in part(p)]}
-                      for p in ("A", "Q1", "Q2", "Q3")}
+                      for p in (("A", "B") if work else ("A", "Q1", "Q2", "Q3"))}
+
+    def not_his(rows, target):
+        return [r for r in rows if not target or r["like_target"] < 0.6 or r["like_v_line"] >= 0.6]
+    # False detections: anything passed on that was not his sentence, and what V's own
+    # Hearing would have made of it (a wake or command with nobody in view; a reply
+    # inside the window after V spoke). Words are never shown.
+    others = [r for t in T for r in not_his(t["utterances"], t["part"] in ("A", "B", "Q1", "Q2", "Q3"))]
+    OUT["summary"]["false"] = {
+        "passed_on": len(others),
+        "v_would_act_cold": sum(r["v_cold"] in ("command", "wake", "stop") for r in others),
+        "v_would_take_as_reply": sum(r["v_after_speaking"] in ("followup", "command", "stop") for r in others),
+        "levels_dbfs": sorted(r["dbfs"] for r in others)}
+    if work:
+        N = part("N")[0]
+        OUT["summary"]["N_30s_background"] = {
+            "passed_on": len(N["utterances"]),
+            "v_would_act_cold": sum(r["v_cold"] in ("command", "wake", "stop") for r in N["utterances"]),
+            "v_would_take_as_reply": sum(r["v_after_speaking"] in ("followup", "command", "stop") for r in N["utterances"]),
+            "levels": N["levels"]}
     OUT["summary"]["C_v_heard_its_own_words"] = sum(t["v_heard"] for t in part("C"))
     OUT["summary"]["C_sounds_passed_on"] = sum(len(t["utterances"]) for t in part("C"))
     after = am.endpoint("get")
