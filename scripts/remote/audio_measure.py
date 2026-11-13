@@ -675,17 +675,18 @@ def sample_time(times, i):
     return times[k] - (FRAME - i % FRAME) / RATE
 
 
-def replay(times, x, t_on, t_off, padded, path_s, asr=None, him=None, said=None):
-    """The deployed Listener and Ear, fed a real capture with V's own timings, as V's
-    hearing thread would have seen it. path_s 0 is the gate before 2026-11-13.
-    him: (first sample, last sample) of an outside voice mixed in, to measure."""
+def gate_utterances(times, x, t_on, t_off, padded, path_s, seed=None):
+    """The deployed Listener and Ear, fed a timed capture with V's own play timings, as
+    V's hearing thread would have seen it. Returns ([{first sample, handed_at, audio}],
+    the listener). seed: quiet samples to learn the room's floor from first (default:
+    the capture's last 2 s)."""
     from avi_bot.hearing import listener as listener_mod
     clk = [0.0]
     lis = listener_mod.Listener(clock=lambda: clk[0], path_s=path_s)
     ear = ear_mod.Ear(lis, clock=lambda: clk[0])
-    quiet = x[-2 * RATE:]
+    quiet = x[-2 * RATE:] if seed is None else seed
     for i in range(0, len(quiet) - FRAME + 1, FRAME):         # the room, so the floor is known
-        ear.feed(quiet[i:i + FRAME].astype(np.int16))
+        ear.feed(np.asarray(quiet[i:i + FRAME]).astype(np.int16))
     on = off = False
     utts, started = [], None
     nblocks = len(x) // FRAME
@@ -707,6 +708,13 @@ def replay(times, x, t_on, t_off, padded, path_s, asr=None, him=None, said=None)
             started = k - (len(ear.buf) - 1)                 # its first frame, pre-roll included
         if got is not None:
             utts.append({"first": started * FRAME, "handed_at": t, "audio": got})
+    return utts, lis
+
+
+def replay(times, x, t_on, t_off, padded, path_s, asr=None, him=None, said=None):
+    """gate_utterances, summed up. path_s 0 is the gate before 2026-11-13.
+    him: (first sample, last sample) of an outside voice mixed in, to measure."""
+    utts, lis = gate_utterances(times, x, t_on, t_off, padded, path_s)
     out = {"utterances": len(utts), "gate_open_after_told_s": round(lis._speaking_until - t_off, 3)}
     if him is not None:
         mine = [u for u in utts if u["first"] < him[1] and u["first"] + len(u["audio"]) > him[0]]
