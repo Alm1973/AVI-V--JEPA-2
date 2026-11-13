@@ -32,6 +32,7 @@ sys.path[:0] = [ROOT, os.path.join(ROOT, "assistant")]
 import sounddevice as sd                                    # noqa: E402
 from avi_bot.hearing import ear as ear_mod                  # noqa: E402
 from avi_bot.voice import tts as tts_mod                    # noqa: E402
+# Every mode here leaves the playback devices as it found them; `turns` touches none.
 
 RATE, FRAME = ear_mod.RATE, ear_mod.FRAME
 V_TEXT = "This is a test of my own voice. Seven green boats sail past the old stone bridge."
@@ -656,5 +657,334 @@ def rerun():
     return 0
 
 
+# --- turn-taking, step 1 (his go-ahead, 2026-11-13) ---------------------------------
+# `turns` is the first run. `turns2` is its follow-up: the same lines three times with
+# each utterance that got through described (when, how long, whose words), and the
+# canceller after reopening tested on a canceller that IS adapted at the time.
+LINES = ["It's ten thirty-two.", "Okay, I'll check the clock.", "Paris is the capital of France.",
+         "Yes!", "Do you want me to look?", "That's it, ready to go.", "Got it, back!",
+         "Seven green boats sail past the old stone bridge."]
+HIM_TEXT = "Hey V, what time is it?"
+HIM_DBFS = -12.5            # an outside voice at the board's output, measured 2026-11-13
+OFFSETS = [0.0, 0.1, 0.2, 0.3, 0.5, 0.8]
+
+
+def sample_time(times, i):
+    """When sample i of a timed capture was taken (block arrival, minus what follows it)."""
+    k = min(i // FRAME, len(times) - 1)
+    return times[k] - (FRAME - i % FRAME) / RATE
+
+
+def replay(times, x, t_on, t_off, padded, path_s, asr=None, him=None, said=None):
+    """The deployed Listener and Ear, fed a real capture with V's own timings, as V's
+    hearing thread would have seen it. path_s 0 is the gate before 2026-11-13.
+    him: (first sample, last sample) of an outside voice mixed in, to measure."""
+    from avi_bot.hearing import listener as listener_mod
+    clk = [0.0]
+    lis = listener_mod.Listener(clock=lambda: clk[0], path_s=path_s)
+    ear = ear_mod.Ear(lis, clock=lambda: clk[0])
+    quiet = x[-2 * RATE:]
+    for i in range(0, len(quiet) - FRAME + 1, FRAME):         # the room, so the floor is known
+        ear.feed(quiet[i:i + FRAME].astype(np.int16))
+    on = off = False
+    utts, started = [], None
+    nblocks = len(x) // FRAME
+    for k in range(nblocks + 12):
+        t = times[k] if k < nblocks else times[-1] + (k - nblocks + 1) * FRAME / RATE
+        if not on and t >= t_on:
+            clk[0] = t_on
+            lis.speaking(True)
+            on = True
+        if on and not off and t >= t_off:
+            clk[0] = t_off
+            lis.speaking(False, padded)
+            off = True
+        clk[0] = t
+        f = x[k * FRAME:(k + 1) * FRAME] if k < nblocks else np.zeros(FRAME)
+        was = ear.listening
+        got = ear.feed(f.astype(np.int16))
+        if not was and ear.listening:
+            started = k - (len(ear.buf) - 1)                 # its first frame, pre-roll included
+        if got is not None:
+            utts.append({"first": started * FRAME, "handed_at": t, "audio": got})
+    out = {"utterances": len(utts), "gate_open_after_told_s": round(lis._speaking_until - t_off, 3)}
+    if him is not None:
+        mine = [u for u in utts if u["first"] < him[1] and u["first"] + len(u["audio"]) > him[0]]
+        before = [u for u in utts if u["first"] + len(u["audio"]) <= him[0]]
+        out["v_heard_before_him"] = len(before)
+        if mine:
+            u = mine[0]
+            out["his_start_lost_ms"] = round(1000.0 * max(0, u["first"] - him[0]) / RATE)
+            out["handed_on_after_he_stopped_s"] = round(u["handed_at"] - sample_time(times, him[1]), 2)
+            if asr is not None:
+                heard = asr(u["audio"])
+                out.update(wake=bool(ear_mod.wake_split(heard)[0]), like_him=like(heard, HIM_TEXT)[0],
+                           words=like(heard, HIM_TEXT)[1])
+                del heard
+        else:
+            out["missed"] = True
+    if said is not None:
+        # Each utterance passed on: when it began against the moment the gate was told V
+        # stopped, how long, and how much of it is V's own line (words compared, not kept).
+        out["passed"] = []
+        for u in utts:
+            one = {"began_after_told_s": round(sample_time(times, u["first"]) - t_off, 2),
+                   "seconds": round(len(u["audio"]) / RATE, 2)}
+            if asr is not None:
+                heard = asr(u["audio"])
+                one.update(like_v=like(heard, said)[0], words=like(heard, said)[1],
+                           echo_of_v=bool(ear_mod.echo_of(heard, said)))
+                del heard
+            out["passed"].append(one)
+    for u in utts:
+        del u["audio"]
+    return out
+
+
+def turns():
+    """Steps 2-5 of his list: V's own final syllables against the old and new gate; a
+    voice right after V finishes (mixed into the real capture in software: the
+    laptop speakers stay muted, his instruction); whether that costs any time; and
+    whether the board's canceller stays adapted through silence and reopened streams.
+    Only the board's speaker plays. No setting is changed."""
+    from avi_bot.voice import output as output_mod
+    rs_mic, rs_spk = find("input", ("respeaker",)), find("output", ("respeaker",))
+    lap_mic = find("input", ("microphone array",))
+    if None in (rs_mic, rs_spk):
+        say("FAIL: the board is missing")
+        return 1
+    # Which output V falls back to without the board: its own rule, read only.
+    devs = list(sd.query_devices())
+    fb = ear_mod.pick_device(sd, "output", tuple(n for n in ear_mod.SPEAKERS if n != "respeaker"))
+    vol0 = endpoint("get")
+    default_out = sd.default.device[1]
+    OUT["fallback"] = {"v_picks_with_board": devs[ear_mod.pick_device(sd, "output")]["name"],
+                       "v_picks_without_board": None if fb is None else devs[fb]["name"],
+                       "windows_default_output": devs[default_out]["name"] if default_out is not None and default_out >= 0 else None,
+                       "endpoints": vol0}
+    say("output devices (read only): " + json.dumps(OUT["fallback"]))
+    if lap_mic is not None:
+        w = TimedMic(lap_mic)
+        w.stream.start()
+        time.sleep(4.0)
+        lv = np.array([ear_mod.rms(b) for b in w.take()[1]] or [1.0])
+        w.stream.stop()
+        w.stream.close()
+        OUT["room"] = {"laptop_mic_median_dbfs": db(np.median(lv)), "share_over_-35dbfs": round(float((lv > 583).mean()), 2)}
+        say("room before (laptop mic, levels only): " + json.dumps(OUT["room"]))
+        if OUT["room"]["share_over_-35dbfs"] > 0.3:
+            say("STOPPED: the room is not quiet. Nothing was played.")
+            print("RESULT: NOT QUIET")
+            return 2
+    ryan, other = voices()
+    tuned = tts_mod.Piper(model=ryan, tuning=lambda: {"speed": 1.15, "pitch": 1.0})
+    v_play = output_mod.device_play(sd, rs_spk)               # how V plays: the real function
+    him, him_rate = synth(other, HIM_TEXT, 1.0)
+    him16 = to16k(him, him_rate)
+    fr = frames_rms(him16)
+    him16 = him16 * (32768 * 10 ** (HIM_DBFS / 20.0) / np.sqrt((fr[fr > 0.1 * fr.max()] ** 2).mean()))
+    asr = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey V")
+    mic = TimedMic(rs_mic)
+    mic.stream.start()
+    time.sleep(2.0)
+    mic.take()
+
+    def v_says(text, after=5.0):
+        """One line exactly as V says one: on_sound(True), play, on_sound(False, 0.4)."""
+        samples, rate = tuned.synth(text)
+        wav = output_mod.to_wav(samples, rate)
+        ref = to16k((np.clip(np.asarray(samples, np.float32), -1, 1) * 32767), rate)
+        mic.take()
+        t_on = time.time()
+        v_play(wav)
+        t_off = time.time()
+        time.sleep(after)
+        times, blocks = mic.take()
+        return times, np.concatenate(blocks).astype(np.float32), t_on, t_off, ref
+
+    # 2-4. Lines, twice each; then each capture with an outside voice mixed in after V.
+    cases, mixes = [], []
+    for rep_ in range(2):
+        for n, text in enumerate(LINES):
+            times, x, t_on, t_off, ref = v_says(text)
+            lag, corr = align(x, ref)
+            v_end = sample_time(times, lag + len(ref))
+            fr_ = np.array([ear_mod.rms(x[i:i + FRAME]) for i in range(0, len(x) - FRAME + 1, FRAME)])
+            loud = [k for k in range(len(fr_)) if fr_[k] >= ear_mod.MIN_SPEECH_RMS
+                    and t_on <= times[k] <= v_end + 0.6]
+            last_loud = times[loud[-1]] if loud else None
+            row = {"line": n, "pass": rep_ + 1, "corr": round(corr, 2),
+                   "v_end_after_told_s": round(v_end - t_off, 3),
+                   "last_loud_after_told_s": None if last_loud is None else round(last_loud - t_off, 3)}
+            for name, path in (("old", 0.0), ("new", None)):
+                from avi_bot.hearing import listener as listener_mod
+                r = replay(times, x, t_on, t_off, v_play.padded_s,
+                           listener_mod.PATH_S if path is None else path)
+                row[name] = {"utterances": r["utterances"],
+                             "margin_s": None if last_loud is None else round(t_off + r["gate_open_after_told_s"] - last_loud, 3)}
+            cases.append(row)
+            say("line: " + json.dumps(row))
+            off = OFFSETS[len(mixes) % len(OFFSETS)]
+            start = lag + len(ref) + int(off * RATE)
+            if start + len(him16) < len(x):
+                xm = x.copy()
+                xm[start:start + len(him16)] += him16
+                xm = np.clip(xm, -32768, 32767)
+                mix = {"offset_s": off, "line": n}
+                for name, path in (("old", 0.0), ("new", None)):
+                    from avi_bot.hearing import listener as listener_mod
+                    mix[name] = replay(times, xm, t_on, t_off, v_play.padded_s,
+                                       listener_mod.PATH_S if path is None else path, asr=asr,
+                                       him=(start, start + len(him16)))
+                mixes.append(mix)
+                say("voice after V: " + json.dumps(mix))
+                del xm
+            del x
+            time.sleep(0.5)
+    OUT["lines"], OUT["after_v"] = cases, mixes
+
+    # 5. The canceller: adapted, then silence, then reopened streams.
+    def probe(label):
+        times, x, t_on, t_off, ref = v_says(V_TEXT, after=1.5)
+        lag, corr = align(x, ref)
+        w = windows(x, ref, lag, 1.0)
+        utts, ear, loud = detect(x)
+        heard = " ".join(asr(u) for u in utts)
+        res = {"alike_whole": round(corr, 2), "alike_each_1s": [c for c, _ in w],
+               "dbfs_each_1s": [d for _, d in w], "like_v": like(heard, V_TEXT)[0],
+               "echo_of_v": bool(ear_mod.echo_of(heard, V_TEXT))}
+        del heard, x
+        OUT.setdefault("canceller", {})[label] = res
+        say(f"canceller, {label}: " + json.dumps(res))
+
+    def silence(seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            time.sleep(min(10.0, max(0.0, end - time.time())))
+            mic.take()                                         # dropped, never looked at
+
+    lng, lrate = synth(ryan, LONG, 1.15)
+    for _ in range(2):
+        v_play(output_mod.to_wav(lng.astype(np.float32) / 32767.0, lrate))
+    probe("adapted, at once")
+    for s_ in (30, 120, 300):
+        silence(s_)
+        probe(f"after {s_} s of silence")
+    mic.stream.stop()
+    mic.stream.close()
+    time.sleep(2.0)
+    mic = TimedMic(rs_mic)
+    mic.stream.start()
+    time.sleep(1.0)
+    probe("mic stream closed and reopened")
+    mic.stream.stop()
+    mic.stream.close()
+    time.sleep(60.0)                                           # no stream open at all
+    mic = TimedMic(rs_mic)
+    mic.stream.start()
+    time.sleep(1.0)
+    probe("after 60 s with no stream open (as at a body restart)")
+    mic.stream.stop()
+    mic.stream.close()
+    after = endpoint("get")
+    OUT["endpoints_unchanged"] = after == vol0
+    say(f"playback devices unchanged: {after == vol0}")
+    print("JSON " + json.dumps(OUT))
+    print("RESULT: DONE")
+    return 0
+
+
+def turns2():
+    from avi_bot.voice import output as output_mod
+    from avi_bot.hearing import listener as listener_mod
+    rs_mic, rs_spk = find("input", ("respeaker",)), find("output", ("respeaker",))
+    if None in (rs_mic, rs_spk):
+        say("FAIL: the board is missing")
+        return 1
+    vol0 = endpoint("get")
+    ryan, _ = voices()
+    tuned = tts_mod.Piper(model=ryan, tuning=lambda: {"speed": 1.15, "pitch": 1.0})
+    v_play = output_mod.device_play(sd, rs_spk)
+    asr = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey V")
+    state = {"mic": TimedMic(rs_mic)}
+    state["mic"].stream.start()
+    time.sleep(2.0)
+    state["mic"].take()
+
+    def v_says(text, after):
+        samples, rate = tuned.synth(text)
+        wav = output_mod.to_wav(samples, rate)
+        ref = to16k((np.clip(np.asarray(samples, np.float32), -1, 1) * 32767), rate)
+        state["mic"].take()
+        t_on = time.time()
+        v_play(wav)
+        t_off = time.time()
+        time.sleep(after)
+        times, blocks = state["mic"].take()
+        return times, np.concatenate(blocks).astype(np.float32), t_on, t_off, ref
+
+    rows = []
+    for rep_ in range(3):
+        for n, text in enumerate(LINES):
+            times, x, t_on, t_off, ref = v_says(text, 3.0)
+            row = {"line": n, "pass": rep_ + 1}
+            for name, path in (("old", 0.0), ("new", listener_mod.PATH_S)):
+                r = replay(times, x, t_on, t_off, v_play.padded_s, path, asr=asr, said=text)
+                row[name] = r["passed"]
+            rows.append(row)
+            say("line: " + json.dumps(row))
+            del x
+            time.sleep(0.5)
+    OUT["lines"] = rows
+
+    def probe(label):
+        times, x, t_on, t_off, ref = v_says(V_TEXT, 1.5)
+        lag, corr = align(x, ref)
+        w = windows(x, ref, lag, 1.0)
+        res = {"alike_whole": round(corr, 2), "alike_each_1s": [c for c, _ in w]}
+        del x
+        OUT.setdefault("canceller", {})[label] = res
+        say(f"canceller, {label}: " + json.dumps(res))
+
+    def adapt():
+        lng, lrate = synth(ryan, LONG, 1.15)
+        for _ in range(2):
+            v_play(output_mod.to_wav(lng.astype(np.float32) / 32767.0, lrate))
+
+    def reopen(gap):
+        state["mic"].stream.stop()
+        state["mic"].stream.close()
+        time.sleep(gap)
+        state["mic"] = TimedMic(rs_mic)
+        state["mic"].stream.start()
+        time.sleep(1.0)
+
+    def silence(seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            time.sleep(min(10.0, max(0.0, end - time.time())))
+            state["mic"].take()
+
+    adapt()
+    probe("adapted, at once")
+    reopen(2.0)
+    probe("adapted, then the mic stream closed and reopened")
+    adapt()
+    probe("adapted again")
+    reopen(60.0)
+    probe("adapted, then 60 s with no stream open")
+    adapt()
+    silence(200)
+    probe("adapted, then 200 s of silence")
+    state["mic"].stream.stop()
+    state["mic"].stream.close()
+    OUT["endpoints_unchanged"] = endpoint("get") == vol0
+    say(f"playback devices unchanged: {OUT['endpoints_unchanged']}")
+    print("JSON " + json.dumps(OUT))
+    print("RESULT: DONE")
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit({"aec": aec, "outside": outside, "rerun": rerun}.get((sys.argv[1:] or [""])[0], main)())
+    sys.exit({"aec": aec, "outside": outside, "rerun": rerun, "turns": turns, "turns2": turns2}.get(
+        (sys.argv[1:] or [""])[0], main)())
