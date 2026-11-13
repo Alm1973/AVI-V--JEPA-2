@@ -87,6 +87,10 @@ class Runtime:
             out.append({"what": f"memory is tight ({ram:.1f} GB free)", "blocks": True})
         if state.get("arm") not in (None, "ok"):
             out.append({"what": f"arm: {state['arm']}", "blocks": False})
+        sight = state.get("sight") or {}
+        if not sight.get("ok", True) and sight.get("state") not in (None, "starting"):
+            # Perception is degraded (Phase 4): said, and it doesn't stop its own work.
+            out.append({"what": f"you can't see: the camera is {sight['state']}", "blocks": False})
         return out
 
     # --- the state ----------------------------------------------------------

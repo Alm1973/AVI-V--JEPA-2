@@ -17,6 +17,12 @@ States:
   failing   it is open and its reads are failing
   missing   it could not be opened
   frozen    frames arrive, all byte-for-byte the same, in a room that is not dark
+
+A frame that is byte-for-byte the last one is never a new picture (his decision,
+2026-11-12): a live sensor's noise makes every frame differ, so a repeat is the driver
+handing back its buffer. It is counted, but it does not become "the newest frame", so
+no one downstream can take it for a fresh look; after STALLED_S of nothing but repeats
+the state is frozen, and after FROZEN_S the grabber closes the camera and opens it again.
 """
 import threading
 import time
@@ -25,7 +31,7 @@ import zlib
 STALE_FRAME_S = 3.0     # a frame older than this is not "what the camera sees now"
 STALLED_S = 5.0         # no new frame for this long: stalled
 STARTING_S = 30.0       # a start may take this long (8 s warm-up, 20 s between tries)
-FROZEN_S = 30.0         # the same bytes this long, lights on: the picture is frozen
+FROZEN_S = 30.0         # nothing but repeats this long: close the camera and open it again
 LOST_AFTER_S = 10.0     # not ok this long: say so, once
 BACK_AFTER_S = 3.0      # ok again this long: say that too
 
@@ -49,21 +55,23 @@ class CameraHealth:
         self.started = clock()
         self.open = False
         self.opened_at = None
-        self.frame_at = None         # when the newest frame was taken
+        self.frame_at = None         # when the newest NEW picture was taken
+        self.arrived_at = None       # when the newest frame of any kind came, repeats too
         self.frames = 0
+        self.repeats = 0             # frames since then that were the same bytes again
         self.read_failures = 0       # since the last good frame
         self.read_failed_at = None
         self.opens = 0
         self.open_failures = 0       # in a row
         self.error = None
-        self._same_since = None      # the picture has been identical since
-        self._digest = None
+        self._digest = None          # of the newest new picture
         self._recent = []            # frame times, for a rate
 
     # --- the grabber reports ------------------------------------------------
     def opened(self):
         with self.lock:
             self.open, self.opened_at = True, self.clock()
+            self.repeats = 0             # a reopened camera gets a whole FROZEN_S to prove itself
             self.opens += 1
             self.open_failures = 0
 
@@ -88,24 +96,36 @@ class CameraHealth:
             self.read_failed_at = self.clock()
 
     def frame(self, jpeg=None, dark=False, at=None):
-        """A new frame arrived. `jpeg` (its bytes) lets a frozen picture be told from
-        a live one; `dark` says the room is too dark for that test to mean anything
-        (a black frame encodes to the same bytes every time)."""
+        """A frame arrived. Returns (when, fresh). `jpeg` (its bytes) tells a repeat
+        from a new picture; `dark` says the room is too dark for that test to mean
+        anything (a black frame encodes to the same bytes every time), and a frame
+        with no bytes given is taken as new."""
         with self.lock:
             now = self.clock() if at is None else at
-            self.frame_at = now
+            self.arrived_at = now
             self.frames += 1
             self.read_failures = 0
             self.error = None
             self._recent = [t for t in self._recent if now - t < 5.0] + [now]
             digest = None if jpeg is None or dark else (len(jpeg), zlib.crc32(jpeg))
-            if digest is None or digest != self._digest:
-                self._digest, self._same_since = digest, now
-            return now
+            if digest is not None and digest == self._digest:
+                self.repeats += 1
+                return now, False
+            self._digest, self.frame_at, self.repeats = digest, now, 0
+            return now, True
+
+    def frozen_for(self, now=None):
+        """Seconds it has given nothing but the same picture (0 when it isn't doing
+        that), counted from the last new picture or from when it was last opened."""
+        with self.lock:
+            if not self.repeats or self.frame_at is None:
+                return 0.0
+            now = self.clock() if now is None else now
+            return max(0.0, now - max(self.frame_at, self.opened_at or 0.0))
 
     # --- everyone else reads ------------------------------------------------
     def age(self, now=None):
-        """Seconds since the newest frame was taken; None before the first."""
+        """Seconds since the newest new picture was taken; None before the first."""
         with self.lock:
             if self.frame_at is None:
                 return None
@@ -116,9 +136,10 @@ class CameraHealth:
             now = self.clock() if now is None else now
             age = None if self.frame_at is None else max(0.0, now - self.frame_at)
             if age is not None and age <= STALLED_S:
-                frozen = (self._digest is not None and self._same_since is not None
-                          and now - self._same_since >= FROZEN_S)
-                state = FROZEN if frozen else OK
+                state = OK
+            elif (self.repeats and self.arrived_at is not None
+                  and now - self.arrived_at <= STALLED_S):
+                state = FROZEN               # frames keep coming; none is a new picture
             elif self.open_failures:
                 state = MISSING              # the last try to open it failed
             elif age is None and now - self.started < STARTING_S:
@@ -127,8 +148,7 @@ class CameraHealth:
                 state = FAILING
             else:
                 state = STALLED
-            since = (self._same_since if state == FROZEN
-                     else self.frame_at if self.frame_at is not None else self.started)
+            since = self.frame_at if self.frame_at is not None else self.started
             recent = [t for t in self._recent if now - t < 5.0]
             span = recent[-1] - recent[0] if len(recent) > 1 else 0.0
             fps = (len(recent) - 1) / span if span > 0 else 0.0
@@ -137,7 +157,7 @@ class CameraHealth:
                    "frame_age_s": None if age is None else round(age, 2),
                    "for_s": 0.0 if state == OK else round(max(0.0, now - since), 1),
                    "fps": round(fps, 1), "frames": self.frames, "opens": self.opens,
-                   "read_failures": self.read_failures}
+                   "read_failures": self.read_failures, "repeats": self.repeats}
             if self.error and state != OK:
                 out["error"] = self.error
             return out

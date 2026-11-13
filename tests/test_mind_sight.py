@@ -2,7 +2,7 @@
 from the camera is then worded as the past."""
 import unittest
 
-from tests.test_mind import BASE, Base, _calls, attention_mod, np, state_mod
+from tests.test_mind import BASE, Base, _calls, attention_mod, np, runtime_mod, state_mod
 
 STALLED = {"state": "stalled", "ok": False, "frame_at": BASE - 240, "frame_age_s": 240.0,
            "for_s": 240.0}
@@ -53,6 +53,18 @@ class Told(Base):
         back = a.score({"kind": "camera_back", "detail": {"blind_s": 300}})
         self.assertGreaterEqual(lost["urgency"], attention_mod.URGENT)
         self.assertLess(back["urgency"], attention_mod.HOLD_BELOW)
+
+    def test_a_blind_camera_is_a_degraded_state_that_does_not_stop_its_work(self):
+        r = runtime_mod.Runtime(self.memory, clock=lambda: self.now[0])
+        r.free_ram = None
+        for state in ("stalled", "frozen", "missing", "failing"):
+            st = r.assess({"sight": dict(STALLED, state=state)}, "alone")
+            self.assertEqual(st["state"], "degraded", state)
+            self.assertIn(f"you can't see: the camera is {state}", st["why"])
+            self.assertTrue(runtime_mod.Runtime.may("task", st)[0])
+        self.assertEqual(r.assess({"sight": OK}, "alone")["state"], "idle")
+        self.assertEqual(r.assess({"sight": {"state": "starting", "ok": False}}, "alone")["state"], "idle")
+        self.assertEqual(r.assess({}, "alone")["state"], "idle")
 
     def test_a_lost_camera_gets_a_thought_that_is_shown_why(self):
         m = self.mind([_calls(("wait", {"minutes": 30}))])

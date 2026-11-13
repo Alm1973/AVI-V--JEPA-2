@@ -37,7 +37,7 @@ import settings
 from observer import open_camera, read_fresh
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from avi_bot.perception.camera_health import CameraHealth  # noqa: E402
+from avi_bot.perception.camera_health import FROZEN_S, CameraHealth  # noqa: E402
 
 BOUNDARY = "avi-frame"
 
@@ -84,11 +84,18 @@ class Latest:
                 done.set()
 
     def put(self, jpeg, dark=False):
+        """Keep a frame as the newest. The very same bytes again are not a new frame
+        (camera_health.py): they are counted and dropped, so nothing that waits for
+        a newer frame, and nothing that asks how old the picture is, is fooled."""
         with self.lock:
+            at, fresh = self.health.frame(jpeg, dark=dark)
+            if not fresh:
+                return False
             self.jpeg = jpeg
             self.seq += 1
-            self.at = self.health.frame(jpeg, dark=dark)
+            self.at = at
             self.lock.notify_all()
+            return True
 
     def age(self, now=None):
         """Seconds since the newest frame was taken; None before the first. A frame
@@ -269,6 +276,11 @@ def grab_frames(cap, latest, args, deadline):
         ok, buf = cv2.imencode(".jpg", frame, params)
         if ok:
             latest.put(buf.tobytes(), dark=dark)
+            frozen = latest.health.frozen_for()
+            if frozen >= FROZEN_S:
+                # The driver keeps handing back one picture. Reads "succeed", so the
+                # no-frames rule above never fires: close it and open it again.
+                raise RuntimeError(f"the picture has been frozen for {frozen:.0f} s")
         time.sleep(max(0.0, period - (time.time() - t0)))
 
 

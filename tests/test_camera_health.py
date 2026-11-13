@@ -97,24 +97,67 @@ class Health(unittest.TestCase):
         self.assertEqual(st["opens"], 1)
         self.assertIsNone(ch.words(st))
 
-    def test_the_very_same_picture_for_long_is_frozen(self):
+    def test_the_very_same_bytes_again_is_not_a_new_picture(self):
         self.h.opened()
-        for _ in range(int(ch.FROZEN_S * 10) + 5):
+        self.frames(5)
+        fresh_at = self.clock.t
+        for _ in range(20):
             self.clock.t += 0.1
-            self.h.frame(b"one frame, again and again")
+            at, fresh = self.h.frame(b"frame-4")          # the last one, handed back again
+            self.assertFalse(fresh)
+        self.assertEqual(self.h.status()["frame_at"], fresh_at)
+        self.assertAlmostEqual(self.h.age(), 2.0)
+        self.assertEqual(self.h.repeats, 20)
+
+    def test_nothing_but_repeats_is_frozen_and_says_for_how_long(self):
+        self.h.opened()
+        self.frames(5)
+        for _ in range(80):
+            self.clock.t += 0.1
+            self.h.frame(b"frame-4")
         st = self.h.status()
         self.assertEqual(st["state"], ch.FROZEN)
         self.assertFalse(st["ok"])
-        self.assertGreaterEqual(st["for_s"], ch.FROZEN_S)
-        self.frames(2, start=900)                     # it moves again
+        self.assertAlmostEqual(st["for_s"], 8.0, delta=0.1)
+        self.assertAlmostEqual(st["frame_age_s"], 8.0, delta=0.1)
+        self.assertAlmostEqual(self.h.frozen_for(), 8.0, delta=0.1)
+        self.assertIn("very same picture", ch.words(st))
+        self.frames(2, start=900)                     # a new picture: it is live again
+        self.assertTrue(self.h.status()["ok"])
+        self.assertEqual(self.h.frozen_for(), 0.0)
+
+    def test_one_repeat_among_new_frames_is_not_a_fault(self):
+        self.h.opened()
+        self.frames(5)
+        self.clock.t += 0.1
+        self.h.frame(b"frame-4")
+        self.frames(5, start=10)
         self.assertTrue(self.h.status()["ok"])
 
     def test_a_dark_room_is_not_a_frozen_camera(self):
         self.h.opened()
         for _ in range(int(ch.FROZEN_S * 10) + 5):
             self.clock.t += 0.1
-            self.h.frame(b"black", dark=True)
+            at, fresh = self.h.frame(b"black", dark=True)
+            self.assertTrue(fresh)
         self.assertTrue(self.h.status()["ok"])
+        self.assertEqual(self.h.frozen_for(), 0.0)
+
+    def test_a_reopened_camera_gets_a_whole_window_to_prove_itself(self):
+        self.h.opened()
+        self.frames(5)
+        for _ in range(int(ch.FROZEN_S * 10) + 5):
+            self.clock.t += 0.1
+            self.h.frame(b"frame-4")
+        self.assertGreaterEqual(self.h.frozen_for(), ch.FROZEN_S)
+        self.h.closed()
+        self.clock.t += 20
+        self.h.opened()
+        self.assertEqual(self.h.frozen_for(), 0.0)
+        self.clock.t += 1
+        self.h.frame(b"frame-4")                      # still the same picture
+        self.assertAlmostEqual(self.h.frozen_for(), 1.0)
+        self.assertFalse(self.h.status()["ok"])       # and still not a fresh look
 
 
 class StaleFrames(unittest.TestCase):
@@ -154,6 +197,19 @@ class StaleFrames(unittest.TestCase):
         want = ch.newer_than(self.latest, -1)
         self.latest.put(b"new")
         self.assertEqual(self.latest.get_after(want, timeout=0.1), (b"new", 2))
+
+    def test_a_repeated_frame_is_dropped_not_handed_out_as_new(self):
+        self.assertTrue(self.latest.put(b"a picture"))
+        for _ in range(100):
+            self.clock.t += 0.1
+            self.assertFalse(self.latest.put(b"a picture"))
+        self.assertEqual((self.latest.seq, self.latest.at), (1, 1000.0))
+        self.assertAlmostEqual(self.latest.age(), 10.0)
+        want = ch.newer_than(self.latest, -1)             # stale: only a newer one will do
+        self.assertEqual(self.latest.get_after(want, timeout=0.05)[0], None)
+        self.assertEqual(self.latest.get_after(1, timeout=0.05)[0], None)   # a waiting loop gets nothing
+        self.assertTrue(self.latest.put(b"a new picture"))
+        self.assertEqual(self.latest.get_after(want, timeout=0.1), (b"a new picture", 2))
 
     def test_asking_for_a_frame_after_a_given_one_is_unchanged(self):
         self.latest.put(b"a")
@@ -227,6 +283,88 @@ class GrabberReports(unittest.TestCase):
         self.assertIsNotNone(latest.at)
 
 
+class FrozenRecovery(unittest.TestCase):
+    """Reads that "succeed" with the same picture never trip the no-frames rule, so
+    the grabber has its own: close the camera and open it again."""
+
+    class Frame:
+        shape = (480, 640, 3)
+
+        def __getitem__(self, key):
+            return self
+
+        def mean(self):
+            return 90.0
+
+    class Buf:
+        def __init__(self, data):
+            self.data = data
+
+        def tobytes(self):
+            return self.data
+
+    def test_a_frozen_picture_makes_the_grabber_give_the_camera_up(self):
+        cs = load_stream()
+        clock = Clock()
+        latest = cs.Latest(clock=clock)
+        latest.health.opened()
+
+        def read(cap, drain=2):
+            clock.t += 1.0
+            return True, self.Frame()
+        cs.read_fresh = read
+        cs.cv2.imencode = lambda ext, frame, params: (True, self.Buf(b"one picture"))
+        with self.assertRaises(RuntimeError) as raised:
+            cs.grab_frames(None, latest, types.SimpleNamespace(fps=1000, quality=80, width=0),
+                           time.time() + 5)
+        self.assertIn("frozen for", str(raised.exception))
+        self.assertEqual(latest.seq, 1)                   # one picture was ever handed out
+        self.assertGreaterEqual(clock.t - latest.at, ch.FROZEN_S)
+
+    def test_the_grabber_reopens_it_and_says_why(self):
+        cs = load_stream()
+        latest = cs.Latest()
+        opened = []
+
+        class Cap:
+            def release(self):
+                pass
+
+        def opener(index, dark_ok=False):
+            opened.append(1)
+            return Cap()
+
+        def frames(cap, latest_, args, deadline):
+            if len(opened) == 1:
+                raise RuntimeError("the picture has been frozen for 30 s")
+            latest_.stop.set()
+        cs.open_camera, cs.grab_frames, cs.REOPEN_S = opener, frames, 0.0
+        cs.grabber(latest, types.SimpleNamespace(camera=0), time.time() + 5)
+        self.assertEqual(len(opened), 2)
+        self.assertEqual(latest.health.opens, 2)
+        self.assertIn("frozen", latest.health.error)
+
+    def test_a_live_camera_is_never_reopened_for_it(self):
+        cs = load_stream()
+        clock = Clock()
+        latest = cs.Latest(clock=clock)
+        latest.health.opened()
+        n = [0]
+
+        def read(cap, drain=2):
+            clock.t += 1.0
+            n[0] += 1
+            if n[0] > 3 * int(ch.FROZEN_S):
+                latest.stop.set()
+            return True, self.Frame()
+        cs.read_fresh = read
+        cs.cv2.imencode = lambda ext, frame, params: (True, self.Buf(b"picture %d" % n[0]))
+        cs.grab_frames(None, latest, types.SimpleNamespace(fps=1000, quality=80, width=0),
+                       time.time() + 5)
+        self.assertEqual(latest.seq, n[0])
+        self.assertTrue(latest.health.status()["ok"])
+
+
 class Watching(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
@@ -271,6 +409,17 @@ class Watching(unittest.TestCase):
         for _ in range(20):
             self.clock.t += 1
             self.assertIsNone(w.update(h.status(), self.clock.t))
+
+    def test_a_frozen_picture_is_reported_lost_like_any_other(self):
+        self.run_for(10)
+        got = []
+        for _ in range(25):
+            self.clock.t += 1.0
+            self.h.frame(b"the same")
+            got.append(self.w.update(self.h.status(), self.clock.t))
+        lost = [g for g in got if g]
+        self.assertEqual([k for k, _ in lost], ["camera_lost"])
+        self.assertEqual(lost[0][1]["state"], ch.FROZEN)
 
     def test_a_camera_missing_from_the_start_is_reported(self):
         h, w = ch.CameraHealth(self.clock), ch.Watch()
