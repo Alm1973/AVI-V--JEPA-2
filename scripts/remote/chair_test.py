@@ -14,10 +14,18 @@ THREE QUESTIONS
 
 WHAT HE DOES (about 3 minutes; V's voice tells him each time)
   Every time V says "go", he says: "Hey V, what time is it?"
-  A. Six times: "Number N. Go." He says it straight away, normal voice.
-  B. Three times: "Number N. Count to two in your head, then go."
-  C. "Stay quiet now", then six lines of V's own. He says nothing.
-  D. Twice: "Number N. Quieter. Go." A little quieter than normal (a margin check).
+  A. Four times: "Number N. Go." Straight away, normal voice.
+  Q1, Q2, Q3. Twice each, quieter step by step: "a bit quieter", "quieter again",
+     "very quiet now". This finds where hearing stops.
+  C. "Stay quiet now", then four lines of V's own. He says nothing.
+  (Version 2, 2026-11-13. Version 1 had B, a pause first, 3/3 heard, and D, quieter,
+  0/2 heard with no numbers kept on why.)
+
+PER TRY, numbers only: whether he was heard and every word right; whether V would have
+woken on it with no help (V's own ear.Hearing, fresh, so "hey V" is needed) and as a
+reply right after V spoke (V's own ear.Hearing after spoke()); and, heard or not, the
+loudest frame after the gate opened, how many frames crossed V's speech threshold, and
+the threshold itself, so a miss can be explained.
 
 PRIVACY. His voice is real here. It stays in memory, is reduced to numbers, and is
 dropped. Nothing a microphone picks up is written to disk; no transcript is printed or
@@ -42,7 +50,8 @@ TARGET = "Hey V, what time is it?"
 NUMBERS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"]
 GO = "Number {}. Go."
 WAIT = "Number {}. Count to two in your head, then go."
-QUIET = "Number {}. Quieter. Go."
+STEPS = [("Q1", "Number {}. A bit quieter. Go."), ("Q2", "Number {}. Quieter again. Go."),
+         ("Q3", "Number {}. Very quiet now. Go.")]
 LISTEN_S = 6.0
 MIN_VOLUME = 0.5          # the board's speaker under this: he may not hear the prompts
 OUT = {}
@@ -87,10 +96,35 @@ def checks():
     return not why, why, f, rs_mic, rs_spk
 
 
-def utterances_after(times, x, t_on, t_off, padded, seed):
+def utterances_after(times, x, t_on, t_off, padded, seed, trace=None):
     """V's hearing on this capture, with the gate as deployed (listener.PATH_S)."""
     from avi_bot.hearing import listener as listener_mod
-    return am.gate_utterances(times, x, t_on, t_off, padded, listener_mod.PATH_S, seed=seed)
+    return am.gate_utterances(times, x, t_on, t_off, padded, listener_mod.PATH_S, seed=seed, trace=trace)
+
+
+def hearing_says(audio, began, t_off, spot, careful):
+    """What V's own Hearing makes of one utterance: (cold, after V spoke). Cold is a
+    fresh Hearing (nobody in view, no window open): "hey V" is needed. After is a
+    Hearing told V just finished speaking. Kinds only; the words are dropped."""
+    clk = [began]
+    cold = ear_mod.Hearing(spot, careful, clock=lambda: clk[0]).hear(audio, began)
+    after = ear_mod.Hearing(spot, careful, clock=lambda: clk[0])
+    clk[0] = t_off
+    after.spoke()
+    clk[0] = began
+    warm = after.hear(audio, began)
+    return (cold[0] if cold else None), (warm[0] if warm else None)
+
+
+def window(trace, t_from, t_to):
+    """The frames V's ear could have used: after the gate opened, before the end."""
+    w = [(lv, th) for t, lv, th, deaf in trace if t_from <= t <= t_to and not deaf]
+    if not w:
+        return {}
+    lv = np.array([a for a, _ in w])
+    th = np.array([b for _, b in w])
+    return {"loudest_dbfs": am.db(lv.max()), "frames_over_threshold": int((lv >= th).sum()),
+            "threshold_dbfs": am.db(np.median(th)), "frames": len(w)}
 
 
 def score(utts, times, t_off, target, said, spot, careful):
@@ -100,14 +134,16 @@ def score(utts, times, t_off, target, said, spot, careful):
     out = []
     for u in utts:
         a = u["audio"].astype(np.float32)
-        quick = spot(u["audio"]) if spot else ""
+        quick = spot(u["audio"][:int(ear_mod.SPOT_S * RATE)]) if spot else ""
         full = careful(u["audio"]) if careful else ""
+        cold, warm = hearing_says(u["audio"], am.sample_time(times, u["first"]), t_off, spot, careful)
         out.append({"began_after_v_s": round(am.sample_time(times, u["first"]) - t_off, 2),
                     "seconds": round(len(a) / RATE, 2), "dbfs": am.db(np.sqrt((a ** 2).mean())),
                     "wake_quick": bool(ear_mod.wake_split(quick)[0]),
                     "wake_careful": bool(ear_mod.wake_split(full)[0]),
                     "like_target": am.like(full, target)[0], "words": am.like(full, target)[1],
-                    "like_v_line": am.like(full, said)[0], "echo_of_v": bool(ear_mod.echo_of(full, said))})
+                    "like_v_line": am.like(full, said)[0], "echo_of_v": bool(ear_mod.echo_of(full, said)),
+                    "v_cold": cold, "v_after_speaking": warm})
         del quick, full, a
     return out
 
@@ -153,12 +189,16 @@ def run():
 
     def trial(part, prompt, target, listen=LISTEN_S):
         times, x, t_on, t_off = v_says(prompt, listen)
-        utts, lis = utterances_after(times, x, t_on, t_off, v_play.padded_s, seed)
+        trace = []
+        utts, lis = utterances_after(times, x, t_on, t_off, v_play.padded_s, seed, trace)
         rows = score(utts, times, t_off, target or TARGET, prompt, spot, careful)
         his = [r for r in rows if target and r["like_target"] >= 0.6 and r["like_v_line"] < 0.6]
         res = {"part": part, "gate_open_after_v_s": round(lis._speaking_until - t_off, 2),
                "utterances": rows, "heard_him": bool(his),
                "wake": any(r["wake_quick"] and r["wake_careful"] for r in his),
+               "v_cold_command": any(r["v_cold"] == "command" for r in his),
+               "v_after_speaking_heard": any(r["v_after_speaking"] in ("followup", "command") for r in his),
+               "levels": window(trace, lis._speaking_until, times[-1]),
                "v_heard": sum(r["echo_of_v"] or r["like_v_line"] >= 0.6 for r in rows)}
         del x
         OUT.setdefault("trials", []).append(res)
@@ -166,36 +206,34 @@ def run():
         return res
 
     v_says("Hi. This is the hearing test. Every time I say go, say: hey V, what time is it. "
-           "Straight after I finish, in your normal voice.", 1.0)
-    n = iter(NUMBERS)
-    for _ in range(6):
+           "Straight after I finish. The first ones in your normal voice.", 1.0)
+    n = iter(NUMBERS + ["twelve", "thirteen", "fourteen"])
+    for _ in range(4):
         trial("A", GO.format(next(n)), TARGET)
-    for _ in range(3):
-        trial("B", WAIT.format(next(n)), TARGET, listen=LISTEN_S + 2.0)
+    v_says("Now each one a little quieter than the last.", 1.0)
+    for part, prompt in STEPS:
+        for _ in range(2):
+            trial(part, prompt.format(next(n)), TARGET)
     v_says("Now please stay quiet while I say a few things.", 2.0)
-    for line in am.LINES[:6]:
+    for line in am.LINES[:4]:
         trial("C", line, None, listen=3.0)
-    v_says("Last two. A little quieter than your normal voice.", 1.0)
-    for _ in range(2):
-        trial("D", QUIET.format(next(n)), TARGET)
     v_says("That's the end of the test. Thank you.", 0.5)
     mic.stream.stop()
     mic.stream.close()
 
     T = OUT["trials"]
     part = lambda p: [t for t in T if t["part"] == p]
-    OUT["summary"] = {
-        "A_heard": f"{sum(t['heard_him'] for t in part('A'))}/{len(part('A'))}",
-        "A_wake": f"{sum(t['wake'] for t in part('A'))}/{len(part('A'))}",
-        "B_heard": f"{sum(t['heard_him'] for t in part('B'))}/{len(part('B'))}",
-        "C_v_heard_itself": sum(t["v_heard"] + len(t["utterances"]) for t in part("C")),
-        "D_heard_quieter": f"{sum(t['heard_him'] for t in part('D'))}/{len(part('D'))}",
-        "v_heard_itself_in_A_B_D": sum(t["v_heard"] for t in T if t["part"] in "ABD"),
-        "his_level_dbfs": sorted(r["dbfs"] for t in T if t["part"] in "ABD" for r in t["utterances"]
-                                 if r["like_target"] >= 0.6 and r["like_v_line"] < 0.6),
-        "his_start_after_v_s": sorted(r["began_after_v_s"] for t in part("A") for r in t["utterances"]
-                                      if r["like_target"] >= 0.6 and r["like_v_line"] < 0.6),
-    }
+    def count(p, key):
+        got = part(p)
+        return f"{sum(bool(t[key]) for t in got)}/{len(got)}"
+    OUT["summary"] = {p: {"heard": count(p, "heard_him"), "v_would_wake_cold": count(p, "v_cold_command"),
+                          "v_hears_it_as_a_reply": count(p, "v_after_speaking_heard"),
+                          "loudest_dbfs": [t["levels"].get("loudest_dbfs") for t in part(p)],
+                          "frames_over_threshold": [t["levels"].get("frames_over_threshold") for t in part(p)],
+                          "threshold_dbfs": [t["levels"].get("threshold_dbfs") for t in part(p)]}
+                      for p in ("A", "Q1", "Q2", "Q3")}
+    OUT["summary"]["C_v_heard_its_own_words"] = sum(t["v_heard"] for t in part("C"))
+    OUT["summary"]["C_sounds_passed_on"] = sum(len(t["utterances"]) for t in part("C"))
     after = am.endpoint("get")
     OUT["playback_unchanged"] = after == found["playback"]
     say("summary: " + json.dumps(OUT["summary"]))

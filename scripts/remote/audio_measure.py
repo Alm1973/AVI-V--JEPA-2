@@ -675,11 +675,12 @@ def sample_time(times, i):
     return times[k] - (FRAME - i % FRAME) / RATE
 
 
-def gate_utterances(times, x, t_on, t_off, padded, path_s, seed=None):
+def gate_utterances(times, x, t_on, t_off, padded, path_s, seed=None, trace=None):
     """The deployed Listener and Ear, fed a timed capture with V's own play timings, as
     V's hearing thread would have seen it. Returns ([{first sample, handed_at, audio}],
     the listener). seed: quiet samples to learn the room's floor from first (default:
-    the capture's last 2 s)."""
+    the capture's last 2 s). trace: a list to append (time, level, threshold, deaf) to,
+    one per frame, so a miss can be explained."""
     from avi_bot.hearing import listener as listener_mod
     clk = [0.0]
     lis = listener_mod.Listener(clock=lambda: clk[0], path_s=path_s)
@@ -703,6 +704,8 @@ def gate_utterances(times, x, t_on, t_off, padded, path_s, seed=None):
         clk[0] = t
         f = x[k * FRAME:(k + 1) * FRAME] if k < nblocks else np.zeros(FRAME)
         was = ear.listening
+        if trace is not None:
+            trace.append((t, ear_mod.rms(f), ear.threshold(), lis.deaf))
         got = ear.feed(f.astype(np.int16))
         if not was and ear.listening:
             started = k - (len(ear.buf) - 1)                 # its first frame, pre-roll included
