@@ -93,6 +93,8 @@ class Mic:
 
 
 def play(device, samples, rate, gain=1.0, delay=0.0):
+    gain = 1.0 if gain is None else gain
+
     def run():
         time.sleep(delay)
         a = (samples.astype(np.float32) * gain).astype(np.int16)
@@ -479,5 +481,180 @@ def outside():
     return 0
 
 
+class TimedMic(Mic):
+    """As Mic, and when each 80 ms block arrived."""
+
+    def __init__(self, device):
+        super().__init__(device)
+        self.stream = sd.InputStream(device=device, samplerate=RATE, channels=self.ch, dtype="int16",
+                                     blocksize=FRAME,
+                                     callback=lambda d, n, t, s: self.blocks.append((time.time(), d[:, 0].copy())))
+
+    def take(self):
+        got, self.blocks = self.blocks, []
+        return [t for t, _ in got], [b for _, b in got]
+
+
+class Gate:
+    """V's echo gate as it runs (listener.py): deaf while it plays and for the tail."""
+
+    def __init__(self):
+        self.now, self.start, self.done, self.open_at = 0.0, None, None, None
+
+    @property
+    def deaf(self):
+        return self.start is not None and self.start <= self.now < (self.open_at or 1e18)
+
+    @property
+    def in_tail(self):
+        return self.done is not None and self.done <= self.now < self.open_at
+
+
+def rerun():
+    """The three things left over (his go-ahead, 2026-11-13):
+      a. the outside voice at its loudest, with a capture long enough to end the utterance;
+      b. how long the board's output stays up after V stops, against V's own echo gate,
+         before and after the board's canceller has adapted;
+      c. the outside voice over V's voice once the canceller HAS adapted.
+    The laptop speakers are left exactly as found (unmuted only if they were muted)."""
+    rs_mic, rs_spk = find("input", ("respeaker",)), find("output", ("respeaker",))
+    lap_mic, lap_spk = find("input", ("microphone array",)), find("output", ("speakers (realtek",))
+    was = [r for r in endpoint("get") if r[0].startswith(LAPTOP)]
+    if None in (rs_mic, rs_spk, lap_mic, lap_spk) or len(was) != 1:
+        say(f"FAIL: a device is missing, or not exactly one laptop speaker ({len(was)})")
+        return 1
+    vol0, mute0 = float(was[0][1]), int(was[0][2])
+    say(f"laptop speakers as found: volume {vol0:.3f}, muted {mute0}")
+    ryan, other = voices()
+    v, v_rate = synth(ryan, V_TEXT, 1.15)
+    lng, _ = synth(ryan, LONG, 1.15)
+    p, p_rate = synth(other, P_TEXT, 1.0)
+    v16, lng16, p16 = to16k(v, v_rate), to16k(lng, v_rate), to16k(p, p_rate)
+    asr = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey V")
+    board, witness = TimedMic(rs_mic), TimedMic(lap_mic)
+    for m in (board, witness):
+        m.stream.start()
+    time.sleep(1.0)
+    board.take(), witness.take()
+    time.sleep(4.0)
+    quiet = {}
+    for name, m in (("board", board), ("witness", witness)):
+        fr_ = np.array([ear_mod.rms(b) for b in m.take()[1]] or [1.0])
+        quiet[name] = {"median_dbfs": db(np.median(fr_)), "share_over_-35dbfs": round(float((fr_ > 583).mean()), 2)}
+    say("quiet room: " + json.dumps(quiet))
+    if quiet["witness"]["share_over_-35dbfs"] > 0.3:
+        say("STOPPED: something else is sounding in the room (the laptop's mics are loud with "
+            "nothing of this test playing). Nothing was played and nothing changed.")
+        for m in (board, witness):
+            m.stream.stop()
+            m.stream.close()
+        print("RESULT: NOT QUIET")
+        return 2
+
+    def heard_of(samples):
+        utts, ear, loud = detect(samples)
+        heard = " ".join(asr(u) for u in utts)
+        out = {"utterances": len(utts), "loud_frames": int(loud), "words": like(heard, P_TEXT)[1],
+               "like_person": like(heard, P_TEXT)[0], "like_v": like(heard, V_TEXT)[0],
+               "wake": bool(ear_mod.wake_split(heard)[0]), "echo_of_v": bool(ear_mod.echo_of(heard, V_TEXT))}
+        del heard
+        return out
+
+    def v_line(label, with_person_gain=None, after=3.0):
+        """V's line as V plays it (sd.play, 0.4 s of padding, wait), with V's gate timed
+        as V times it; optionally the outside voice over it."""
+        board.take(), witness.take()
+        gate = Gate()
+        other_t = play(lap_spk, p, p_rate, gain=with_person_gain, delay=0.5) if with_person_gain else None
+        gate.start = time.time()
+        sd.play(np.concatenate([v, np.zeros(int(0.4 * v_rate), np.int16)]), v_rate, device=rs_spk)
+        sd.wait()
+        gate.done = time.time()
+        gate.open_at = gate.done + 0.1            # max(MIN_TAIL_S, ECHO_TAIL_S - the 0.4 s played)
+        time.sleep(after)
+        if other_t:
+            other_t.join(timeout=8)
+        times, blocks = board.take()
+        witness.take()
+        x = np.concatenate(blocks).astype(np.float32)
+        lag, corr = align(x, v16)
+        end = lag + len(v16)                       # where V's last sample is, in what the mic gave
+        step = RATE // 10
+        tail = [db(np.sqrt((x[i:i + step] ** 2).mean())) for i in range(end, min(len(x) - step, end + 15 * step), step)]
+        ear = ear_mod.Ear(listener=gate)
+        passed, after_gate = 0, []
+        for t, b in zip(times, blocks):
+            gate.now = t
+            if t >= gate.open_at and len(after_gate) < 12:
+                after_gate.append(db(ear_mod.rms(b)))
+            if ear.feed(b) is not None:
+                passed += 1
+        res = {"corr": round(corr, 2), "gate_opened_s_after_play_call": round(gate.open_at - gate.start, 2),
+               "line_s": round(len(v) / v_rate, 2), "dbfs_each_0.1s_after_v_ends": tail,
+               "dbfs_each_80ms_after_gate_opens": after_gate,
+               "with_gate": {"utterances_passed": passed, "starts_dropped": ear.ignored, "threshold": round(ear.threshold())},
+               "without_gate": heard_of(x)}
+        del x, blocks
+        OUT[label] = res
+        say(f"{label}: " + json.dumps(res))
+        time.sleep(1.0)
+
+    t0 = time.time()
+    try:
+        if mute0:
+            say("unmuting the laptop speakers: " + json.dumps(endpoint("set", LAPTOP, vol0, 0)))
+        # a. the loudest outside voice, with time for the utterance to end
+        board.take(), witness.take()
+        t = play(lap_spk, p, p_rate)
+        time.sleep(len(p) / p_rate + 4.0)
+        t.join(timeout=8)
+        x = np.concatenate(board.take()[1]).astype(np.float32)
+        witness.take()
+        OUT["person_0db_long_capture"] = dict(heard_of(x), dbfs=measure(x, p16, 1.0)["dbfs"])
+        say("a. outside voice at 0 dB, 4 s of capture after it: " + json.dumps(OUT["person_0db_long_capture"]))
+        del x
+        time.sleep(1.0)
+        # b. the tail against the gate, before the canceller has adapted
+        v_line("b. V alone, canceller not adapted (1)")
+        v_line("b. V alone, canceller not adapted (2)")
+        # 24 s of V so the canceller adapts
+        board.take(), witness.take()
+        for _ in range(2):
+            play(rs_spk, lng, v_rate).join(timeout=30)
+        x = np.concatenate(board.take()[1]).astype(np.float32)
+        witness.take()
+        lag, _ = align(x, np.concatenate([lng16, np.zeros(int(0.4 * RATE)), lng16]))
+        w1 = [c for c, _ in windows(x, lng16, lag)]
+        w2 = [c for c, _ in windows(x, lng16, lag + len(lng16) + int(0.4 * RATE))]
+        OUT["adapting"] = {"alike_each_2s_first_pass": w1, "second_pass": w2}
+        say("24 s of V to adapt: " + json.dumps(OUT["adapting"]))
+        del x
+        time.sleep(1.0)
+        v_line("b. V alone, canceller adapted")
+        # c. the outside voice over V, canceller adapted
+        v_line("c. outside voice (-12 dB) over V, canceller adapted", with_person_gain=10 ** (-12 / 20.0), after=4.0)
+        board.take(), witness.take()
+        t = play(lap_spk, p, p_rate, gain=10 ** (-12 / 20.0))
+        time.sleep(len(p) / p_rate + 4.0)
+        t.join(timeout=8)
+        x = np.concatenate(board.take()[1]).astype(np.float32)
+        OUT["person_alone_after_adapting"] = heard_of(x)
+        say("c. outside voice (-12 dB) alone, canceller adapted: " + json.dumps(OUT["person_alone_after_adapting"]))
+        del x
+    finally:
+        if mute0:
+            endpoint("set", LAPTOP, vol0, mute0)
+        now = [r for r in endpoint("get") if r[0].startswith(LAPTOP)]
+        ok = len(now) == 1 and abs(float(now[0][1]) - vol0) < 0.005 and int(now[0][2]) == mute0
+        say(f"laptop speakers after {time.time() - t0:.0f} s: volume {now[0][1] if now else None}, "
+            f"muted {now[0][2] if now else None}; AS FOUND: {ok}")
+        for m in (board, witness):
+            m.stream.stop()
+            m.stream.close()
+    print("JSON " + json.dumps(OUT))
+    print("RESULT: DONE")
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit({"aec": aec, "outside": outside}.get((sys.argv[1:] or [""])[0], main)())
+    sys.exit({"aec": aec, "outside": outside, "rerun": rerun}.get((sys.argv[1:] or [""])[0], main)())
