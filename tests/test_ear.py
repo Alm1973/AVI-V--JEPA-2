@@ -622,20 +622,25 @@ class DeviceTest(unittest.TestCase):
         self.assertEqual(ear_mod.pick_device(self.SD, "input"), 2)
         self.assertEqual(ear_mod.pick_device(self.SD, "output"), 3)
 
-    def test_without_it_the_laptops_own_mic_and_speakers(self):
+    def test_without_it_nothing_else_is_used(self):
+        """His decision (2026-11-13): the ReSpeaker Lite only. The laptop's mic array,
+        the webcam's mic and the laptop's speakers used to be taken instead."""
         sd = FakeSD([dev("Headset (AirPods)", 0, i=1, o=2),
                      dev("Microphone (Logi C270)", 0, i=1),
                      dev("Microphone Array (Intel Smart Sound)", 0, i=2),
-                     dev("Speakers (Realtek(R) Audio)", 0, o=2)],
+                     dev("Speakers (Realtek(R) Audio)", 0, o=2),
+                     dev("MSI MAG274R2 (NVIDIA High Definition Audio)", 0, o=2)],
                     [{"name": "MME"}])
-        self.assertEqual(ear_mod.pick_device(sd, "input"), 2)
-        self.assertEqual(ear_mod.pick_device(sd, "output"), 3)
+        self.assertIsNone(ear_mod.pick_device(sd, "input"))
+        self.assertIsNone(ear_mod.pick_device(sd, "output"))
 
-    def test_webcam_mic_is_the_last_resort(self):
-        sd = FakeSD([dev("Headset (AirPods)", 0, i=1),
-                     dev("Microphone (Logi C270)", 0, i=1)],
-                    [{"name": "MME"}])
-        self.assertEqual(ear_mod.pick_device(sd, "input"), 1)
+    def test_only_the_board_is_on_either_list(self):
+        self.assertEqual(ear_mod.MICS, ("respeaker",))
+        self.assertEqual(ear_mod.SPEAKERS, ("respeaker",))
+
+    def test_a_caller_can_still_name_other_devices(self):
+        sd = FakeSD([dev("Microphone (Logi C270)", 0, i=1)], [{"name": "MME"}])
+        self.assertEqual(ear_mod.pick_device(sd, "input", ("c270",)), 0)
 
     def test_none_when_nothing_known_is_plugged_in(self):
         sd = FakeSD([dev("Headset (AirPods)", 0, i=1, o=2)],

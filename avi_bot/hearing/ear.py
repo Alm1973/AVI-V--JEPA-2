@@ -70,8 +70,12 @@ STOP_MAX_WORDS = 5           # longer is talk that happens to contain "stop"
 CAREFUL_HINT = "Hey V. Shaurya: look at my bed, my desk, wake me up, the alarm."
 SPOT_MODEL = "tiny.en"
 ASR_MODEL = "small.en"
-MICS = ("respeaker", "microphone array", "c270")
-SPEAKERS = ("respeaker", "realtek")
+# The ReSpeaker Lite only, for both (his decision, 2026-11-13). The laptop's mic array,
+# the webcam's mic and the laptop's speakers used to be taken when it was missing; now
+# V says it has no working microphone or speaker instead (body_state, the page).
+MICS = ("respeaker",)
+SPEAKERS = ("respeaker",)
+NO_BOARD = "the ReSpeaker Lite is not connected"
 
 # "Stop", "AVI stop", "stop it", "stop moving", "be quiet", "shut up".
 STOP_WORDS = re.compile(
@@ -494,10 +498,9 @@ def trace_line(trace, now=None):
 def pick_device(sd, kind, names=None):
     """The best device's index for "input" or "output", or None.
 
-    names is in order of preference. The ReSpeaker comes first so a new
-    board takes over by being plugged in. Without it (the first one burned
-    out, 2026-10-30) it is the laptop's own mic and speakers, by name: the
-    Windows default can be a Bluetooth headset that is not even in the room.
+    names is in order of preference. By default only the ReSpeaker Lite (MICS,
+    SPEAKERS): without it this returns None and nothing else is used, not even
+    Windows' default, which can be a headset or a monitor not in the room.
 
     MME first within a name: Windows resamples there, so any rate works.
     """

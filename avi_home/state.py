@@ -93,6 +93,14 @@ def describe(state, extra=None):
         bits.append(f"last command {command}")
     if state.get("view") and state["view"] != "his chair":
         bits.append(f"camera pointed {state['view']}, so you can't see his chair")
+    sound = state.get("sound") or {}
+    if sound.get("speaker"):
+        # Only the ReSpeaker Lite is used (his decision, 2026-11-13): nothing else plays.
+        bits.append(f"you have no working speaker ({sound['speaker']}): he can't hear "
+                    "anything you say, so don't count on saying it")
+    if sound.get("microphone"):
+        bits.append(f"you have no working microphone ({sound['microphone']}): you can't "
+                    "hear him; he can still type to you on the page")
     if state.get("muted"):
         bits.append("quiet mode is on")
     if state.get("speech_on") is False:

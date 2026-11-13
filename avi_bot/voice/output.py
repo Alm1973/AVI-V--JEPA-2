@@ -42,6 +42,21 @@ def winsound_play(wav_bytes):
     winsound.PlaySound(wav_bytes, winsound.SND_MEMORY)
 
 
+class NoSpeaker(RuntimeError):
+    """There is no approved speaker to play to."""
+
+
+def no_speaker(why):
+    """A player for when there is no approved speaker: every sound fails, with why, so
+    nothing is counted as said and nothing goes to another device (his decision,
+    2026-11-13: V says it has no working speaker rather than use the laptop's)."""
+    def play(wav_bytes):
+        raise NoSpeaker(f"no working speaker: {why}")
+    play.padded_s = 0.0
+    play.missing = why
+    return play
+
+
 def from_wav(wav_bytes):
     """16-bit WAV bytes -> (int16 array, rate)."""
     with wave.open(io.BytesIO(wav_bytes), "rb") as w:

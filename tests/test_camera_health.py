@@ -446,7 +446,7 @@ class BodyWiring(unittest.TestCase):
         self.assertIn("latest.get_after(want", body)
 
     def test_the_mind_and_the_page_are_both_told(self):
-        self.assertIn('"sight": self.sight(now)}', self.src)       # the mind's state
+        self.assertIn('"sight": self.sight(now),', self.src)       # the mind's state
         self.assertIn('"sight": arm.sight(),', self.src)           # the page's state
         self.assertIn('id="sight"', self.src)
         self.assertIn("target=arm.sight_loop", self.src)

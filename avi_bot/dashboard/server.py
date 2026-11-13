@@ -862,6 +862,17 @@ class Arm:
             return {"state": "ok", "ok": True, "frame_age_s": 0.0, "for_s": 0.0}
         return health.status(now)
 
+    def sound_devices(self):
+        """What V can't hear or say through, as words; {} when both work. Only the
+        ReSpeaker Lite is used, so a missing board is said, not worked around."""
+        out = {}
+        if self.speaker_missing:
+            out["speaker"] = self.speaker_missing
+        h = self.hearing or {}
+        if h.get("state") == "off" and str(h.get("why", "")).startswith("no microphone"):
+            out["microphone"] = str(h["why"])[len("no microphone: "):] or ear_mod.NO_BOARD
+        return out
+
     def sight_loop(self, deadline, period=2.0):
         """Say it once when the camera is lost and once when it is back: to the mind
         (an event), the page and the log. Until now a camera that stopped was only a
@@ -929,7 +940,8 @@ class Arm:
                "only_hey_v_for_min": max(0, round((self.hey_v_only_until - now) / 60.0)),
                "scanning_room": self.scanning,
                # Everything below that came from the camera is only as new as this.
-               "sight": self.sight(now)}
+               "sight": self.sight(now),
+               "sound": self.sound_devices()}
         if loop is not None:
             se = loop.senses
             obs = loop.last_obs
@@ -1927,17 +1939,24 @@ class Arm:
     listener = None
     hearing = {"state": "off", "why": "not started"}
 
+    speaker_missing = None           # why there is no working speaker, or None
+
     def _speaker_play(self):
-        """Out through a named device (ear.SPEAKERS): the ReSpeaker when one
-        is plugged in, so its echo canceller knows what V said, otherwise
-        the laptop's speakers. Windows' default only if neither is found."""
+        """Out through the ReSpeaker Lite (ear.SPEAKERS), so its echo canceller knows
+        what V said. Without it there is no speaker at all (his decision, 2026-11-13):
+        not the laptop's, not Windows' default. Each line then fails with the reason,
+        the body's state says so, and the page shows it."""
         try:
             import sounddevice as sd
             spk = ear_mod.pick_device(sd, "output")
-        except Exception:
-            spk = None
+            why = ear_mod.NO_BOARD
+        except Exception as exc:
+            spk, why = None, f"no sound devices ({exc!r})"[:160]
         if spk is None:
-            return output_mod.winsound_play
+            self.speaker_missing = why
+            self.note(f"speaker: none ({why}); V will say so rather than use another")
+            return output_mod.no_speaker(why)
+        self.speaker_missing = None
         self.note(f"speaker: {sd.query_devices(spk)['name']} (device {spk})")
         play = output_mod.device_play(sd, spk)
         self.speaker_padded_s = play.padded_s
@@ -1992,7 +2011,8 @@ class Arm:
             import sounddevice as sd
             mic = ear_mod.pick_device(sd, "input")
             if mic is None:
-                self.hearing = {"state": "off", "why": "no microphone"}
+                # Only the ReSpeaker Lite is used (his decision, 2026-11-13).
+                self.hearing = {"state": "off", "why": "no microphone: " + ear_mod.NO_BOARD}
                 return
             spot = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey V")
             careful = ear_mod.load_asr(ear_mod.ASR_MODEL, hint=ear_mod.CAREFUL_HINT)
@@ -2882,9 +2902,9 @@ PAGE = b"""<!doctype html>
  .mv .n{width:46px;text-align:right}
  #emo{color:#fbbf24;text-transform:none;letter-spacing:0;font-weight:600}
  #trkinfo{font:11px ui-monospace,monospace;color:#71717a;margin-top:4px}
- #link,#sight{display:none;background:#7f1d1d;color:#fecaca;padding:7px 11px;
+ #link,#sight,#sound{display:none;background:#7f1d1d;color:#fecaca;padding:7px 11px;
        border-radius:8px;margin:0 0 10px;font-size:13px;font-weight:600}
- #link.show,#sight.show{display:block}
+ #link.show,#sight.show,#sound.show{display:block}
  .ask{display:flex;gap:6px;margin:0 0 6px}
  .ask input{flex:1;min-width:0;font:inherit;padding:7px 10px;border-radius:7px;
             border:1px solid #3a3a42;background:#18181b;color:#e7e7ea}
@@ -2910,6 +2930,7 @@ PAGE = b"""<!doctype html>
  </div>
  <div id="link"></div>
  <div id="sight"></div>
+ <div id="sound"></div>
  <div class="cols">
   <div class="cam">
     <img src="/stream.mjpg" alt="camera">
@@ -3350,6 +3371,7 @@ async function refresh(){
     "build " + s.build + (s.reopens ? "  reconnects: " + s.reopens : "");
   showLink(s);
   showSight(s);
+  showSound(s);
   tick(s.ends_in);
 }
 function showLink(s){
@@ -3371,6 +3393,16 @@ function showSight(s){
     (g.for_s ? " for " + Math.round(g.for_s) + " s" : "") +
     (g.error ? " (" + g.error + ")" : "") +
     "; the picture shown is old, and it is reopened automatically";
+}
+function showSound(s){
+  // Only the ReSpeaker Lite is used: without it V can't speak or hear, and says so.
+  const el = document.getElementById("sound");
+  const g = s.sound || {};
+  const parts = [];
+  if (g.speaker) parts.push("NO SPEAKER - " + g.speaker + ": nothing V says can be heard");
+  if (g.microphone) parts.push("NO MICROPHONE - " + g.microphone + ": V can't hear you");
+  el.classList.toggle("show", parts.length > 0);
+  if (parts.length) el.textContent = parts.join(". ");
 }
 function tick(left){
   document.getElementById("dl").textContent =
@@ -3407,6 +3439,7 @@ setInterval(async () => {
   }
   showLink(s);
   showSight(s);
+  showSound(s);
   paintCommon(s);
   tick(s.ends_in);
   heardFrom(s.announced || []);
@@ -3566,6 +3599,7 @@ def make_handler(st):
                 "backend": arm.backend.name,
                 "link": arm.link_status(),
                 "sight": arm.sight(),
+                "sound": arm.sound_devices(),
                 "reopens": getattr(arm.backend, "reopens", 0),
                 "build": BUILD, "started": STARTED,
                 "ends_in": max(0.0, deadline - time.time()),
