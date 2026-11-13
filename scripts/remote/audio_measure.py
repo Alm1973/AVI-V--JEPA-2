@@ -1,0 +1,387 @@
+"""ReSpeaker Lite measurements with synthetic speech only (2026-11-12). V stays off:
+this starts no body, no mind, no arm; it opens the sound devices by itself.
+
+What it plays (about 40 s of sound in all, at whatever volume Windows is set to):
+  - V's own voice (Piper "ryan", V's speed), through the board and through the laptop;
+  - a second synthetic voice standing in for a person, through the laptop speakers.
+What it listens with: the board's microphone, and the laptop's own microphone array as
+an outside witness that the board does not process.
+
+PRIVACY. The microphones are real and are open for about a minute. Nothing they pick
+up is written anywhere: samples live in memory, are reduced to numbers, and are
+dropped. No transcript is printed or kept: recognised words are only compared with
+the two known synthetic sentences and reported as a ratio. No device setting is read
+for writing or changed; volumes are read if the tool for that is installed.
+
+    python audio_measure.py            # prints numbers, then one JSON line
+    python audio_measure.py aec        # the follow-up: does the board remove its own playback?
+
+The follow-up exists because the first run could not answer that. The laptop's own
+microphones cancel the laptop's own speakers, so they are no witness for sound from
+there, and the board levels everything with automatic gain. So: one long passage of
+V's voice through the board at three digital levels, and for each two-second stretch
+how alike the played signal and the microphone's signal are (a number that does not
+care about gain). A canceller that works drives that number down as it adapts.
+"""
+import glob, json, os, re, sys, threading, time
+
+import numpy as np
+
+ROOT = os.path.join(os.environ["USERPROFILE"], "avi")
+sys.path[:0] = [ROOT, os.path.join(ROOT, "assistant")]
+import sounddevice as sd                                    # noqa: E402
+from avi_bot.hearing import ear as ear_mod                  # noqa: E402
+from avi_bot.voice import tts as tts_mod                    # noqa: E402
+
+RATE, FRAME = ear_mod.RATE, ear_mod.FRAME
+V_TEXT = "This is a test of my own voice. Seven green boats sail past the old stone bridge."
+P_TEXT = "Hey V, what is the capital of France? Please answer in one short sentence."
+OUT = {}
+
+
+def say(msg):
+    print(msg, flush=True)
+
+
+def db(x):
+    return round(20.0 * np.log10(max(float(x), 1e-9) / 32768.0), 1)
+
+
+def ratio_db(a, b):
+    return round(20.0 * np.log10(max(float(a), 1e-9) / max(float(b), 1e-9)), 1)
+
+
+def find(kind, names):
+    """First MME device whose name has one of `names`, as V's own rule does it."""
+    return ear_mod.pick_device(sd, kind, names)
+
+
+def voices():
+    models = [p for p in glob.glob(os.path.join(ROOT, "**", "*.onnx"), recursive=True)
+              if os.path.exists(p + ".json")]
+    ryan = [p for p in models if "ryan" in os.path.basename(p).lower()]
+    other = sorted((p for p in models if "ryan" not in os.path.basename(p).lower()),
+                   key=lambda p: "amy" not in os.path.basename(p).lower())
+    return (ryan or models)[0], (other or models)[0]
+
+
+def synth(model, text, speed):
+    samples, rate = tts_mod.Piper(model=model, tuning=lambda: {"speed": speed, "pitch": 1.0}).synth(text)
+    a = (np.clip(np.asarray(samples, dtype=np.float32), -1, 1) * 32767).astype(np.int16)
+    return a, rate
+
+
+def to16k(a, rate):
+    t = np.linspace(0, len(a) / rate, int(len(a) * RATE / rate), endpoint=False)
+    return np.interp(t, np.arange(len(a)) / rate, a.astype(np.float32))
+
+
+class Mic:
+    """One input device, every channel, into memory only."""
+
+    def __init__(self, device):
+        self.device = device
+        self.ch = sd.query_devices(device)["max_input_channels"]
+        self.blocks = []
+        self.stream = sd.InputStream(device=device, samplerate=RATE, channels=self.ch,
+                                     dtype="int16", blocksize=FRAME,
+                                     callback=lambda d, n, t, s: self.blocks.append(d.copy()))
+
+    def take(self):
+        got, self.blocks = self.blocks, []
+        return np.concatenate(got).astype(np.float32) if got else np.zeros((0, self.ch), np.float32)
+
+
+def play(device, samples, rate, gain=1.0, delay=0.0):
+    def run():
+        time.sleep(delay)
+        a = (samples.astype(np.float32) * gain).astype(np.int16)
+        with sd.OutputStream(device=device, samplerate=rate, channels=1, dtype="int16") as s:
+            s.write(np.concatenate([a, np.zeros(int(0.4 * rate), np.int16)]).reshape(-1, 1))
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t
+
+
+def frames_rms(x):
+    n = len(x) // FRAME
+    return np.sqrt((x[:n * FRAME].reshape(n, FRAME) ** 2).mean(axis=1)) if n else np.zeros(0)
+
+
+def align(mic, ref):
+    """(lag in samples, normalised correlation at that lag) of ref inside mic."""
+    n = 1 << int(np.ceil(np.log2(len(mic) + len(ref))))
+    c = np.fft.irfft(np.fft.rfft(mic, n) * np.conj(np.fft.rfft(ref, n)), n)[:max(1, len(mic) - len(ref) // 2)]
+    lag = int(np.argmax(np.abs(c)))
+    seg = mic[lag:lag + len(ref)]
+    norm = float(np.linalg.norm(seg) * np.linalg.norm(ref[:len(seg)]))
+    return lag, (abs(float(c[lag])) / norm if norm else 0.0)
+
+
+def measure(mic, ref, floor):
+    """How much of `ref` is in one channel `mic`: level while ref is voiced, how far
+    above the room's floor, how alike the waveforms and the loudness curves are."""
+    if len(mic) < len(ref) // 2:
+        return {"error": "too little audio"}
+    lag, corr = align(mic, ref)
+    seg = mic[lag:lag + len(ref)]
+    r, m = frames_rms(ref[:len(seg)]), frames_rms(seg)
+    voiced = r > 0.1 * r.max()
+    level = float(np.sqrt((m[voiced] ** 2).mean())) if voiced.any() else 0.0
+    over = float(np.sqrt(max(level ** 2 - floor ** 2, 1e-9)))       # with the room's noise taken out
+    env = float(np.corrcoef(r, m)[0, 1]) if len(r) > 3 and m.std() > 0 else 0.0
+    thirds = [float(np.sqrt((x ** 2).mean())) for x in np.array_split(m[voiced], 3)] if voiced.sum() >= 3 else []
+    return {"lag_ms": round(1000.0 * lag / RATE), "dbfs": db(level), "over_floor_db": ratio_db(level, floor),
+            "power": over, "wave_corr": round(corr, 3), "env_corr": round(env, 2),
+            "thirds_dbfs": [db(x) for x in thirds], "peak_dbfs": db(np.abs(seg).max() if len(seg) else 0)}
+
+
+def detect(x):
+    """V's own utterance detector (no echo gate), on one channel: what it would pass on."""
+    ear = ear_mod.Ear()
+    out, loud = [], 0
+    for i in range(0, len(x) - FRAME + 1, FRAME):
+        f = x[i:i + FRAME].astype(np.int16)
+        loud += ear_mod.rms(f) >= ear.threshold()
+        u = ear.feed(f)
+        if u is not None:
+            out.append(u)
+    return out, ear, loud
+
+
+WORDS = re.compile(r"[a-z']+")
+
+
+def like(heard, text):
+    """Share of the recognised words that are in a known sentence. The words
+    themselves are never printed."""
+    h, t = WORDS.findall((heard or "").lower()), set(WORDS.findall(text.lower()))
+    return (round(sum(w in t for w in h) / len(h), 2) if h else 0.0), len(h)
+
+
+def volumes():
+    try:
+        from pycaw.pycaw import AudioUtilities
+        out = {}
+        for d in AudioUtilities.GetAllDevices():
+            name = str(d.FriendlyName or "")
+            if re.search("respeaker|realtek|smart sound", name, re.I) and str(d.state).endswith("Active"):
+                try:
+                    v = d.EndpointVolume
+                    out[name] = {"volume": round(v.GetMasterVolumeLevelScalar(), 2), "muted": bool(v.GetMute())}
+                except Exception:
+                    pass
+        return out or "none read"
+    except Exception as exc:
+        return f"not read ({type(exc).__name__})"
+
+
+def main():
+    rs_mic, rs_spk = find("input", ("respeaker",)), find("output", ("respeaker",))
+    lap_mic, lap_spk = find("input", ("microphone array",)), find("output", ("speakers (realtek",))
+    names = {k: (None if i is None else sd.query_devices(i)["name"]) for k, i in
+             (("board mic", rs_mic), ("board speaker", rs_spk), ("witness mic", lap_mic), ("laptop speaker", lap_spk))}
+    say("devices: " + json.dumps(names))
+    if None in (rs_mic, rs_spk, lap_spk):
+        say("FAIL: a device is missing")
+        return 1
+    OUT["devices"], OUT["volumes"] = names, volumes()
+    say("volumes (read only): " + json.dumps(OUT["volumes"]))
+    ryan, other = voices()
+    v, v_rate = synth(ryan, V_TEXT, 1.15)
+    p, p_rate = synth(other, P_TEXT, 1.0)
+    v16, p16 = to16k(v, v_rate), to16k(p, p_rate)
+    fr = frames_rms(v16)
+    OUT["v_voice"] = {"model": os.path.basename(ryan), "rate": v_rate, "seconds": round(len(v) / v_rate, 1),
+                      "peak_dbfs": db(np.abs(v).max()), "voiced_rms_dbfs": db(np.sqrt((fr[fr > 0.1 * fr.max()] ** 2).mean()))}
+    say("V's voice as sent: " + json.dumps(OUT["v_voice"]))
+    asr = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey V")
+    mics = {"board": Mic(rs_mic)}
+    if lap_mic is not None:
+        mics["witness"] = Mic(lap_mic)
+    for m in mics.values():
+        m.stream.start()
+    time.sleep(1.0)
+    for m in mics.values():
+        m.take()
+
+    def run(name, plays, seconds, refs):
+        """Play, listen, reduce to numbers. refs: {label: 16 kHz reference}."""
+        for m in mics.values():
+            m.take()
+        threads = [play(*a, **k) for a, k in plays]
+        time.sleep(seconds)
+        for t in threads:
+            t.join(timeout=5)
+        res = {}
+        for mic_name, m in mics.items():
+            x = m.take()
+            for ch in range(x.shape[1]):
+                key = f"{mic_name}{ch}"
+                one = {lab: measure(x[:, ch], ref, FLOOR.get(key, 1.0)) for lab, ref in refs.items()}
+                utts, ear, loud = detect(x[:, ch])
+                one["detector"] = {"utterances": len(utts), "loud_frames": int(loud),
+                                   "threshold": round(ear.threshold()), "clicks": ear.clicks}
+                if mic_name == "board" and utts:
+                    heard = " ".join(asr(u) for u in utts)
+                    one["heard"] = {"like_v": like(heard, V_TEXT)[0], "like_person": like(heard, P_TEXT)[0],
+                                    "words": like(heard, V_TEXT)[1],
+                                    "echo_of_v": bool(ear_mod.echo_of(heard, V_TEXT)),
+                                    "wake": bool(ear_mod.wake_split(heard)[0])}
+                    del heard
+                res[key] = one
+            del x
+        OUT[name] = res
+        say(f"{name}: " + json.dumps(res))
+        time.sleep(1.0)
+        return res
+
+    # 0. The room with nothing playing.
+    FLOOR = {}
+    for m in mics.values():
+        m.take()
+    time.sleep(4.0)
+    quiet = {}
+    for mic_name, m in mics.items():
+        x = m.take()
+        for ch in range(x.shape[1]):
+            fr_ = frames_rms(x[:, ch])
+            FLOOR[f"{mic_name}{ch}"] = float(np.median(fr_)) if len(fr_) else 1.0
+            utts, ear, loud = detect(x[:, ch])
+            quiet[f"{mic_name}{ch}"] = {"floor_rms": round(FLOOR[f"{mic_name}{ch}"], 1), "floor_dbfs": db(FLOOR[f"{mic_name}{ch}"]),
+                                        "loudest_frame_dbfs": db(fr_.max() if len(fr_) else 0),
+                                        "detector_threshold": round(ear.threshold()), "utterances": len(utts)}
+        del x
+    OUT["quiet"] = quiet
+    OUT["room_was_quiet"] = all(q["utterances"] == 0 for q in quiet.values())
+    say("quiet room: " + json.dumps(quiet))
+
+    vlen, plen = len(v) / v_rate, len(p) / p_rate
+    run("v_through_board_1", [((rs_spk, v, v_rate), {})], vlen + 1.5, {"v": v16})
+    run("v_through_board_2", [((rs_spk, v, v_rate), {})], vlen + 1.5, {"v": v16})
+    run("v_through_laptop", [((lap_spk, v, v_rate), {})], vlen + 1.5, {"v": v16})
+    run("person_through_laptop", [((lap_spk, p, p_rate), {})], plen + 1.5, {"person": p16})
+    run("person_12db_quieter", [((lap_spk, p, p_rate), {"gain": 0.25})], plen + 1.5, {"person": p16 * 0.25})
+    run("both_at_once", [((rs_spk, v, v_rate), {}), ((lap_spk, p, p_rate), {"delay": 0.8})],
+        max(vlen, plen + 0.8) + 1.5, {"v": v16, "person": p16})
+    for m in mics.values():
+        m.stream.stop()
+        m.stream.close()
+
+    # What the numbers say together.
+    def pw(run_name, key, lab):
+        return (OUT[run_name].get(key) or {}).get(lab, {}).get("power")
+    s = {}
+    b, w = "board0", "witness0"
+    if all(pw(*a) for a in (("v_through_board_2", w, "v"), ("v_through_laptop", w, "v"),
+                            ("v_through_board_2", b, "v"), ("v_through_laptop", b, "v"))):
+        # The same sentence from two speakers. The witness mic says how much louder one
+        # is than the other in the room; the board's mic should say the same unless the
+        # board removed what it played itself.
+        s["room_says_board_vs_laptop_db"] = ratio_db(pw("v_through_board_2", w, "v"), pw("v_through_laptop", w, "v"))
+        s["board_mic_says_db"] = ratio_db(pw("v_through_board_2", b, "v"), pw("v_through_laptop", b, "v"))
+        s["own_voice_removed_db"] = round(s["room_says_board_vs_laptop_db"] - s["board_mic_says_db"], 1)
+    if pw("person_through_laptop", b, "person") and pw("person_12db_quieter", b, "person"):
+        s["board_mic_drop_for_12db_quieter_db"] = ratio_db(pw("person_through_laptop", b, "person"),
+                                                           pw("person_12db_quieter", b, "person"))
+        if pw("person_through_laptop", w, "person") and pw("person_12db_quieter", w, "person"):
+            s["witness_drop_for_12db_quieter_db"] = ratio_db(pw("person_through_laptop", w, "person"),
+                                                             pw("person_12db_quieter", w, "person"))
+    if pw("v_through_board_2", b, "v") and pw("person_through_laptop", b, "person"):
+        s["own_voice_vs_person_at_board_mic_db"] = ratio_db(pw("v_through_board_2", b, "v"),
+                                                            pw("person_through_laptop", b, "person"))
+    OUT["summary"] = s
+    say("summary: " + json.dumps(s))
+    print("JSON " + json.dumps(OUT))
+    print("RESULT: DONE")
+    return 0
+
+
+LONG = ("This is a longer test of my own voice, so that anything that adapts has time to. "
+        "Seven green boats sail past the old stone bridge while the lamp by the window flickers. "
+        "Nine quiet clocks count the minutes until the morning train leaves the valley.")
+
+
+def windows(mic, ref, lag, seconds=2.0):
+    """For each stretch: (normalised correlation, level dBFS) of mic against ref."""
+    n, out = int(seconds * RATE), []
+    for i in range(0, len(ref) - n + 1, n):
+        m, r = mic[lag + i:lag + i + n], ref[i:i + n]
+        if len(m) < n:
+            break
+        norm = float(np.linalg.norm(m) * np.linalg.norm(r))
+        out.append((round(abs(float(np.dot(m, r))) / norm, 2) if norm else 0.0,
+                    db(np.sqrt((m ** 2).mean()))))
+    return out
+
+
+def aec():
+    rs_mic, rs_spk = find("input", ("respeaker",)), find("output", ("respeaker",))
+    lap_mic = find("input", ("microphone array",))
+    if None in (rs_mic, rs_spk, lap_mic):
+        say("FAIL: a device is missing")
+        return 1
+    ryan, _ = voices()
+    v, rate = synth(ryan, LONG, 1.15)
+    v16 = to16k(v, rate)
+    asr = ear_mod.load_asr(ear_mod.SPOT_MODEL, hint="Hey V")
+    mics = {"board": Mic(rs_mic), "witness": Mic(lap_mic)}
+    for m in mics.values():
+        m.stream.start()
+    time.sleep(1.0)
+
+    def quiet(seconds, label):
+        for m in mics.values():
+            m.take()
+        time.sleep(seconds)
+        res = {}
+        for name, m in mics.items():
+            x = m.take()[:, 0]
+            sec = [db(np.sqrt((x[i:i + RATE] ** 2).mean())) for i in range(0, len(x) - RATE + 1, RATE)]
+            utts, ear, loud = detect(x)
+            res[name] = {"per_second_dbfs": sec, "detector_threshold_at_end": round(ear.threshold()),
+                         "utterances": len(utts)}
+            del x
+        OUT[label] = res
+        say(f"{label}: " + json.dumps(res))
+
+    quiet(5.0, "quiet_before")
+    for gain_db in (-24, -12, 0):
+        for m in mics.values():
+            m.take()
+        t = play(rs_spk, v, rate, gain=10 ** (gain_db / 20.0))
+        time.sleep(len(v) / rate + 1.0)
+        t.join(timeout=8)
+        res = {}
+        for name, m in mics.items():
+            x = m.take()[:, 0]
+            lag, corr = align(x, v16)
+            w = windows(x, v16, lag)
+            one = {"lag_ms": round(1000.0 * lag / RATE), "whole_corr": round(corr, 3),
+                   "corr_each_2s": [c for c, _ in w], "dbfs_each_2s": [d for _, d in w],
+                   "peak_dbfs": db(np.abs(x).max() if len(x) else 0)}
+            if name == "board":
+                utts, ear, loud = detect(x)
+                heard = " ".join(asr(u) for u in utts)
+                one["detector"] = {"utterances": len(utts), "loud_frames": int(loud)}
+                one["heard"] = {"like_v": like(heard, LONG)[0], "words": like(heard, LONG)[1],
+                                "of": len(WORDS.findall(LONG.lower())),
+                                "echo_of_v": bool(ear_mod.echo_of(heard, LONG)),
+                                "wake": bool(ear_mod.wake_split(heard)[0])}
+                del heard
+            res[name] = one
+            del x
+        OUT[f"v_through_board_{gain_db}db"] = res
+        say(f"V through the board at {gain_db} dB: " + json.dumps(res))
+        time.sleep(1.0)
+    quiet(12.0, "quiet_after")
+    for m in mics.values():
+        m.stream.stop()
+        m.stream.close()
+    print("JSON " + json.dumps(OUT))
+    print("RESULT: DONE")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(aec() if sys.argv[1:] == ["aec"] else main())
