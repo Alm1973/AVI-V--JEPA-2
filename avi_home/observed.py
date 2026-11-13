@@ -43,6 +43,12 @@ CAP = 0.95
 HALF_LIFE_S = 6 * 3600.0     # a belief nobody has looked at loses half its confidence in this
 CHANGES_S = 6 * 3600.0       # how far back changes are worth telling
 KEEP_S = 7 * 86400.0         # observations older than this are dropped
+# A confirmed change that is worth a thought of its own (his decision, 2026-11-12: it
+# should wake V, and visual noise should not). Everything else waits for the next thought.
+WAKE_CONF = 0.7          # less sure than this: not worth waking for
+WAKE_MOVED = 0.3         # of the picture: a smaller move is a nudge, not news
+WAKE_SUBJECT_S = 1800.0  # one wake about the same thing in this long
+WAKE_HOUR = 4            # and this many wakes an hour in all
 GONE = "gone"
 # Whether a person is there is the senses' call (it knows a poster from a person, and
 # who is at the desk is the state line's to say). The detector's "person" is not kept.
@@ -224,6 +230,8 @@ class Observed:
             self._close(open_, "dismissed")         # a third story: start over
             open_ = None
         if open_ is None:
+            if detail and b and all(k in (b["detail"] or {}) for k in ("x", "y")):
+                detail = dict(detail, was={"x": b["detail"]["x"], "y": b["detail"]["y"]})
             cur = self.memory._exec(
                 "INSERT INTO env_changes (view, subject, old, new, state, looks, first_ts, "
                 "last_ts, confidence, source, baseline, detail) VALUES (?,?,?,?,'maybe',1,?,?,?,?,0,?)",
@@ -248,7 +256,8 @@ class Observed:
             "INSERT OR REPLACE INTO env_beliefs (view, subject, value, confidence, source, "
             "first_seen, last_seen, looks, detail) VALUES (?,?,?,?,?,?,?,?,?)",
             (view, subject, value, open_["confidence"], source, open_["first_ts"], at,
-             open_["looks"], json.dumps(detail) if detail else None))
+             open_["looks"],
+             json.dumps({k: v for k, v in detail.items() if k != "was"}) if detail else None))
         return {"state": "confirmed", "change": dict(open_, state="confirmed", baseline=baseline)}
 
     # --- what the body reports ----------------------------------------------
@@ -322,20 +331,57 @@ class Observed:
             "ORDER BY last_ts DESC, id DESC LIMIT ?", (now - since_s, int(limit)))
         return got
 
-    def words(self, now=None, limit=6, since_s=CHANGES_S):
-        """Each change as one line that says how it is known."""
+    def line(self, c, now=None):
+        """One change as one line that says how it is known."""
         now = self.clock() if now is None else now
+        when = _ago(now, c["last_ts"])
+        if c["state"] == "maybe":
+            need = self.need(c["view"], c["subject"], now)
+            return f"maybe {phrase(c)} ({when}; {c['looks']} of {need} looks, not confirmed)"
+        if c["source"] == "senses":
+            return f"{phrase(c)} ({when})"
+        return f"{phrase(c)} ({when}; seen in {c['looks']} separate looks)"
+
+    def words(self, now=None, limit=6, since_s=CHANGES_S):
+        now = self.clock() if now is None else now
+        return [self.line(c, now) for c in self.changes(now, since_s, limit)]
+
+    # --- which changes are worth a thought -----------------------------------
+    def minor(self, change, now=None):
+        """Why this confirmed change is not worth waking for, or None when it is.
+        Noise is kept out by what it takes to get here (two separate looks, a real
+        distance, a lit picture) and by these."""
+        if change.get("state") != "confirmed" or change.get("baseline"):
+            return "not a confirmed change"
+        if change["source"] == "senses":
+            return "the body already reported it as an event"
+        if change["confidence"] < WAKE_CONF:
+            return "not sure enough"
+        if change["looks"] > CONFIRM_LOOKS:
+            return "it has been flickering"        # it needed extra looks to be believed
+        d = change.get("detail") or {}
+        was = d.get("was")
+        if was and GONE not in (change.get("old"), change["new"]) and all(k in d for k in ("x", "y")):
+            if math.hypot(d["x"] - was["x"], d["y"] - was["y"]) < WAKE_MOVED:
+                return "a small move"
+        return None
+
+    def wake(self, changes, now=None):
+        """The ones worth a thought now, noted so the same thing can't wake it again
+        soon and all of them together can't wake it often."""
+        now = self.clock() if now is None else now
+        woke = [w for w in (self.memory.get("observed_woke") or []) if now - w[0] < 3600.0]
         out = []
-        for c in self.changes(now, since_s, limit):
-            when = _ago(now, c["last_ts"])
-            if c["state"] == "maybe":
-                need = self.need(c["view"], c["subject"], now)
-                out.append(f"maybe {phrase(c)} ({when}; {c['looks']} of {need} looks, "
-                           "not confirmed)")
-            elif c["source"] == "senses":
-                out.append(f"{phrase(c)} ({when})")
-            else:
-                out.append(f"{phrase(c)} ({when}; seen in {c['looks']} separate looks)")
+        for c in changes:
+            if self.minor(c, now):
+                continue
+            if len(woke) >= WAKE_HOUR or any(
+                    w[1] == c["subject"] and now - w[0] < WAKE_SUBJECT_S for w in woke):
+                continue
+            woke.append([now, c["subject"]])
+            out.append(c)
+        if out:
+            self.memory.put("observed_woke", woke)
         return out
 
     def believed(self, now=None, limit=8):

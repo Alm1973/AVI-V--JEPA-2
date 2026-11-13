@@ -236,7 +236,14 @@ class Mind:
                 # One look by its detector (Phase 4). It goes into the record of what
                 # it has observed, where a change is believed only once it has been
                 # seen again. It is not something to think about, and is not kept twice.
-                self.observed.scene(ev.get("detail"), self.clock())
+                seen = self.observed.scene(ev.get("detail"), self.clock())
+                # A confirmed change that matters wakes it (his decision, 2026-11-12).
+                # Minor ones, and any it chose to ignore, wait for its next thought.
+                if self.seen_bus and "saw_change" not in self.ignore:
+                    worth = self.observed.wake(seen["confirmed"], self.clock())
+                    if worth:
+                        self.pending.append({"kind": "saw_change", "ts": self.clock(), "detail": {
+                            "seen": [self.observed.line(c, self.clock()) for c in worth[:3]]}})
                 continue
             self.memory.event(ev)
             self.observed.event(ev)

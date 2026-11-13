@@ -124,7 +124,8 @@ def body_run():
                 say(f"observe: ok={looked.get('ok')} error={looked.get('error')} seen={len(d.get('seen') or [])} "
                     f"took {time.time() - t:.2f}s, picture {time.time() - d.get('at', 0):.2f}s old on return")
         say(f"sight states: {sorted(set(states))}, last fps {sight.get('fps')}, frames {sight.get('frames')}, "
-            f"opens {sight.get('opens')}, frame age max {max(ages) if ages else None}s")
+            f"opens {sight.get('opens')}, repeats now {sight.get('repeats')}, "
+            f"frame age max {max(ages) if ages else None}s")
         running = [s for s in states if s != "starting"]
         if running and set(running) == {"missing"}:
             # The camera is not connected. The happy path can't be checked; that this

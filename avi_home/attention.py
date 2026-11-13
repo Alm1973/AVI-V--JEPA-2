@@ -34,7 +34,7 @@ SCORES = {
     "code_done": (0.6, 0.7), "new_day": (0.6, 0.6), "sat_down": (0.6, 0.5),
     "job_ended": (0.5, 0.6), "good_moment": (0.4, 0.5), "arrived": (0.4, 0.4),
     "mail": (0.3, 0.5), "arm_moving_again": (0.3, 0.4), "room_surprise": (0.3, 0.4),
-    "camera_back": (0.3, 0.4),
+    "camera_back": (0.3, 0.4), "saw_change": (0.4, 0.5),
     "task_step": (0.2, 0.5), "left": (0.2, 0.3), "room_scanned": (0.1, 0.2),
 }
 ORDINARY = (0.3, 0.3)

@@ -262,6 +262,80 @@ class Wording(Record):
         self.assertIn("plate", lines[0])
 
 
+class WorthWaking(Record):
+    """His decision (2026-11-12): a confirmed, meaningful change wakes V; noise doesn't."""
+
+    def confirm(self, *seen):
+        self.glance(*seen)
+        return self.glance(*seen)["confirmed"]
+
+    def test_a_thing_turning_up_or_going_is_worth_a_thought(self):
+        self.settle(thing("laptop", 0.5))
+        (c,) = self.confirm(thing("laptop", 0.5), thing("mug", 0.2))
+        self.assertIsNone(self.o.minor(c))
+        self.assertEqual(self.o.wake([c]), [c])
+        self.now[0] += observed_mod.WAKE_SUBJECT_S + 1
+        (gone,) = self.confirm(thing("laptop", 0.5))
+        self.assertEqual(self.o.wake([gone]), [gone])
+
+    def test_one_look_never_wakes_it(self):
+        self.settle(thing("laptop", 0.5))
+        out = self.glance(thing("laptop", 0.5), thing("mug", 0.2, conf=0.99))
+        self.assertEqual(self.o.wake(out["confirmed"]), [])
+        (maybe,) = self.o.changes()
+        self.assertEqual(self.o.minor(maybe), "not a confirmed change")
+
+    def test_a_weak_detection_seen_twice_is_believed_but_not_worth_waking_for(self):
+        self.settle(thing("laptop", 0.5))
+        (c,) = self.confirm(thing("laptop", 0.5), thing("mug", 0.2, conf=0.32))
+        self.assertEqual(self.o.minor(c), "not sure enough")
+        self.assertEqual(self.o.wake([c]), [])
+        self.assertEqual(self.o.belief("seat", "mug")["value"], "left")     # still in its record
+
+    def test_a_nudge_is_not_news_and_a_real_move_is(self):
+        self.settle(thing("mug", 0.2))
+        (nudge,) = self.confirm(thing("mug", 0.4))                # 20% of the picture
+        self.assertEqual(self.o.minor(nudge), "a small move")
+        self.assertEqual(self.o.wake([nudge]), [])
+        self.now[0] += 3600
+        (move,) = self.confirm(thing("mug", 0.85))                # across the picture
+        self.assertIsNone(self.o.minor(move))
+
+    def test_a_flickering_thing_does_not_wake_it(self):
+        self.settle(thing("laptop", 0.5))
+        self.glance(thing("laptop", 0.5), thing("mug", 0.2))
+        self.glance(thing("laptop", 0.5))                         # contradicted once
+        self.glance(thing("laptop", 0.5), thing("mug", 0.2))
+        self.glance(thing("laptop", 0.5), thing("mug", 0.2))
+        (c,) = self.glance(thing("laptop", 0.5), thing("mug", 0.2))["confirmed"]
+        self.assertEqual(self.o.minor(c), "it has been flickering")
+        self.assertEqual(self.o.wake([c]), [])
+
+    def test_the_room_as_first_found_and_the_senses_events_do_not_wake_it_here(self):
+        first = self.glance(thing("laptop", 0.5))
+        again = self.glance(thing("laptop", 0.5))
+        self.assertEqual(self.o.wake(first["confirmed"] + again["confirmed"]), [])
+        got = self.o.event({"kind": "left", "ts": self.now[0]})
+        self.assertEqual(self.o.minor(got["change"]), "the body already reported it as an event")
+
+    def test_the_same_thing_cannot_wake_it_again_soon(self):
+        self.settle(thing("laptop", 0.5))
+        (c,) = self.confirm(thing("laptop", 0.5), thing("mug", 0.2))
+        self.assertEqual(len(self.o.wake([c])), 1)
+        (gone,) = self.confirm(thing("laptop", 0.5))
+        self.assertEqual(self.o.wake([gone]), [])                 # 4 minutes later: waits
+        self.assertIn("the mug is gone", self.o.words()[0])       # but it is in the record
+
+    def test_a_busy_desk_cannot_wake_it_more_than_a_few_times_an_hour(self):
+        self.settle(thing("laptop", 0.5))
+        names, woke = ("mug", "book", "phone", "bottle", "plate", "lamp"), 0
+        for i in range(len(names)):
+            seen = [thing("laptop", 0.5)] + [thing(n, 0.05 + 0.15 * j, y=0.9)
+                                             for j, n in enumerate(names[:i + 1])]
+            woke += len(self.o.wake(self.confirm(*seen)))
+        self.assertEqual(woke, observed_mod.WAKE_HOUR)
+
+
 @unittest.skipIf(np is None, "needs numpy")
 class Kept(unittest.TestCase):
     def test_it_survives_a_restart_and_old_reports_are_dropped(self):

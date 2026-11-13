@@ -61,6 +61,44 @@ class Seeing(Base):
         self.assertEqual(m.observed.belief("seat", "laptop")["value"], "centre")
         self.assertEqual(self.memory.events(kinds=("scene",)), [])   # kept once, in its record
 
+    def test_a_confirmed_change_wakes_it_and_is_shown_how_it_is_known(self):
+        m = self.awake([_calls(("wait", {"minutes": 60}))])
+        self.settle(m, thing("laptop", 0.5))
+        self.assertIsNone(self.glance(m, thing("laptop", 0.5), thing("mug", 0.2)))   # one look: no thought
+        self.assertEqual(self.glance(m, thing("laptop", 0.5), thing("mug", 0.2)), "thought")
+        shown = self.body.seen[-1][-1]["content"]
+        self.assertIn("saw_change", shown)
+        self.assertIn("a mug turned up at the left of your view", shown)
+        self.assertIn("seen in 2 separate looks", shown)
+
+    def test_noise_costs_no_thought(self):
+        m = self.awake()
+        self.settle(m, thing("laptop", 0.5), thing("mug", 0.2))
+        for seen in ([thing("laptop", 0.5)], [thing("laptop", 0.5), thing("mug", 0.2)],      # missed once
+                     [thing("laptop", 0.5), thing("mug", 0.37)], [thing("laptop", 0.5), thing("mug", 0.37)],   # a nudge
+                     [thing("laptop", 0.5), thing("mug", 0.37), thing("cup", 0.9, conf=0.3)],
+                     [thing("laptop", 0.5), thing("mug", 0.37), thing("cup", 0.9, conf=0.3)]):  # weak, twice
+            self.assertIsNone(self.glance(m, *seen))
+        self.assertEqual(self.body.seen, [])
+
+    def test_it_can_choose_not_to_be_woken_by_changes(self):
+        m = self.awake()
+        m.plan_wait(600, ignore=["saw_change"])
+        self.settle(m, thing("laptop", 0.5))
+        self.glance(m, thing("laptop", 0.5), thing("mug", 0.2))
+        self.assertIsNone(self.glance(m, thing("laptop", 0.5), thing("mug", 0.2)))
+        self.assertIn("a mug turned up", self.shown(m))           # still in its record
+
+    def test_while_he_is_mid_exchange_a_change_waits_for_the_lull(self):
+        m = self.awake([_calls(("wait", {"minutes": 60}))])
+        self.settle(m, thing("laptop", 0.5))
+        self.glance(m, thing("laptop", 0.5), thing("mug", 0.2))
+        self.now[0] += 100
+        self.memory.turn("him", "hey V, one second", ts=self.now[0])
+        self.memory.turn("you", "Sure.", ts=self.now[0] + 5)
+        self.assertIsNone(self.glance(m, thing("laptop", 0.5), thing("mug", 0.2), after=20))
+        self.assertEqual([e["kind"] for e in m.pending], ["saw_change"])   # held, not lost
+
     def test_one_look_reaches_its_thoughts_as_a_maybe(self):
         m = self.awake()
         self.settle(m, thing("laptop", 0.5))
