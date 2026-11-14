@@ -125,7 +125,10 @@ class Folders(Base):
     def test_a_project_ends_with_what_it_came_to(self):
         pid = self.start()
         self.assertIn("error", self.p.finish(pid, "  "))
-        self.assertTrue(self.p.finish(pid, "a flicker meter; its test passes")["done"])
+        self.assertIn("haven't passed (last: never evaluated)",
+                      self.p.finish(pid, "a flicker meter; its test passes")["error"])
+        self.assertTrue(self.p.finish(pid, "a flicker meter", untested="no lamp to try it on")["done"])
+        self.assertEqual(self.p.get(pid)["ended_why"], "finished untested")
         self.assertIn("error", self.p.write(pid, "x.txt", "late"))
         self.assertIn("lamp-flicker done: a flicker meter", self.p.words()[0])
         other = self.start("hum")
@@ -199,7 +202,7 @@ class Digest(Base):
         tid = self.c.pursue(a, self.t)["task"]
         self.now[0] += 60
         self.c.account(self.t.step_done(tid, saved=True, calls=4))
-        self.c.close(a, "the middle one, 30 dollars", tasks=self.t)
+        self.c.close(a, "the middle one, 30 dollars", tasks=self.t, checked="a test")
         b = self.c.add("what is the hum near the window")["id"]
         self.c.close(b, "too faint to place", found=False)
         other = self.t.add("tidy the skills folder")["id"]
@@ -218,7 +221,7 @@ class Digest(Base):
         with open([p for p in paths if "week" not in p][0], encoding="utf-8") as f:
             text = f.read()
         self.assertIn("which desk lamp has steady light -> found: the middle one, 30 dollars "
-                      "[1 steps, 4 model calls]", text)
+                      "[checked: a test] [1 steps, 4 model calls]", text)
         self.assertIn("what is the hum near the window -> looked, found nothing: too faint", text)
         self.assertIn("tidy the skills folder -> done: two old skills dropped", text)
         self.assertNotIn("Find out:", text)                      # its question says it
@@ -249,7 +252,7 @@ class Digest(Base):
         for o in self.d.waiting():
             self.d.close(o["id"])
         self.now[0] += DAY
-        self.c.close(self.c.add("why is the light on")["id"], "a timer")
+        self.c.close(self.c.add("why is the light on")["id"], "a timer", checked="a test")
         later = digest_mod.write(self.memory, self.dir, self.now[0], self.d)
         with open(paths[0], encoding="utf-8") as f:
             self.assertIn("## Told him\n- the bike shop has the part", f.read())
@@ -306,7 +309,7 @@ class InTheMind(tt.Life):
     def test_the_nightly_review_writes_the_digest_and_offers_it(self):
         m = self.start([_calls(WAIT)])
         cid = m.curious.add("which desk lamp has steady light")["id"]
-        m.curious.close(cid, "the middle one")
+        m.curious.close(cid, "the middle one", checked="a test")
         report = json.loads(m.reflect_now())
         self.assertEqual(len(report["digests"]), 2)
         self.assertTrue(os.path.isdir(os.path.join(self.dir, "digests")))

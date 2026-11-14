@@ -219,14 +219,23 @@ class Curious:
         self._set(cid, state=PURSUING, task=got["id"], tries=c["tries"] + 1)
         return {"id": c["id"], "pursuing": True, "task": got["id"], "max_steps": got["max_steps"]}
 
-    def close(self, cid, outcome, found=True, tasks=None):
-        """It found out (found), or looked and couldn't (a negative result, kept too)."""
+    def close(self, cid, outcome, found=True, tasks=None, checked=None):
+        """It found out (found), or looked and couldn't (a negative result, kept too).
+        An answer needs `checked`: how it was verified (Phase 6.1). Before calling a thing
+        found, it checks it."""
         c = self.get(cid)
         if c is None or c["state"] not in (OPEN, PURSUING):
             return {"error": f"no open question {cid}"}
         outcome = _clean(outcome, 400)
         if not outcome:
             return {"error": "what did you find? If nothing, say what you tried"}
+        checked = _clean(checked, 160)
+        if found and not checked:
+            return {"error": "how did you check it? Give `checked`: a test that passed, code "
+                             "output, a source you read. If you can't check it, close it with "
+                             "found: false and say what you have"}
+        if found:
+            outcome = f"{outcome} [checked: {checked}]"[:560]
         state = "answered" if found else "unanswered"
         used = calls = None
         if tasks is not None and c["task"]:
@@ -291,7 +300,8 @@ class Curious:
             if t is None:
                 fields = {"state": "stopped", "ended_why": "its task is gone"}
             elif t["state"] == "done":
-                fields = {"state": "answered", "outcome": t["result"] or t["checkpoint"],
+                # Its task was marked done, not the question: the answer wasn't checked here.
+                fields = {"state": "answered", "outcome": f"{t['result'] or t['checkpoint']} [not checked]",
                           "ended_why": "found"}
             else:
                 fields = {"state": "stopped", "outcome": t["checkpoint"],

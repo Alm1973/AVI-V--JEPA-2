@@ -344,7 +344,8 @@ class InTheMind(Life):
         self.body.state_now.update(thinking={"thoughts_left": 5})
         m.next_think = 0
         m.tick()
-        self.assertIn("Your tasks (not for this thought: you're woken for each step; waiting now: "
+        self.assertIn("Your tasks (you're woken for each step; if you work on one now, `task` "
+                      "checkpoint it: this thought then counts as one of its steps; waiting now: "
                       "thinking is nearly out",
                       self.last())
         self.assertIn("- [1] compare three desk lamps for him (step 0 of 8); where it is: read two "

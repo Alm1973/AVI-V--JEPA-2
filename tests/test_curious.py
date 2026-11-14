@@ -44,12 +44,12 @@ class Record(Base):
 
     def test_a_short_question_is_not_the_same_as_a_longer_one_sharing_its_word(self):
         a = self.c.add("which desk lamp has steady light")["id"]
-        self.c.close(a, "the middle one")
+        self.c.close(a, "the middle one", checked="a test")
         self.assertTrue(self.c.add("why is the light on")["added"])
 
     def test_a_closed_question_is_not_asked_again_without_new_evidence(self):
         a = self.c.add("why does the lamp flicker", evidence="seen tuesday")["id"]
-        self.c.close(a, "its dimmer uses slow PWM")
+        self.c.close(a, "its dimmer uses slow PWM", checked="a test")
         again = self.c.add("why does the lamp flicker", evidence="seen tuesday")
         self.assertFalse(again["added"])
         self.assertEqual(again["already"], "answered")
@@ -67,8 +67,8 @@ class Record(Base):
         self.assertEqual((got["state"], got["outcome"]), ("unanswered", "no label visible from here"))
         self.assertEqual(self.c.add("what brand is the speaker on the shelf")["already"],
                          "no answer found")
-        self.assertIn("error", self.c.close(a, "again"))
-        self.assertIn("error", self.c.close(self.c.add("x y z")["id"], "  "))   # what was tried
+        self.assertIn("error", self.c.close(a, "again", checked="a test"))
+        self.assertIn("error", self.c.close(self.c.add("x y z")["id"], "  ", checked="a test"))   # what was tried
 
     def test_a_question_whose_pursuit_acts_outside_needs_his_yes(self):
         risky = [self.c.add(q)["id"] for q in (
@@ -101,7 +101,7 @@ class Record(Base):
         closed = self.c.settle(self.t)
         self.assertEqual([c["id"] for c in closed], [a])
         self.assertEqual((closed[0]["state"], closed[0]["outcome"]),
-                         ("answered", "the middle one, 30 dollars"))
+                         ("answered", "the middle one, 30 dollars [not checked]"))
 
     def test_a_task_that_stops_itself_leaves_where_it_got_to_and_why(self):
         a = self.c.add("which desk lamp has steady light", steps=2)["id"]
@@ -121,7 +121,7 @@ class Record(Base):
     def test_closing_or_dropping_a_question_ends_its_task(self):
         a = self.c.add("which desk lamp has steady light")["id"]
         tid = self.c.pursue(a, self.t)["task"]
-        self.c.close(a, "the middle one", tasks=self.t)
+        self.c.close(a, "the middle one", tasks=self.t, checked="a test")
         self.assertEqual(self.t.get(tid)["state"], "done")
         b = self.c.add("what is the hum near the window")["id"]
         tid = self.c.pursue(b, self.t)["task"]
@@ -192,7 +192,7 @@ class Sources(Base):
                          ("failure", "Why does web_fetch keep failing for you?"))
         self.assertIn("timed out again", got["evidence"])
         self.assertEqual(self.gather(troubles=two), [])                   # once, not twice
-        self.c.close(cid, "the site blocks robots")
+        self.c.close(cid, "the site blocks robots", checked="a test")
         self.assertEqual(self.gather(troubles=two), [])                   # same evidence
         three = two + [{"ts": BASE, "what": "web_fetch", "out": "ssl certificate failure"}]
         self.assertEqual(self.c.get(self.gather(troubles=three)[0])["again_of"], cid)
@@ -236,7 +236,7 @@ class InTheMind(tt.Life):
         m, cid = self.ask(
             _calls(("wonder", {"pursue": 1}), WAIT),
             _calls(("task", {"id": 1, "checkpoint": "two reviews read; next: prices"}), WAIT),
-            _calls(("wonder", {"done": 1, "outcome": "the middle one: steady light, 30 dollars"}), WAIT))
+            _calls(("wonder", {"done": 1, "outcome": "the middle one: steady light, 30 dollars", "checked": "a test"}), WAIT))
         self.assertEqual(m.tick(), "thought")
         first = self.last()
         self.assertIn('curious', first)
@@ -250,7 +250,7 @@ class InTheMind(tt.Life):
         self.assertIn("Your task now: [1] Find out: which desk lamp has steady light", self.last())
         got = m.curious.get(cid)
         self.assertEqual((got["state"], got["outcome"]),
-                         ("answered", "the middle one: steady light, 30 dollars"))
+                         ("answered", "the middle one: steady light, 30 dollars [checked: a test]"))
         self.assertEqual(m.tasks.get(1)["state"], "done")
         found = "\n".join(m.curious.words())
         self.assertIn("What you found out lately", found)
@@ -263,7 +263,7 @@ class InTheMind(tt.Life):
     def test_a_question_answered_in_the_thought_that_was_offered_it_is_charged_that_thought(self):
         """Seen live 2026-11-13: V answered at once (no task), and its cost read 0."""
         m, cid = self.ask(_calls(("wonder", {"explain": 1})),
-                          _calls(("wonder", {"done": 1, "outcome": "639, added up by hand"}), WAIT))
+                          _calls(("wonder", {"done": 1, "outcome": "639, added up by hand", "checked": "a test"}), WAIT))
         self.assertEqual(m.tick(), "thought")
         got = m.curious.get(cid)
         self.assertEqual((got["state"], got["task"], got["calls_used"]), ("answered", None, 2))
@@ -274,7 +274,7 @@ class InTheMind(tt.Life):
         """Seen live 2026-11-13: `wonder` done, then `task` done on the same task."""
         m, cid = self.ask()
         tid = m.curious.pursue(cid, m.tasks)["task"]
-        m.tools.run("wonder", {"done": cid, "outcome": "590"})
+        m.tools.run("wonder", {"done": cid, "outcome": "590", "checked": "a test"})
         out = json.loads(m.tools.run("task", {"done": tid, "checkpoint": "590"}))
         self.assertNotIn("error", out)
         self.assertTrue(out["done"])
@@ -327,7 +327,7 @@ class InTheMind(tt.Life):
     def test_the_nightly_review_sees_what_its_questions_found(self):
         m = self.start()
         a = m.curious.add("which desk lamp has steady light")["id"]
-        m.curious.close(a, "the middle one, 30 dollars")
+        m.curious.close(a, "the middle one, 30 dollars", checked="a test")
         b = m.curious.add("what is the hum near the window")["id"]
         m.curious.close(b, "too faint to place", found=False)
         m.curious.add("why does the mug keep moving")

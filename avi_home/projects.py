@@ -136,11 +136,24 @@ class Projects:
         self._set(p["id"], state=state, closed_at=self.clock(), **fields)
         return {"id": p["id"], state: True, "files": len(self.files(p["id"]))}
 
-    def finish(self, ref, result):
+    def finish(self, ref, result, untested=None):
+        """Done only with its own test passing last time, or with why it's untested
+        (Phase 6.1): a project isn't called working on its word alone."""
         result = _clean(result, 500)
         if not result:
             return {"error": "what did it come to? say what you made and whether it works"}
-        return self._end(ref, "done", result=result, ended_why="finished")
+        p = self.get(ref)
+        if p is None or p["state"] != "active":
+            return {"error": f"no open project {ref}"}
+        untested = _clean(untested, 200)
+        if str(p["evaluation"] or "").startswith("passed"):
+            return self._end(ref, "done", result=result, ended_why="finished, its test passed")
+        if not untested:
+            last = p["evaluation"] or "never evaluated"
+            return {"error": f"its tests haven't passed (last: {last}). Write a test and "
+                             "`evaluate` it, or give `untested` with why it can't be tested"}
+        return self._end(ref, "done", result=f"{result} [untested: {untested}]"[:600],
+                         ended_why="finished untested")
 
     def stop(self, ref, why):
         return self._end(ref, "stopped", ended_why=_clean(why, 200) or "stopped")
@@ -224,7 +237,9 @@ class Projects:
 
     # --- evaluating -------------------------------------------------------------------
     def evaluate(self, ref, test="test_*.py"):
-        """Run its own test in the folder: `python -I -m unittest` (or one test file),
+        """Run its own test in the folder: `python -I -B -m unittest` (or one test file;
+        -B: a file rewritten within the same second at the same size must not run its old
+        compiled copy, seen in tests 2026-11-14),
         the folder as working directory, a bare environment, EVAL_S at most. The result
         is recorded, pass or fail, and kept as a report file."""
         p = self.get(ref)
@@ -232,11 +247,11 @@ class Projects:
             return {"error": f"no open project {ref}"}
         test = str(test or "test_*.py").strip()
         if "*" in test:
-            argv = [sys.executable, "-I", "-m", "unittest", "discover", "-s", ".", "-p", test]
+            argv = [sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", ".", "-p", test]
         else:
             if self.inside(p, test) is None or not os.path.isfile(self.inside(p, test)):
                 return {"error": f"no test file {test} in the project"}
-            argv = [sys.executable, "-I", "-m", "unittest", test[:-3].replace("/", ".")
+            argv = [sys.executable, "-I", "-B", "-m", "unittest", test[:-3].replace("/", ".")
                     if test.endswith(".py") else test]
         env = {k: v for k, v in os.environ.items() if k in KEEP_ENV}
         started = self.clock()

@@ -109,7 +109,8 @@ SCHEMAS = [
            "resume": {"type": "integer"}, "resume_at": _s("local 'YYYY-MM-DD HH:MM'")}),
     _tool("wonder", "Questions you could look into. question (+ why, evidence, next_step, "
           "usefulness 0-1, steps) keeps one; pursue: id starts it as a bounded task; done: id "
-          "+ outcome when you found out (found: false if you looked and couldn't); drop: id "
+          "+ outcome + checked (how you verified it) when you found out (found: false if you "
+          "looked and couldn't); drop: id "
           "+ why; why: id shows where it came from and how it was scored. A closed question "
           "comes back only with new evidence.",
           {"question": _s("what you want to find out"), "why": _s("why it matters to you"),
@@ -117,6 +118,7 @@ SCHEMAS = [
            "usefulness": {"type": "number"}, "steps": {"type": "integer"},
            "pursue": {"type": "integer"}, "done": {"type": "integer"},
            "outcome": _s("what you found, or what you tried"), "found": {"type": "boolean"},
+           "checked": _s("how you checked it: a test that passed, code output, a source"),
            "drop": {"type": "integer"}, "explain": {"type": "integer"}}),
     _tool("project", "A project of your own: a folder in your home where you make something "
           "(notes, code, a test, a report), with a record of every file. start: name + title + "
@@ -124,7 +126,8 @@ SCHEMAS = [
           "+ path; files: project (also records files you made there with python or shell); "
           "evaluate: project (+ test: a file, default test_*.py) runs your tests in its folder, "
           "with no secrets and a time limit; done: project + result (what you made and whether "
-          "it works); stop: project + why. Nothing in it reaches anyone until you tell him.",
+          "it works; needs its test passing, or untested: why); stop: project + why. Nothing "
+          "in it reaches anyone until you tell him.",
           {"action": {"type": "string", "enum": ["start", "write", "read", "files", "evaluate",
                                                  "done", "stop"]},
            "project": _s("its id or name"), "name": _s("short name, for start"),
@@ -132,7 +135,7 @@ SCHEMAS = [
            "question": {"type": "integer"}, "path": _s("a path inside the project"),
            "text": _s("the file's contents"), "kind": _s("notes, code, test, data, report"),
            "note": _s("what this file is"), "test": _s("test file"),
-           "result": _s("what it came to")}, ["action"]),
+           "result": _s("what it came to"), "untested": _s("why it can't be tested")}, ["action"]),
     _tool("set_goal", "Keep a goal to work on across thoughts.", {"text": _s("the goal")}, ["text"]),
     _tool("finish_goal", "Mark a goal done.", {"id": {"type": "integer"}}, ["id"]),
     _tool("lesson", "Write down something you learned.", {"text": _s("the lesson")}, ["text"]),
@@ -492,8 +495,10 @@ class Tools:
         if tasks is None:
             return "tasks aren't available here"
         saved = getattr(self.mind, "task_saved", set())
+        touched = getattr(self.mind, "task_touched", set())     # worked on in this thought
         if done is not None:
             saved.add(int(done))
+            touched.add(int(done))
             t = tasks.get(done)
             if t and t["state"] == "done":
                 # Seen live 2026-11-13: `wonder` done had already finished its task, and
@@ -520,12 +525,13 @@ class Tools:
             out = tasks.checkpoint(id, checkpoint, next_in_min)
             if "error" not in out:
                 saved.add(int(id))
+                touched.add(int(id))
             return json.dumps(out)
         return json.dumps(tasks.add(text, why, max_steps, stop_when, until))
 
     def t_wonder(self, question=None, why=None, evidence=None, next_step=None, usefulness=None,
                  steps=None, pursue=None, done=None, outcome=None, found=True, drop=None,
-                 explain=None):
+                 explain=None, checked=None):
         curious = getattr(self.mind, "curious", None)
         if curious is None:
             return "questions aren't available here"
@@ -541,9 +547,13 @@ class Tools:
                 touched.add(int(pursue))
             return json.dumps(out)
         if done is not None:
-            out = curious.close(done, outcome, found=found is not False, tasks=tasks)
+            out = curious.close(done, outcome, found=found is not False, tasks=tasks,
+                                checked=checked)
             if "error" not in out:
                 touched.add(int(done))
+                task = (curious.get(done) or {}).get("task")
+                if task:      # closing it is work on its task, counted as a step (6.1)
+                    getattr(self.mind, "task_touched", set()).add(int(task))
             return json.dumps(out)
         if drop is not None:
             return json.dumps(curious.drop(drop, why, tasks=tasks))
@@ -551,7 +561,8 @@ class Tools:
                                       next_step=next_step, usefulness=usefulness, steps=steps))
 
     def t_project(self, action, project=None, name=None, title=None, why=None, question=None,
-                  path=None, text=None, kind=None, note=None, test=None, result=None):
+                  path=None, text=None, kind=None, note=None, test=None, result=None,
+                  untested=None):
         projects = getattr(self.mind, "projects", None)
         if projects is None:
             return "projects aren't available here"
@@ -574,7 +585,7 @@ class Tools:
         if action == "evaluate":
             return json.dumps(projects.evaluate(project, test))
         if action == "done":
-            return json.dumps(projects.finish(project, result))
+            return json.dumps(projects.finish(project, result, untested))
         if action == "stop":
             return json.dumps(projects.stop(project, why))
         return f"no project action {action}"

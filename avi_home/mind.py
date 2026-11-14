@@ -914,8 +914,9 @@ class Mind:
             may, why = self.runtime.may("task", self.status or self.assess(now))
             # The live check (2026-11-11) saw it write a checkpoint from a thought that
             # wasn't a step, while he was still talking: so this says when, plainly.
-            out.append(("Your other tasks" if now_on else "Your tasks") + " (not for this thought: "
-                       "you're woken for each step" + ("" if may else f"; waiting now: {why}")
+            out.append(("Your other tasks" if now_on else "Your tasks") + " (you're woken for each "
+                       "step; if you work on one now, `task` checkpoint it: this thought then counts "
+                       "as one of its steps" + ("" if may else f"; waiting now: {why}")
                        + "):\n" + "\n".join(
                            "- " + tasks_mod.Tasks.line(t) for t in rest))
         ended = self.tasks.ended_lately(now)
@@ -1262,6 +1263,7 @@ class Mind:
         step = None if hurry else next((e for e in woke_for if e["kind"] == "task_step"), None)
         self.task_saved = set()
         self.wondered = set()
+        self.task_touched = set()        # tasks this thought worked on (Phase 6.1)
         # A task step is work: it gets every tool at once, not a round through workshop.
         schemas = tools_mod.TALK if hurry else tools_mod.SCHEMAS if step else tools_mod.CORE
         waiting = hurry
@@ -1407,6 +1409,12 @@ class Mind:
                                  "content": out})
             # A `wait` next to a tool, with his words unanswered, must not throw away
             # what the tool found: he's still waiting to hear it.
+            if not step and self.task_touched and cap > STEP_CALLS:
+                # Work on a task in an ordinary thought is one of its steps (Phase 6.1):
+                # from here it has a step's bound, not a thought's.
+                cap = max(STEP_CALLS, steps + 2)
+                self.log(f"working on task {sorted(self.task_touched)} in this thought: "
+                         f"it counts as a step, at most {cap} model calls")
             if steps == cap - 2:
                 messages.append({"role": "user", "content": WRAP_UP})
             holding = self.waited and hurry and tried and not said_any
@@ -1433,8 +1441,19 @@ class Mind:
         # The model calls of a thought that started or closed a question are its cost
         # too, not only its task's steps (seen live: answered in one thought, cost 0).
         step_task = step["detail"]["id"] if step else None
+        # Work on a task outside its own step is counted as one of its steps (Phase 6.1;
+        # seen live 2026-11-13: the answer was worked out in an `arrived` thought, steps 0).
+        adopted = set(self.task_touched) - {step_task}
+        if ended != "interrupted":
+            for tid in sorted(adopted):
+                t = self.tasks.step_done(tid, saved=tid in self.task_saved, calls=steps)
+                self.curious.account(t)
+                if t:
+                    self.log(f"task {tid}: this thought counted as step {t['steps']} "
+                             f"({steps} model calls); it is {t['state']}")
+        counted = adopted | ({step_task} if step_task is not None else set())
         for cid in self.wondered:
-            if (self.curious.get(cid) or {}).get("task") != step_task or step_task is None:
+            if (self.curious.get(cid) or {}).get("task") not in counted:
                 self.curious.charge(cid, steps)          # a step's calls count via its task
         if step and ended != "interrupted" and (ended in ("done", "long") or steps - retries > 1):
             tid = step["detail"]["id"]
