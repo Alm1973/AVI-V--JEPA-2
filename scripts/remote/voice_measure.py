@@ -250,6 +250,29 @@ def run():
             music.append(vec)
     del x
     say(f"music pieces: {len(music)}")
+    # From here on, a failure must not lose his lines and the music above.
+    try:
+        own_and_other(tuned, amy, v_says, heard, voice, v_own, other)
+    except Exception as exc:
+        OUT["part_3_failed"] = repr(exc)[:200]
+        say(f"part 3 failed, scoring what there is: {exc!r}")
+    a, r = tuned.synth("That's the end of the voice test. Thank you.")
+    v_says(np.asarray(a), r, 0.5)
+    mic.stream.stop()
+    mic.stream.close()
+    OUT["lines_not_found"] = unclear
+    OUT["result"] = analyse(his, music, v_own, other)
+    del his, music, v_own, other
+    OUT["playback_unchanged"] = am.endpoint("get") == found["playback"]
+    say("result: " + json.dumps(OUT["result"]))
+    say(f"playback devices unchanged: {OUT['playback_unchanged']}")
+    print("JSON " + json.dumps(OUT))
+    print("RESULT: " + ("SEPARABLE" if OUT["result"].get("separable") else "NOT SEPARABLE"))
+    return 0
+
+
+def own_and_other(tuned, amy, v_says, heard, voice, v_own, other):
+    """Part 3: V's own voice and a second voice, from the board's speaker."""
     a, r = tuned.synth("Stay quiet while I say a few things.")
     v_says(np.asarray(a), r, 1.0)
     for line in am.LINES[:4]:
@@ -268,19 +291,6 @@ def run():
             if vec is not None:
                 other.append(vec)
         del x
-    a, r = tuned.synth("That's the end of the voice test. Thank you.")
-    v_says(np.asarray(a), r, 0.5)
-    mic.stream.stop()
-    mic.stream.close()
-    OUT["lines_not_found"] = unclear
-    OUT["result"] = analyse(his, music, v_own, other)
-    del his, music, v_own, other
-    OUT["playback_unchanged"] = am.endpoint("get") == found["playback"]
-    say("result: " + json.dumps(OUT["result"]))
-    say(f"playback devices unchanged: {OUT['playback_unchanged']}")
-    print("JSON " + json.dumps(OUT))
-    print("RESULT: " + ("SEPARABLE" if OUT["result"].get("separable") else "NOT SEPARABLE"))
-    return 0
 
 
 if __name__ == "__main__":

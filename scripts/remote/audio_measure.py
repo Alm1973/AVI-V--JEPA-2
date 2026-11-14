@@ -688,6 +688,10 @@ def gate_utterances(times, x, t_on, t_off, padded, path_s, seed=None, trace=None
     quiet = x[-2 * RATE:] if seed is None else seed
     for i in range(0, len(quiet) - FRAME + 1, FRAME):         # the room, so the floor is known
         ear.feed(np.asarray(quiet[i:i + FRAME]).astype(np.int16))
+    # Only the floor is kept from that: loud music in it must not leave an utterance
+    # open that the capture then finishes (it crashed the voice session, 2026-11-13).
+    ear.buf, ear.loud, ear.gated = None, 0, False
+    ear.pre.clear()
     on = off = False
     utts, started = [], None
     nblocks = len(x) // FRAME
@@ -710,6 +714,8 @@ def gate_utterances(times, x, t_on, t_off, padded, path_s, seed=None, trace=None
         if not was and ear.listening:
             started = k - (len(ear.buf) - 1)                 # its first frame, pre-roll included
         if got is not None:
+            if started is None:                               # begun before the capture
+                started = max(0, k + 1 - len(got) // FRAME)
             utts.append({"first": started * FRAME, "handed_at": t, "audio": got})
     return utts, lis
 
