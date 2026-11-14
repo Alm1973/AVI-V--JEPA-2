@@ -252,6 +252,42 @@ class InTheMind(tt.Life):
         self.assertIn("answered: the middle one", found)
         self.assertFalse(m.curious.add("which desk lamp has steady light")["added"])
 
+    def test_a_question_that_closes_gets_one_thought_to_look_back(self):
+        """Event-triggered reflection (5.3): its task stopped itself; V is woken once
+        with what it got to and why, and keeps a lesson from it."""
+        m, cid = self.ask(
+            _calls(("wonder", {"pursue": 1}), WAIT),
+            _calls(("task", {"id": 1, "checkpoint": "one review read; next: prices"}), WAIT),
+            _calls(("task", {"id": 1, "checkpoint": "prices for two; next: a third"}), WAIT),
+            _calls(("task", {"id": 1, "checkpoint": "prices for three; next: compare"}), WAIT),
+            _calls(("lesson", {"text": "lamp reviews rarely state flicker: look for PWM figures"}), WAIT))
+        m.models.copy.should_skip = lambda f: True
+        for _ in range(4):                                   # the wake, then 3 steps
+            self.assertEqual(m.tick(), "thought")
+            self.now[0] += tasks_mod.STEP_GAP_S + 1
+        self.assertEqual(m.tasks.get(1)["state"], "stopped")
+        self.assertEqual(m.tick(), "thought")                # the look back
+        self.assertEqual(m.curious.get(cid)["state"], "stopped")
+        self.assertIn("question_closed", self.last())
+        self.assertIn("prices for three; next: compare", self.last())
+        self.assertIn("A question of yours just closed", self.last())
+        self.assertIn("lamp reviews rarely state flicker", m.memory.lessons()[0])
+        self.assertIsNone(m.tick())                          # once, not again
+
+    def test_the_nightly_review_sees_what_its_questions_found(self):
+        m = self.start()
+        a = m.curious.add("which desk lamp has steady light")["id"]
+        m.curious.close(a, "the middle one, 30 dollars")
+        b = m.curious.add("what is the hum near the window")["id"]
+        m.curious.close(b, "too faint to place", found=False)
+        m.curious.add("why does the mug keep moving")
+        text = mind_mod.reflect_mod.day_summary(m.memory, self.now[0])
+        self.assertIn("Questions you looked into today:", text)
+        self.assertIn("-> answered: the middle one, 30 dollars", text)
+        self.assertIn("-> no answer found: too faint to place", text)
+        self.assertIn("Questions still open: 1.", text)
+        self.assertIn("counts as evidence too", mind_mod.reflect_mod.PROMPT)
+
     def test_it_may_leave_the_question(self):
         m, cid = self.ask(_calls(WAIT))
         self.assertEqual(m.tick(), "thought")

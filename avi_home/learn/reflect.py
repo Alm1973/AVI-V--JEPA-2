@@ -6,6 +6,7 @@ Everything trained here is trained on V's own experience.
 import json
 import time
 
+import curious as curious_mod
 from learn import copy_model, curiosity, gestures, helps, identity, routine
 
 DAY = 86400.0
@@ -13,7 +14,8 @@ PROMPT = """You are V reviewing your day. Below is what happened and how he reac
 everything you had learned before it: your lessons, what you believe about him, and
 your open goals.
 Rewrite your lessons as one set that replaces the old ones: keep what his reactions
-bore out, merge repeats, drop what turned out wrong, add what today taught you. Specific
+bore out, merge repeats, drop what turned out wrong, add what today taught you (what
+your questions found, or failed to find, counts as evidence too). Specific
 and useful, grounded in what happened, at most 12, the most important first.
 Then plan how to help him: goals that would make you more useful, built on what you know
 about his life (his work, his schedule, what's coming up): something to learn about him,
@@ -105,7 +107,9 @@ def day_summary(memory, now=None, hours=24):
     counts = {}
     for _, kind, _d in memory.events(since=since):
         counts[kind] = counts.get(kind, 0) + 1
-    return "Things that happened: " + json.dumps(counts) + "\n" + "\n".join(lines[-60:])
+    asked = curious_mod.day_words(memory, since)
+    return ("Things that happened: " + json.dumps(counts) + "\n" + "\n".join(lines[-60:])
+            + ("\n" + asked if asked else ""))
 
 
 def what_it_knows(memory):

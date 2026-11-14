@@ -328,6 +328,25 @@ class Curious:
         return out
 
 
+def day_words(memory, since, limit=8):
+    """For the nightly review (Phase 5.3): the questions closed since then, with what was
+    found or why they stopped, and how many are still open."""
+    if not memory._all("SELECT 1 FROM sqlite_master WHERE type='table' AND name='curiosities'"):
+        return ""
+    rows = memory._all(
+        "SELECT id, question, state, outcome, ended_why, steps_used FROM curiosities "
+        "WHERE closed_at >= ? AND state IN ('answered','unanswered','stopped','dropped') "
+        "ORDER BY closed_at DESC LIMIT ?", (since, limit))
+    still = memory._all("SELECT count(*) FROM curiosities WHERE state IN ('open','pursuing')")[0][0]
+    if not rows and not still:
+        return ""
+    lines = [f"- [{i}] {q[:120]} -> {ENDS[st]}" + (f": {o[:160]}" if o else "")
+             + (f" ({w})" if st in ("stopped", "dropped") and w else "")
+             + (f", {n} steps" if n else "") for i, q, st, o, w, n in rows]
+    return ("Questions you looked into today:\n" + "\n".join(lines) + "\n" if lines else "") \
+        + f"Questions still open: {still}."
+
+
 # --- where questions come from (plain code, no model calls) ----------------------
 FAILS_TO_ASK = 2            # the same thing failing this often in TROUBLE_S
 FLICKERS_TO_ASK = 2         # looks at one thing contradicted this often in a day

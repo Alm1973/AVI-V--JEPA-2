@@ -105,7 +105,7 @@ STEP_CALLS = 12             # and in one step of a task
 WRAP_UP = ("That's a long thought. Wrap up now: save where you are (`task` checkpoint, "
            "`plan` or `remember`), then `wait`.")
 SAVED_SHOWN = 5             # deferred discoveries listed in its own time
-NO_SKIP = ("good_moment", "task_step", "curious")   # wakes it made for itself on purpose: the copy can't skip them
+NO_SKIP = ("good_moment", "task_step", "curious", "question_closed")   # wakes it made for itself on purpose: the copy can't skip them
 RESUME_S = 300.0            # after a restart, his unanswered words this fresh are answered
 PROMISE_CHECK_MIN = 20.0    # a promise with nothing saved behind it comes back this soon
 KEEPS = ("plan", "set_alarm", "set_goal", "start_job", "task", "defer")   # tools that make a promise real
@@ -695,6 +695,11 @@ class Mind:
             self.log(f"task {t['id']} stopped: its time ran out")
         for c in self.curious.settle(self.tasks):
             self.log(f"question {c['id']} {c['state']}: {(c['outcome'] or c['ended_why'] or '')[:120]}")
+            # Event-triggered reflection (Phase 5.3): one thought on what it found, or
+            # why it stopped, while it's fresh. What it does with it is its call.
+            self.pending.append({"kind": "question_closed", "ts": now, "detail": {
+                "id": c["id"], "question": c["question"][:120], "ended": curious_mod.ENDS[c["state"]],
+                "found": (c["outcome"] or "")[:200], "why": c["ended_why"]}})
         self.gather(now)
         self.next_step(now)
         self.wonder_moment(now)
@@ -918,6 +923,11 @@ class Mind:
     def _curious_words(self, now):
         """What it wonders about (Phase 5), for its own time only."""
         out = self.curious.words(now)
+        if any(e["kind"] == "question_closed" for e in self.pending):
+            out.append("A question of yours just closed (above). Look back on it: if it taught "
+                       "you something, keep it (`remember`, `lesson`); if he'd want it, `defer` it "
+                       "for a good moment; if it stopped short and is still worth it, `wonder` it "
+                       "again with what's new. Nothing is also fine.")
         if any(e["kind"] == "curious" for e in self.pending):
             out.append("You have time, and nothing of your own going. If one of these questions "
                        "is worth it, `wonder` pursue: id starts it as a bounded task; or ask one "
