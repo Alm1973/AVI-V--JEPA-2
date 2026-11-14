@@ -72,6 +72,13 @@ class Attention:
         self.memory.put("focus", new)
         return new
 
+    def forget_before(self):
+        """The one before is gone (a task that ended or was removed): not shown again."""
+        cur = self.memory.get("focus")
+        if cur and cur.pop("before", None) is not None:
+            self.memory.put("focus", cur)
+        return cur
+
     # --- what he is doing -------------------------------------------------
     def _turns(self, now):
         turns = self.memory.conversation(now, CONVO_GAP_S)

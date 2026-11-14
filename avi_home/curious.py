@@ -235,6 +235,8 @@ class Curious:
                 tasks.finish(c["task"], outcome)
             used = (tasks.get(c["task"]) or {}).get("steps")
             calls = (tasks.get(c["task"]) or {}).get("calls")
+        if calls is not None or cid in self._extra():
+            calls = (calls or 0) + self._extra().get(int(cid), 0)
         self._set(cid, state=state, outcome=outcome, closed_at=self.clock(), steps_used=used,
                   calls_used=calls,
                   ended_why="found" if found else "looked, found nothing")
@@ -255,9 +257,28 @@ class Curious:
     def account(self, task):
         """A step of a question's task was counted: what the question used so far, kept
         on it even after it closed (the step that closed it is counted after)."""
-        if task:
-            self.memory._exec("UPDATE curiosities SET steps_used=?, calls_used=? WHERE task=?",
-                              (task["steps"], task["calls"], task["id"]))
+        if not task:
+            return
+        for (cid,) in self.memory._all("SELECT id FROM curiosities WHERE task=?", (task["id"],)):
+            self.memory._exec("UPDATE curiosities SET steps_used=?, calls_used=? WHERE id=?",
+                              (task["steps"], (task["calls"] or 0) + self._extra().get(cid, 0), cid))
+
+    def _extra(self):
+        return {int(k): v for k, v in (self.memory.get("question_calls") or {}).items()}
+
+    def charge(self, cid, calls):
+        """Model calls spent on it outside its task's steps (the thought that chose it,
+        or answered it outright). Kept apart from the task's count and added to it."""
+        extra = self._extra()
+        extra[int(cid)] = extra.get(int(cid), 0) + max(0, int(calls or 0))
+        self.memory.put("question_calls", {str(k): v for k, v in sorted(extra.items())[-500:]})
+        c = self.get(cid)
+        task_calls = 0
+        if c and c["task"]:
+            row = self.memory._all("SELECT calls FROM tasks WHERE id=?", (c["task"],))
+            task_calls = (row[0][0] or 0) if row else 0
+        self.memory._exec("UPDATE curiosities SET calls_used=? WHERE id=?",
+                          (task_calls + extra[int(cid)], int(cid)))
 
     def settle(self, tasks):
         """A question whose task ended is closed with what the task found: its result,
@@ -276,7 +297,7 @@ class Curious:
                 fields = {"state": "stopped", "outcome": t["checkpoint"],
                           "ended_why": t["ended_why"] or "its task stopped"}
             fields.update(closed_at=self.clock(), steps_used=(t or {}).get("steps"),
-                          calls_used=(t or {}).get("calls"))
+                          calls_used=((t or {}).get("calls") or 0) + self._extra().get(c["id"], 0))
             self._set(c["id"], **fields)
             closed.append(self.get(c["id"]))
         return closed
@@ -314,8 +335,9 @@ class Curious:
                              "interrupt": c["interrupt"]},
                  "weights": WEIGHTS, "tries": c["tries"], "task": c["task"],
                  "outcome": c["outcome"], "ended": c["ended_why"],
-                 "spent": (f"{c['steps_used']} of ~{c['cost_steps']} steps, "
-                           f"{c['calls_used'] or 0} model calls") if c["steps_used"] else None}
+                 "spent": (f"{c['steps_used'] or 0} of ~{c['cost_steps']} steps, "
+                           f"{c['calls_used'] or 0} model calls")
+                 if c["steps_used"] or c["calls_used"] else None}
         return {k: v for k, v in parts.items() if v not in (None, "")}
 
     def words(self, now=None):

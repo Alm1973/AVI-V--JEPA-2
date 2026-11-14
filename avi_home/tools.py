@@ -526,12 +526,19 @@ class Tools:
         tasks = getattr(self.mind, "tasks", None)
         if explain is not None:
             return json.dumps(curious.explain(explain))
+        touched = getattr(self.mind, "wondered", set())     # its calls are charged to these
         if pursue is not None:
             if tasks is None:
                 return "tasks aren't available here"
-            return json.dumps(curious.pursue(pursue, tasks))
+            out = curious.pursue(pursue, tasks)
+            if "error" not in out:
+                touched.add(int(pursue))
+            return json.dumps(out)
         if done is not None:
-            return json.dumps(curious.close(done, outcome, found=found is not False, tasks=tasks))
+            out = curious.close(done, outcome, found=found is not False, tasks=tasks)
+            if "error" not in out:
+                touched.add(int(done))
+            return json.dumps(out)
         if drop is not None:
             return json.dumps(curious.drop(drop, why, tasks=tasks))
         return json.dumps(curious.add(question, "you", why=why, evidence=evidence,

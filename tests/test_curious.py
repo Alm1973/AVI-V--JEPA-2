@@ -256,6 +256,40 @@ class InTheMind(tt.Life):
         self.assertIn("What you found out lately", found)
         self.assertIn("answered: the middle one", found)
         self.assertFalse(m.curious.add("which desk lamp has steady light")["added"])
+        # Its cost: the thought that chose it (1 call) and its two steps (1 each); the
+        # step that closed it is counted once, through its task.
+        self.assertEqual(m.curious.get(cid)["calls_used"], 3)
+
+    def test_a_question_answered_in_the_thought_that_was_offered_it_is_charged_that_thought(self):
+        """Seen live 2026-11-13: V answered at once (no task), and its cost read 0."""
+        m, cid = self.ask(_calls(("wonder", {"explain": 1})),
+                          _calls(("wonder", {"done": 1, "outcome": "639, added up by hand"}), WAIT))
+        self.assertEqual(m.tick(), "thought")
+        got = m.curious.get(cid)
+        self.assertEqual((got["state"], got["task"], got["calls_used"]), ("answered", None, 2))
+        self.assertEqual(m.curious.explain(cid)["spent"], "0 of ~3 steps, 2 model calls")
+        self.assertEqual(m.tasks.open(), [])
+
+    def test_a_kept_focus_on_a_task_that_is_gone_is_dropped(self):
+        """Seen live 2026-11-13: the focus kept from a test task removed on 11-11 sent V
+        checkpointing a task that no longer existed."""
+        m = self.start([_calls(WAIT)])
+        m.memory.put("focus", {"kind": "own", "what": "your own time", "since": self.now[0] - 60,
+                               "before": {"kind": "task", "what": "your task [9] a test task",
+                                          "since": self.now[0] - 9000, "task": 9}})
+        self.assertEqual(m.tick(), "thought")
+        self.assertNotIn("your task [9]", self.last())
+        self.assertNotIn("before", m.memory.get("focus"))
+
+    def test_a_kept_focus_on_a_paused_task_stays(self):
+        m = self.start([_calls(WAIT)])
+        tid = m.tasks.add("compare desk lamps")["id"]
+        m.tasks.pause(tid, "until he's back")
+        m.memory.put("focus", {"kind": "own", "what": "your own time", "since": self.now[0] - 60,
+                               "before": {"kind": "task", "what": f"your task [{tid}] compare desk lamps",
+                                          "since": self.now[0] - 900, "task": tid}})
+        m.tick()
+        self.assertIn(f"Before that: your task [{tid}] compare desk lamps", self.last())
 
     def test_a_question_that_closes_gets_one_thought_to_look_back(self):
         """Event-triggered reflection (5.3): its task stopped itself; V is woken once

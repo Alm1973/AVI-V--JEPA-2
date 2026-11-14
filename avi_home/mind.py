@@ -194,6 +194,7 @@ class Mind:
         self.last_gather = 0.0
         self.observed = observed_mod.Observed(memory, clock=clock)
         self.task_saved = set()           # tasks this thought saved a checkpoint for
+        self.wondered = set()             # questions this thought started or closed (Phase 5.7)
         self.status = None                # its runtime state, set each tick
         self.seated_since = None          # his face at the desk, without a break, since
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
@@ -1239,7 +1240,14 @@ class Mind:
         cur = self.attention.focus()
         over = (cur["kind"] == "conversation" and not self.memory.conversation(now, CONVO_GAP_S)) or (
             cur["kind"] == "task" and (self.tasks.get(cur.get("task")) or {}).get("state") != "active")
-        return self.attention.set_focus("own", "your own time") if over else cur
+        cur = self.attention.set_focus("own", "your own time") if over else cur
+        before = cur.get("before") or {}
+        if before.get("kind") == "task" and (self.tasks.get(before.get("task")) or {}).get(
+                "state") not in ("active", "paused"):
+            # Seen live 2026-11-13: a focus kept from a test task that had since been
+            # removed sent V checkpointing "task 2", which no longer existed.
+            cur = self.attention.forget_before()
+        return cur
 
     def think(self, trigger, features):
         hurry = self.talking()                                    # he's waiting
@@ -1253,6 +1261,7 @@ class Mind:
         # With his words waiting it's a reply, not a step: the step comes round again.
         step = None if hurry else next((e for e in woke_for if e["kind"] == "task_step"), None)
         self.task_saved = set()
+        self.wondered = set()
         # A task step is work: it gets every tool at once, not a round through workshop.
         schemas = tools_mod.TALK if hurry else tools_mod.SCHEMAS if step else tools_mod.CORE
         waiting = hurry
@@ -1421,6 +1430,12 @@ class Mind:
         told = self.deferred.note_spoken(spoken)
         if told:
             self.log(f"told him what was saved: {told}")
+        # The model calls of a thought that started or closed a question are its cost
+        # too, not only its task's steps (seen live: answered in one thought, cost 0).
+        step_task = step["detail"]["id"] if step else None
+        for cid in self.wondered:
+            if (self.curious.get(cid) or {}).get("task") != step_task or step_task is None:
+                self.curious.charge(cid, steps)          # a step's calls count via its task
         if step and ended != "interrupted" and (ended in ("done", "long") or steps - retries > 1):
             tid = step["detail"]["id"]
             t = self.tasks.step_done(tid, saved=tid in self.task_saved, calls=steps)
