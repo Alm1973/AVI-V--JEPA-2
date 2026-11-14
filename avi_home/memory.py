@@ -6,6 +6,7 @@ one transaction that is undone if it fails, and a file that comes out damaged is
 put back from the copy. A step is never edited once released; a change is a new one.
 """
 import json
+import re
 import os
 import shutil
 import sqlite3
@@ -83,8 +84,28 @@ MIGRATIONS = {
         "task INTEGER, tries INTEGER NOT NULL DEFAULT 0, again_of INTEGER, outcome TEXT, "
         "ended_why TEXT, closed_at REAL, steps_used INTEGER)",
         "CREATE INDEX IF NOT EXISTS curiosities_state ON curiosities(state)"]),
+    7: ("V's projects and what it made in them; model calls counted per task and question", [
+        "CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, made REAL NOT NULL, "
+        "updated REAL NOT NULL, name TEXT NOT NULL UNIQUE, title TEXT NOT NULL, why TEXT, "
+        "state TEXT NOT NULL, question INTEGER, task INTEGER, result TEXT, evaluation TEXT, "
+        "evals INTEGER NOT NULL DEFAULT 0, passed INTEGER NOT NULL DEFAULT 0, ended_why TEXT, "
+        "closed_at REAL)",
+        "CREATE TABLE IF NOT EXISTS artifacts (id INTEGER PRIMARY KEY, project INTEGER NOT NULL, "
+        "ts REAL NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, sha256 TEXT NOT NULL, "
+        "bytes INTEGER NOT NULL, versions INTEGER NOT NULL DEFAULT 1, note TEXT, by TEXT, "
+        "UNIQUE (project, path))",
+        "ALTER TABLE tasks ADD COLUMN calls INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE curiosities ADD COLUMN calls_used INTEGER"]),
 }
 SCHEMA_VERSION = max(MIGRATIONS) + 1
+_ADD_COLUMN = re.compile(r"^ALTER TABLE (\w+) ADD COLUMN (\w+)", re.I)
+
+
+def _has_column(db, sql):
+    """An ADD COLUMN whose column is already there (a file that was set back to an older
+    version) is skipped, so a step can be run again: SQLite has no IF NOT EXISTS for it."""
+    m = _ADD_COLUMN.match(sql.strip())
+    return bool(m) and any(r[1] == m.group(2) for r in db.execute(f"PRAGMA table_info({m.group(1)})"))
 KEEP_PRE_COPIES = 2
 
 
@@ -158,7 +179,8 @@ class Memory:
             try:
                 self.db.execute("BEGIN IMMEDIATE")
                 for sql in statements:
-                    self.db.execute(sql)
+                    if not _has_column(self.db, sql):
+                        self.db.execute(sql)
                 self.db.execute("INSERT OR REPLACE INTO kv VALUES ('schema_version', ?)",
                                 (json.dumps(v + 1),))
                 self.db.commit()

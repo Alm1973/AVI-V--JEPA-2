@@ -42,6 +42,11 @@ class Record(Base):
         self.assertIn("friday", self.c.get(a)["evidence"])
         self.assertIn("tuesday", self.c.get(a)["evidence"])
 
+    def test_a_short_question_is_not_the_same_as_a_longer_one_sharing_its_word(self):
+        a = self.c.add("which desk lamp has steady light")["id"]
+        self.c.close(a, "the middle one")
+        self.assertTrue(self.c.add("why is the light on")["added"])
+
     def test_a_closed_question_is_not_asked_again_without_new_evidence(self):
         a = self.c.add("why does the lamp flicker", evidence="seen tuesday")["id"]
         self.c.close(a, "its dimmer uses slow PWM")

@@ -27,7 +27,7 @@ import recall as recall_mod
 
 KEEP_S = 30 * 86400.0       # an open question nobody pursued in this long is let go
 MAX_OPEN = 30               # the lowest-scoring open ones make room past this
-SAME = 0.6                  # this much of the words in common: the same question
+SAME = 0.6                  # this much of both questions' words in common: the same one
 NEW_EVIDENCE = 0.6          # evidence sharing less than this with the old is new
 DEFAULT_STEPS = 4           # what looking into a question costs, unless V says
 MAX_STEPS = 12
@@ -55,7 +55,7 @@ ASKS_HIM = re.compile(r"\b(ask (him|shaurya)|he (could|can|would) (tell|say))\b"
 FIELDS = ("id", "made", "updated", "question", "source", "trigger", "why", "evidence",
           "next_step", "novelty", "usefulness", "gain", "cost_steps", "interrupt", "risk",
           "privacy", "score", "state", "task", "tries", "again_of", "outcome", "ended_why",
-          "closed_at", "steps_used")
+          "closed_at", "steps_used", "calls_used")
 
 
 def _clean(text, limit):
@@ -68,7 +68,12 @@ def _overlap(a, b):
 
 
 def same(a, b):
-    return max(_overlap(a, b), _overlap(b, a)) >= SAME
+    """The same question: the words they share, against the words of both (Dice). A
+    one-word question isn't the same as every longer one that contains its word."""
+    a, b = set(recall_mod.tokens(a)), set(recall_mod.tokens(b))
+    if not a or not b:
+        return a == b
+    return 2 * len(a & b) / (len(a) + len(b)) >= SAME
 
 
 def _unit(x, default):
@@ -223,13 +228,15 @@ class Curious:
         if not outcome:
             return {"error": "what did you find? If nothing, say what you tried"}
         state = "answered" if found else "unanswered"
-        used = None
+        used = calls = None
         if tasks is not None and c["task"]:
             t = tasks.get(c["task"])
             if t and t["state"] in ("active", "paused"):
                 tasks.finish(c["task"], outcome)
             used = (tasks.get(c["task"]) or {}).get("steps")
+            calls = (tasks.get(c["task"]) or {}).get("calls")
         self._set(cid, state=state, outcome=outcome, closed_at=self.clock(), steps_used=used,
+                  calls_used=calls,
                   ended_why="found" if found else "looked, found nothing")
         return {"id": c["id"], state: True}
 
@@ -244,6 +251,13 @@ class Curious:
         self._set(cid, state="dropped", ended_why=_clean(why, 160) or "not worth it",
                   closed_at=self.clock())
         return {"id": c["id"], "dropped": True}
+
+    def account(self, task):
+        """A step of a question's task was counted: what the question used so far, kept
+        on it even after it closed (the step that closed it is counted after)."""
+        if task:
+            self.memory._exec("UPDATE curiosities SET steps_used=?, calls_used=? WHERE task=?",
+                              (task["steps"], task["calls"], task["id"]))
 
     def settle(self, tasks):
         """A question whose task ended is closed with what the task found: its result,
@@ -261,7 +275,8 @@ class Curious:
             else:
                 fields = {"state": "stopped", "outcome": t["checkpoint"],
                           "ended_why": t["ended_why"] or "its task stopped"}
-            fields.update(closed_at=self.clock(), steps_used=(t or {}).get("steps"))
+            fields.update(closed_at=self.clock(), steps_used=(t or {}).get("steps"),
+                          calls_used=(t or {}).get("calls"))
             self._set(c["id"], **fields)
             closed.append(self.get(c["id"]))
         return closed
@@ -298,7 +313,9 @@ class Curious:
                              "gain": c["gain"], "cost": round(cost, 2),
                              "interrupt": c["interrupt"]},
                  "weights": WEIGHTS, "tries": c["tries"], "task": c["task"],
-                 "outcome": c["outcome"], "ended": c["ended_why"]}
+                 "outcome": c["outcome"], "ended": c["ended_why"],
+                 "spent": (f"{c['steps_used']} of ~{c['cost_steps']} steps, "
+                           f"{c['calls_used'] or 0} model calls") if c["steps_used"] else None}
         return {k: v for k, v in parts.items() if v not in (None, "")}
 
     def words(self, now=None):

@@ -25,7 +25,7 @@ SAME_STOP = 3               # the same checkpoint this many times
 DAILY_STEPS = 24            # task steps a day, all tasks together
 ENDED_SHOWN_S = 86400.0     # a task that stopped itself is shown this long
 FIELDS = ("id", "made", "updated", "text", "why", "state", "checkpoint", "steps", "max_steps",
-          "stop_when", "stop_at", "next_at", "blank", "same", "ended_why", "result")
+          "stop_when", "stop_at", "next_at", "blank", "same", "ended_why", "result", "calls")
 
 
 def _clean(text, limit):
@@ -173,7 +173,7 @@ class Tasks:
         rows = self._rows("state='active' AND next_at <= ? ORDER BY updated, id LIMIT 1", (now,))
         return rows[0] if rows else None
 
-    def step_done(self, tid, saved, now=None):
+    def step_done(self, tid, saved, now=None, calls=0):
         """One thought was spent on it. Counts the step and applies the stopping
         conditions. Returns the task as it now stands, or None if it's gone."""
         now = self.clock() if now is None else now
@@ -182,11 +182,13 @@ class Tasks:
             return None
         today, used = self._day(now)
         self.memory.put("task_steps", {"day": today, "n": used + 1})
+        spent = (t["calls"] or 0) + max(0, int(calls or 0))      # model calls, for accounting
         if t["state"] != "active":              # finished, paused or stopped in that thought
-            self._set(tid, steps=t["steps"] + 1)
+            self._set(tid, steps=t["steps"] + 1, calls=spent)
             return self.get(tid)
         steps, blank = t["steps"] + 1, 0 if saved else t["blank"] + 1
-        fields = {"steps": steps, "blank": blank, "next_at": max(t["next_at"] or 0, now + STEP_GAP_S)}
+        fields = {"steps": steps, "blank": blank, "calls": spent,
+                  "next_at": max(t["next_at"] or 0, now + STEP_GAP_S)}
         if blank >= BLANK_STOP:
             fields.update(state="paused", ended_why=f"{blank} steps in a row saved no checkpoint")
         elif t["same"] >= SAME_STOP - 1:

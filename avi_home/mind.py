@@ -29,9 +29,11 @@ import jobs as jobs_mod                               # noqa: E402
 import observed as observed_mod                       # noqa: E402
 import brief as brief_mod                             # noqa: E402
 import curious as curious_mod                         # noqa: E402
+import digest as digest_mod                           # noqa: E402
 import deferred as deferred_mod                       # noqa: E402
 import google_tool                                    # noqa: E402
 import identity as identity_mod                       # noqa: E402
+import projects as projects_mod                       # noqa: E402
 import state as state_mod                             # noqa: E402
 import tasks as tasks_mod                             # noqa: E402
 import tools as tools_mod                             # noqa: E402
@@ -188,6 +190,7 @@ class Mind:
         self.runtime = runtime_mod.Runtime(memory, clock=clock)
         self.tasks = tasks_mod.Tasks(memory, clock=clock)
         self.curious = curious_mod.Curious(memory, clock=clock)
+        self.projects = projects_mod.Projects(memory, home, clock=clock)
         self.last_gather = 0.0
         self.observed = observed_mod.Observed(memory, clock=clock)
         self.task_saved = set()           # tasks this thought saved a checkpoint for
@@ -842,6 +845,7 @@ class Mind:
             if goals:
                 lines.append("Your goals: " + "; ".join(f"[{g['id']}] {g['text']}" for g in goals))
             lines += self._curious_words(now)
+            lines += self.projects.words(now)
             skills = self.skills.words()
             if skills:
                 lines.append("Skills you made:\n" + "\n".join("- " + s for s in skills))
@@ -1417,7 +1421,8 @@ class Mind:
             self.log(f"told him what was saved: {told}")
         if step and ended != "interrupted" and (ended in ("done", "long") or steps - retries > 1):
             tid = step["detail"]["id"]
-            t = self.tasks.step_done(tid, saved=tid in self.task_saved)
+            t = self.tasks.step_done(tid, saved=tid in self.task_saved, calls=steps)
+            self.curious.account(t)
             if t and t["state"] != "active":
                 self.log(f"task {tid} is {t['state']}: {t['ended_why']}")
 
@@ -1481,6 +1486,11 @@ class Mind:
 
     def reflect_now(self):
         report = reflect_mod.reflect(self.models, self.memory, self.body, now=self.clock())
+        try:                # what it found and finished, from its records (Phase 5.6)
+            report["digests"] = [os.path.basename(p) for p in digest_mod.write(
+                self.memory, self.home, self.clock(), self.deferred)]
+        except Exception as exc:
+            report["digest_error"] = repr(exc)[:100]
         self.log(f"reflected: {json.dumps(report, default=str)[:300]}")
         try:
             self.body.curves(self.memory.curves(limit=400))

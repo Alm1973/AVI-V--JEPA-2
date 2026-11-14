@@ -118,6 +118,21 @@ SCHEMAS = [
            "pursue": {"type": "integer"}, "done": {"type": "integer"},
            "outcome": _s("what you found, or what you tried"), "found": {"type": "boolean"},
            "drop": {"type": "integer"}, "explain": {"type": "integer"}}),
+    _tool("project", "A project of your own: a folder in your home where you make something "
+          "(notes, code, a test, a report), with a record of every file. start: name + title + "
+          "why (+ question: the id it comes from); write: project + path + text; read: project "
+          "+ path; files: project (also records files you made there with python or shell); "
+          "evaluate: project (+ test: a file, default test_*.py) runs your tests in its folder, "
+          "with no secrets and a time limit; done: project + result (what you made and whether "
+          "it works); stop: project + why. Nothing in it reaches anyone until you tell him.",
+          {"action": {"type": "string", "enum": ["start", "write", "read", "files", "evaluate",
+                                                 "done", "stop"]},
+           "project": _s("its id or name"), "name": _s("short name, for start"),
+           "title": _s("what it is"), "why": _s("why you're making it"),
+           "question": {"type": "integer"}, "path": _s("a path inside the project"),
+           "text": _s("the file's contents"), "kind": _s("notes, code, test, data, report"),
+           "note": _s("what this file is"), "test": _s("test file"),
+           "result": _s("what it came to")}, ["action"]),
     _tool("set_goal", "Keep a goal to work on across thoughts.", {"text": _s("the goal")}, ["text"]),
     _tool("finish_goal", "Mark a goal done.", {"id": {"type": "integer"}}, ["id"]),
     _tool("lesson", "Write down something you learned.", {"text": _s("the lesson")}, ["text"]),
@@ -521,6 +536,35 @@ class Tools:
             return json.dumps(curious.drop(drop, why, tasks=tasks))
         return json.dumps(curious.add(question, "you", why=why, evidence=evidence,
                                       next_step=next_step, usefulness=usefulness, steps=steps))
+
+    def t_project(self, action, project=None, name=None, title=None, why=None, question=None,
+                  path=None, text=None, kind=None, note=None, test=None, result=None):
+        projects = getattr(self.mind, "projects", None)
+        if projects is None:
+            return "projects aren't available here"
+        if action == "start":
+            return json.dumps(projects.start(name or title, title, why, question))
+        if project is None:
+            return "which project? give its id or name"
+        if action == "write":
+            return json.dumps(projects.write(project, path, text, kind, note))
+        if action == "read":
+            return json.dumps(projects.read(project, path))
+        if action == "files":
+            p = projects.get(project)
+            if p is None:
+                return json.dumps({"error": f"no project {project}"})
+            found = projects.sync(p["id"])
+            return json.dumps({"files": [f"{f['path']} ({f['kind']}, {f['bytes']} bytes, "
+                                         f"v{f['versions']})" for f in projects.files(p["id"])],
+                               "newly_recorded": found})
+        if action == "evaluate":
+            return json.dumps(projects.evaluate(project, test))
+        if action == "done":
+            return json.dumps(projects.finish(project, result))
+        if action == "stop":
+            return json.dumps(projects.stop(project, why))
+        return f"no project action {action}"
 
     def t_wait(self, minutes=None, ignore=None, notice=None, why=None):
         if self.mind is not None:
