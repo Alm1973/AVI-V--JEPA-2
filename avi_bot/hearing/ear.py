@@ -76,6 +76,10 @@ CAREFUL_HINT = "Hey V. Shaurya: look at my bed, my desk, wake me up, the alarm."
 #    sure of it, before V wakes.
 SPOT_UNSURE = -0.8           # the quick model's mean log-probability under this: not sure
 RESCUE_SURE = -1.0           # the careful model must be at least this sure to wake V
+# Room test (2026-11-13): the quick model was sure, and wrong, on 6 of 11 of his "hey V"s
+# away from his chair (0 of 3 while walking). Once his level is known, a short utterance
+# at his level (no more than this far under it) is re-heard too, however sure it was.
+RESCUE_NEAR_DB = 15.0
 RESCUE_WAKE = re.compile(
     r"^\W*(?:hey|hi|hay|okay|ok)\W+(?:v|vee|vi|a\W{0,2}v\W{0,2}i|avi|avee)\b\W*", re.I)
 # 2. In the reply window, a sound far quieter than his own voice is not him. His voice
@@ -416,6 +420,7 @@ class Hearing:
         self.fillers = 0
         self.checked = 0                  # short utterances re-heard because the quick model missed
         self.recovered = 0                # of those, woke V
+        self.checked_sure = 0             # of the checked, ones the quick model was sure of
         self.too_quiet = 0                # reply-window sounds dropped as far quieter than him
         self.voice = collections.deque(maxlen=VOICE_KEEP)    # his level, from his wakes
         self.voice_id = voice_id          # whose voice (hearing/voice_id.py), or None
@@ -575,8 +580,11 @@ class Hearing:
                 woke = True
                 self.rescued += 1
         unsure = not rough or (rough_sure is not None and rough_sure < SPOT_UNSURE)
-        if (not woke and careful is None and unsure and at >= self.follow_until
+        his = self.voice_db()
+        like_him = his is not None and level >= his - RESCUE_NEAR_DB
+        if (not woke and careful is None and (unsure or like_him) and at >= self.follow_until
                 and len(samples) <= NEAR_MAX_S * RATE and not self._far_quieter(level)):
+            self.checked_sure += not unsure
             careful = self._rescue(samples, level)
             woke = careful is not None
         if woke:

@@ -2120,6 +2120,7 @@ class Arm:
                         "not_their_voice": hearing.not_their_voice,
                         "voice_errors": hearing.voice_errors,
                         "checked": hearing.checked, "recovered": hearing.recovered,
+                        "checked_sure": hearing.checked_sure,
                         "too_quiet": hearing.too_quiet, "voice_db": hearing.voice_db(),
                         "fillers": hearing.fillers, "cut": ear.cut,
                         "clicks": ear.clicks, "errors": self.hearing_errors,

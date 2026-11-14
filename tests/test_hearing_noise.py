@@ -110,6 +110,65 @@ class MissedWake(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "needs numpy")
+class SureButWrong(unittest.TestCase):
+    """Room test (2026-11-13): away from his chair the quick model was sure, and wrong,
+    on 6 of 11 of his "hey V"s; the careful model heard every word of all 11."""
+
+    def hearing(self, quick, careful):
+        self.quick, self.careful, self.clock = model(quick), model(careful), Clock()
+        return ear_mod.Hearing(self.quick, self.careful, clock=self.clock)
+
+    def learn_him(self, h):
+        for _ in range(ear_mod.VOICE_MIN):
+            self.assertEqual(h.hear(sound(HIS))[0], "command")
+            self.clock.t += 120
+
+    def test_the_room_test_miss_is_caught_once_his_level_is_known(self):
+        h = self.hearing([("hey V what time is it", -0.2)] * 3 + [("what time is it", -0.3)],
+                         [("Hey V, what time is it?", -0.2)] * 3 + [("Hey V, what time is it?", -0.4)])
+        self.learn_him(h)
+        self.assertEqual(h.hear(sound(-36.0)), ("command", "what time is it?"))    # from his bed
+        self.assertEqual((h.checked_sure, h.recovered), (1, 1))
+
+    def test_before_his_level_is_known_a_sure_miss_is_not_rechecked(self):
+        h = self.hearing([("what time is it", -0.3)], [])
+        self.assertIsNone(h.hear(sound(HIS)))
+        self.assertEqual(h.checked, 0)
+
+    def test_sure_talk_at_his_level_costs_one_check_and_does_not_wake_it(self):
+        h = self.hearing([("hey V what time is it", -0.2)] * 3 + [("turn the music down", -0.2),
+                                                                  ("hey everybody", -0.2)],
+                         [("Hey V, what time is it?", -0.2)] * 3 + [("Turn the music down.", -0.2),
+                                                                    ("Hey everybody.", -0.2)])
+        self.learn_him(h)
+        self.assertIsNone(h.hear(sound(HIS)))
+        self.assertIsNone(h.hear(sound(HIS)))
+        self.assertEqual((h.checked_sure, h.recovered, h.woke), (2, 0, 3))
+
+    def test_the_careful_model_must_still_be_sure(self):
+        h = self.hearing([("hey V what time is it", -0.2)] * 3 + [("what time is it", -0.3)],
+                         [("Hey V, what time is it?", -0.2)] * 3 + [("Hey V, what time is it?", -1.4)])
+        self.learn_him(h)
+        self.assertIsNone(h.hear(sound(HIS)))
+
+    def test_a_sound_well_under_his_level_is_not_rechecked(self):
+        h = self.hearing([("hey V what time is it", -0.2)] * 3 + [("the", -0.2)],
+                         [("Hey V, what time is it?", -0.2)] * 3)
+        self.learn_him(h)
+        self.assertIsNone(h.hear(sound(HIS - ear_mod.RESCUE_NEAR_DB - 1)))
+        self.assertEqual(h.checked_sure, 0)
+
+    def test_lyrics_at_his_level_still_do_not_wake_it(self):
+        lyrics = ["Hey baby, what time is it?", "Hey bee, oh oh.", "Oh, hey V", "hey, b"]
+        h = self.hearing([("hey V what time is it", -0.2)] * 3 + [("la la", -0.2)] * len(lyrics),
+                         [("Hey V, what time is it?", -0.2)] * 3 + [(t, -0.2) for t in lyrics])
+        self.learn_him(h)
+        for _ in lyrics:
+            self.assertIsNone(h.hear(sound(HIS)))
+        self.assertEqual((h.recovered, h.woke), (0, 3))
+
+
+@unittest.skipIf(np is None, "needs numpy")
 class QuietReplies(unittest.TestCase):
     def hearing(self, quick, careful):
         self.quick, self.careful, self.clock = model(quick), model(careful), Clock()
