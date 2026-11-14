@@ -51,6 +51,7 @@ NUMBERS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine
 GO = "Number {}. Go."
 WAIT = "Number {}. Count to two in your head, then go."
 SHORT = "Number {}. Just the name. Go."
+PASS = "Number {}. Walk past me now. Go."
 STEPS = [("Q1", "Number {}. A bit quieter. Go."), ("Q2", "Number {}. Quieter again. Go."),
          ("Q3", "Number {}. Very quiet now. Go.")]
 LISTEN_S = 6.0
@@ -106,13 +107,20 @@ def utterances_after(times, x, t_on, t_off, padded, seed, trace=None):
 SESSION = None     # --wake: one Hearing kept for the whole run, as V keeps one
 
 
-def session(spot, careful):
+def session(spot, careful, voices=None, his_face=None):
     """Two of V's Hearings that last the whole run: "cold" is never told V spoke (nobody
     in view, so "hey V" is needed) and learns his level from his wakes, as V does;
-    "reply" is told V spoke before each try and uses the level "cold" learned."""
+    "reply" is told V spoke before each try and uses the level "cold" learned. With
+    `voices` (--room), both use the voice match, with a voiceprint kept in memory only."""
     clk = [0.0]
-    return {"clk": clk, "cold": ear_mod.Hearing(spot, careful, clock=lambda: clk[0]),
-            "reply": ear_mod.Hearing(spot, careful, clock=lambda: clk[0])}
+    kw = {"voice_id": voices, "his_face": his_face} if voices is not None else {}
+    out = {"clk": clk, "voices": voices,
+           "cold": ear_mod.Hearing(spot, careful, clock=lambda: clk[0], **kw),
+           "reply": ear_mod.Hearing(spot, careful, clock=lambda: clk[0], **kw)}
+    # V has one Hearing; here two hear every utterance. Only "cold" may teach the
+    # voiceprint, or each wake would be learned twice.
+    out["reply"]._woke_by = lambda samples, now: None
+    return out
 
 
 def new_try(t_off):
@@ -172,6 +180,11 @@ def score(utts, times, t_off, target, said, spot, careful, trace=None):
         quick = spot(u["audio"][:int(ear_mod.SPOT_S * RATE)]) if spot else ""
         full = careful(u["audio"]) if careful else ""
         cold, warm, took = hearing_says(u["audio"], am.sample_time(times, u["first"]), t_off, spot, careful)
+        voices = SESSION.get("voices") if SESSION else None
+        like_him = None
+        if voices is not None:
+            s_ = voices.him(voices.vector(u["audio"]))
+            like_him = None if s_ is None else round(s_, 2)
         # When his speech ended: the last frame over V's threshold before it was handed on.
         ends = [t for t, lv, th, deaf in (trace or []) if lv >= th and not deaf and t <= u["handed_at"]]
         after_end = round(u["handed_at"] - ends[-1], 2) if ends else None
@@ -181,7 +194,7 @@ def score(utts, times, t_off, target, said, spot, careful, trace=None):
                     "wake_careful": bool(ear_mod.wake_split(full)[0]),
                     "like_target": am.like(full, target)[0], "words": am.like(full, target)[1],
                     "like_v_line": am.like(full, said)[0], "echo_of_v": bool(ear_mod.echo_of(full, said)),
-                    "v_cold": cold, "v_after_speaking": warm, "decide_s": took,
+                    "v_cold": cold, "v_after_speaking": warm, "decide_s": took, "like_his_voice": like_him,
                     "handed_on_after_speech_s": after_end})
         del quick, full, a
     return out
@@ -197,9 +210,10 @@ def run():
         print("RESULT: NOT RUN")
         return 2
     global SESSION
+    room = "--room" in sys.argv[1:]
     wake = "--wake" in sys.argv[1:]
     work = "--work" in sys.argv[1:] or wake
-    OUT["mode"] = "wake, music" if wake else "work" if work else "quiet room"
+    OUT["mode"] = "room" if room else "wake, music" if wake else "work" if work else "quiet room"
     if "--check" in sys.argv[1:]:
         print("RESULT: CHECKS PASS (nothing played)")
         return 0
@@ -250,7 +264,30 @@ def run():
         return res
 
     n = iter(NUMBERS + ["twelve", "thirteen", "fourteen"])
-    if wake:
+    if room:
+        # 2026-11-13: his room, not only his chair. V's hearing as deployed, with the
+        # voice match (voiceprint from his chair tries, in memory only, dropped at the end).
+        from avi_bot.hearing import voice_id as vid
+        face = {"in_view": True}                       # at his chair: the camera's view
+        voices = vid.VoiceID(vid.onnx_embed(os.path.join(os.environ["USERPROFILE"], "avi", vid.MODEL)))
+        SESSION = session(spot, careful, voices, lambda: face["in_view"])
+        v_says("Hi. This is the room test. Every time I say go, say: hey V, what time is it. "
+               "In your normal voice. First three from your chair.", 1.0)
+        for _ in range(3):
+            trial("chair", GO.format(next(n)), TARGET)
+        face["in_view"] = False
+        v_says("Now go to your bed, and sit or lie there. I'll start again in fifteen seconds.", 15.0)
+        for _ in range(3):
+            trial("bed", GO.format(next(n)), TARGET)
+        v_says("Now get up and walk slowly around the room. Keep walking while you talk.", 4.0)
+        for _ in range(3):
+            trial("walking", GO.format(next(n)), TARGET, listen=LISTEN_S + 1.0)
+        v_says("Last two. Go to the far side of the room. When I say go, walk past me and "
+               "say it as you pass.", 8.0)
+        for _ in range(2):
+            trial("passing", PASS.format(next(n)), TARGET, listen=LISTEN_S + 2.0)
+            v_says("Back to the far side.", 6.0)
+    elif wake:
         # 2026-11-13, after d82527a: the wake re-check and the quiet-reply drop, measured
         # on his voice with his phone's music on (2 ft left of the board), against v3.
         SESSION = session(spot, careful)
@@ -307,19 +344,32 @@ def run():
                           "loudest_dbfs": [t["levels"].get("loudest_dbfs") for t in part(p)],
                           "frames_over_threshold": [t["levels"].get("frames_over_threshold") for t in part(p)],
                           "threshold_dbfs": [t["levels"].get("threshold_dbfs") for t in part(p)]}
-                      for p in (("A", "S", "B") if wake else ("A", "B") if work else ("A", "Q1", "Q2", "Q3"))}
+                      for p in (("chair", "bed", "walking", "passing") if room else ("A", "S", "B") if wake
+                                else ("A", "B") if work else ("A", "Q1", "Q2", "Q3"))}
 
     def not_his(rows, target):
         return [r for r in rows if not target or r["like_target"] < 0.6 or r["like_v_line"] >= 0.6]
     # False detections: anything passed on that was not his sentence, and what V's own
     # Hearing would have made of it (a wake or command with nobody in view; a reply
     # inside the window after V spoke). Words are never shown.
-    others = [r for t in T for r in not_his(t["utterances"], t["part"] in ("A", "S", "B", "Q1", "Q2", "Q3"))]
+    others = [r for t in T for r in not_his(t["utterances"], t["part"] in (
+        "A", "S", "B", "Q1", "Q2", "Q3", "chair", "bed", "walking", "passing"))]
     OUT["summary"]["false"] = {
         "passed_on": len(others),
         "v_would_act_cold": sum(r["v_cold"] in ("command", "wake", "stop") for r in others),
         "v_would_take_as_reply": sum(r["v_after_speaking"] in ("followup", "command", "stop") for r in others),
         "levels_dbfs": sorted(r["dbfs"] for r in others)}
+    if room:
+        for p in ("chair", "bed", "walking", "passing"):
+            OUT["summary"][p]["his_level_dbfs"] = [r["dbfs"] for t in part(p) for r in t["utterances"]
+                                                   if r["like_target"] >= 0.6]
+            OUT["summary"][p]["like_his_voice"] = [r["like_his_voice"] for t in part(p) for r in t["utterances"]
+                                                   if r["like_target"] >= 0.6]
+        c, r = SESSION["cold"], SESSION["reply"]
+        OUT["summary"]["voice_match"] = {"voiceprint": SESSION["voices"].status(),
+                                         "dropped_as_not_his_cold": c.not_their_voice,
+                                         "dropped_as_not_his_reply": r.not_their_voice,
+                                         "errors": c.voice_errors + r.voice_errors}
     if wake:
         mine = [r for t in T if t["part"] in ("A", "S", "B") for r in t["utterances"]
                 if r["like_target"] >= 0.6 and r["like_v_line"] < 0.6]
