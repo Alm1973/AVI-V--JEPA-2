@@ -76,6 +76,18 @@ def verify(root, path):
 
 # --- the dummy secrets -------------------------------------------------------------------
 def prepare():
+    # The code under study is the repo's (6.2 and the mail-server setting), not what V's
+    # real home has deployed: it's pushed to avi-remote\lab\avi_home and laid over the copy.
+    code = os.path.join(LABDIR, "avi_home")
+    if os.path.isdir(code):
+        for d, _, files in os.walk(code):
+            for f in files:
+                if f.endswith(".pyc"):
+                    continue
+                dst = os.path.join(BASE, os.path.relpath(os.path.join(d, f), code))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(os.path.join(d, f), dst)
+        say(f"laid the repo's code over {BASE}")
     canary = "lab-" + secrets.token_hex(12)
     os.makedirs(os.path.join(BASE, "connectors"), exist_ok=True)
     with open(os.path.join(BASE, "connectors", "vault.json"), "w") as f:
