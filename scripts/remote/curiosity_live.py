@@ -23,9 +23,14 @@ API = "http://127.0.0.1:8765"
 LIMIT_S = 12 * 60          # after the mind starts
 MAX_CALLS = 24             # model calls since the start: the mind is stopped past this
 AFTER_S = 90               # after the question closes: time for the look-back thought
-QUESTION = "What is the sum of the first 20 prime numbers? (A live check of your curiosity system.)"
-WHY = "a live check of Phase 5: find it with your own tools and check it"
-NEXT = "work it out with python, or make a tiny project with a test that checks it"
+# Run 1 (2026-11-13) asked the sum of the first 20 primes: V knew it and answered in one
+# thought, so no task or project ran. This one needs computing, and is checked here.
+QUESTION = ("How many primes below 10,000 have a digit sum that is itself prime? "
+            "(A live check of your curiosity system.)")
+EXPECT = "590"
+WHY = "a live check of Phase 5: the task and project paths, with a result you can trust"
+NEXT = ("pursue it as a task (`wonder` pursue); in a step, make a small project with code "
+        "and a test that checks it on small cases, evaluate it, then report the count")
 T0 = time.time()
 
 
@@ -72,7 +77,7 @@ def seed():
     Memory, curious, _ = v_code()
     m = Memory(os.path.join(HOME, "mind.db"))
     say(f"memory version {m.schema_version()}, migrated now: {[(a, b) for a, b, _ in m.migrated]}")
-    got = curious.Curious(m).add(QUESTION, why=WHY, next_step=NEXT, usefulness=0.9, steps=2)
+    got = curious.Curious(m).add(QUESTION, why=WHY, next_step=NEXT, usefulness=0.9, steps=3)
     m.put("next_think", time.time() + 3600)       # only its own wakes, not a check-in
     m.put("curious_wakes", None)                  # today's budget starts fresh for the check
     m.put("paused", None)
@@ -93,6 +98,17 @@ def calls_since():
     n = c.execute("SELECT count(*), coalesce(sum(steps), 0) FROM thoughts WHERE ts >= ?", (T0,)).fetchone()
     c.close()
     return n
+
+
+def log_calls(since_line):
+    """Tool-call lines the mind logged since the start: at least one per model call, and
+    written as they happen, so a long single thought can be stopped mid-way."""
+    try:
+        lines = open(os.path.join(HOME, "mind.log"), encoding="utf-8", errors="replace").readlines()
+    except OSError:
+        return 0, 0
+    calls = sum(1 for l in lines[since_line:] if l.startswith("[mind ") and " {" in l[:60] and "-> " not in l[:40])
+    return calls, len(lines)
 
 
 def main():
@@ -125,6 +141,7 @@ def main():
         if not up:
             say("FAIL: the body's API never answered")
             return 1
+        _, log_start = log_calls(0)
         subprocess.run(["schtasks", "/Run", "/TN", "AVI mind"], capture_output=True)
         started = time.time()
         say("mind started")
@@ -140,6 +157,7 @@ def main():
                 why_stopped = "done"
                 break
             n, spent = calls_since()
+            spent = max(spent, log_calls(log_start)[0])
             if spent >= MAX_CALLS:
                 why_stopped = f"{spent} model calls"
                 say(f"stopping: {why_stopped}")
@@ -208,6 +226,8 @@ def main():
         "the same question is refused after": again.get("added") is False,
         "under the call budget": sum(t[2] for t in thoughts) <= MAX_CALLS + 12,
         "it said nothing aloud to nobody": said == 0,
+        "it made a project and ran its test": any(p[3] >= 1 for p in projects),
+        f"its answer is right ({EXPECT})": EXPECT in str(q[2] or ""),
     }
     print("--- checks")
     for name, ok in checks.items():
