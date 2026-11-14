@@ -389,10 +389,13 @@ class HearingMissesTest(unittest.TestCase):
         self.assertEqual(len(self.careful), 1)
 
     def test_blank_utterances_are_counted(self):
-        h = self.make(["", None, "hello"], [])
+        # A blank one is short and the quick model heard nothing in it, so the careful
+        # model is asked once each (2026-11-13); it hears nothing either.
+        h = self.make(["", None, "hello"], ["", ""])
         for _ in range(3):
             h.hear(self.secs(1))
         self.assertEqual((h.spotted, h.blank), (3, 2))
+        self.assertEqual((h.checked, h.recovered), (2, 0))
 
     def test_an_um_does_not_use_up_the_followup(self):
         h = self.make(["um", "[coughs]", "sure thing"],

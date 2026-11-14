@@ -2085,6 +2085,8 @@ class Arm:
                         # misses, as counts only (scripts/mic_report.py)
                         "blank": hearing.blank, "near": hearing.near,
                         "rescued": hearing.rescued,
+                        "checked": hearing.checked, "recovered": hearing.recovered,
+                        "too_quiet": hearing.too_quiet, "voice_db": hearing.voice_db(),
                         "fillers": hearing.fillers, "cut": ear.cut,
                         "clicks": ear.clicks, "errors": self.hearing_errors,
                         "dropped": self.hearing_dropped,

@@ -68,6 +68,23 @@ STOP_MAX_WORDS = 5           # longer is talk that happens to contain "stop"
 # my bed" came out "look at my dad", "bed view" "bad news", and Shaurya "Shari" and
 # "Shara" (2026-11-06). Short, so it can't talk the model into hearing them in noise.
 CAREFUL_HINT = "Hey V. Shaurya: look at my bed, my desk, wake me up, the alarm."
+# Two checks added 2026-11-13 (his go), after the chair test with his fan and music on:
+# the quick model found "hey V" in only 2 of 6 of his tries, and a sound from the music
+# 20 s after V spoke would have been taken as his reply.
+# 1. A short utterance the quick model heard nothing in, or wasn't sure of, is re-heard
+#    by the careful model, which must hear the wake word plainly at the start, and be
+#    sure of it, before V wakes.
+SPOT_UNSURE = -0.8           # the quick model's mean log-probability under this: not sure
+RESCUE_SURE = -1.0           # the careful model must be at least this sure to wake V
+RESCUE_WAKE = re.compile(
+    r"^\W*(?:hey|hi|hay|okay|ok)\W+(?:v|vee|vi|a\W{0,2}v\W{0,2}i|avi|avee)\b\W*", re.I)
+# 2. In the reply window, a sound far quieter than his own voice is not him. His voice
+#    is learned from what he says after "hey V". Measured: his replies at most 15 dB
+#    under his normal level (whispering, chair test v2); the music's false reply 19 dB
+#    under (v3); faint room sounds 23 dB and more (v2).
+QUIET_REPLY_DB = 17.0
+VOICE_MIN = 3                # his level is used once this many wakes have set it
+VOICE_KEEP = 12
 SPOT_MODEL = "tiny.en"
 ASR_MODEL = "small.en"
 # The ReSpeaker Lite only, for both (his decision, 2026-11-13). The laptop's mic array,
@@ -196,6 +213,17 @@ def is_filler(text):
     words = re.findall(r"[a-z']+", text.lower())
     return (not words or all(w in FILLERS for w in words)
             or sum(len(w) for w in words) < 2)
+
+
+def level_db(samples):
+    """How loud an utterance is where it is loudest: the 90th percentile of its 80 ms
+    frames' RMS, in dBFS. Silence before or after does not pull it down."""
+    a = np.asarray(samples, dtype=np.float32)
+    n = len(a) // FRAME
+    if n == 0:
+        return -120.0
+    r = np.sqrt((a[:n * FRAME].reshape(n, FRAME) ** 2).mean(axis=1))
+    return float(20.0 * np.log10(max(float(np.percentile(r, 90)), 1e-6) / 32768.0))
 
 
 def _frames(seconds):
@@ -381,6 +409,10 @@ class Hearing:
         self.near = 0
         self.rescued = 0
         self.fillers = 0
+        self.checked = 0                  # short utterances re-heard because the quick model missed
+        self.recovered = 0                # of those, woke V
+        self.too_quiet = 0                # reply-window sounds dropped as far quieter than him
+        self.voice = collections.deque(maxlen=VOICE_KEEP)    # his level, from his wakes
 
     def seen_someone(self, present_s=PRESENT_S):
         """Someone is in view: what's said needs no "hey V" while they are, and a little
@@ -423,9 +455,42 @@ class Hearing:
             self.trace = dict(self._t, got=got[0] if got else None)
         return got
 
+    def voice_db(self):
+        """His usual level, once it has been heard enough; else None."""
+        if len(self.voice) < VOICE_MIN:
+            return None
+        return float(np.median(list(self.voice)))
+
+    def _far_quieter(self, level):
+        voice = self.voice_db()
+        return voice is not None and level < voice - QUIET_REPLY_DB
+
+    def _rescue(self, samples, level):
+        """A short utterance the quick model missed: the careful model decides, and only
+        a plain, sure "hey V" at the start wakes V. Returns its text, or None."""
+        self.checked += 1
+        scored = getattr(self.transcribe, "scored", None)
+        if scored is not None:
+            text, sure = scored(samples, RATE)
+        else:
+            text, sure = self.transcribe(samples, RATE), None
+        text = (text or "").strip()
+        if self._t is not None:
+            self._t["careful"] = text
+        if not RESCUE_WAKE.match(text) or (sure is not None and sure < RESCUE_SURE):
+            return None
+        self.recovered += 1
+        return text
+
     def _decide(self, samples, began):
         self.spotted += 1
-        rough = (self.spot(samples[:int(SPOT_S * RATE)], RATE) or "").strip()
+        scored = getattr(self.spot, "scored", None)
+        if scored is not None:
+            rough, rough_sure = scored(samples[:int(SPOT_S * RATE)], RATE)
+        else:
+            rough, rough_sure = self.spot(samples[:int(SPOT_S * RATE)], RATE), None
+        rough = (rough or "").strip()
+        level = level_db(samples)
         if self._t is not None:
             self._t["spot"] = rough
         if not rough:
@@ -437,11 +502,15 @@ class Hearing:
         at = now if began is None else began
         if at < self.awake_until:
             # Right after a bare "hey AVI": this is the command.
+            if self._far_quieter(level):
+                self.too_quiet += 1
+                return None               # the window stays open
             text = self._careful(samples)
             if is_filler(text):
                 self.fillers += 1
                 return None               # the window stays open
             self.awake_until = 0.0
+            self.voice.append(level)
             return ("command", text)
         careful = None
         woke = wake_split(rough)[0]
@@ -455,7 +524,13 @@ class Hearing:
             if wake_split(careful)[0]:
                 woke = True
                 self.rescued += 1
+        unsure = not rough or (rough_sure is not None and rough_sure < SPOT_UNSURE)
+        if (not woke and careful is None and unsure and at >= self.follow_until
+                and len(samples) <= NEAR_MAX_S * RATE and not self._far_quieter(level)):
+            careful = self._rescue(samples, level)
+            woke = careful is not None
         if woke:
+            self.voice.append(level)
             self.woke += 1
             self.follow_until = 0.0
             text = careful
@@ -473,6 +548,11 @@ class Hearing:
                 return ("wake", "")
             return ("command", rest)
         if at < self.follow_until:
+            if self._far_quieter(level):
+                # Far under his voice: the music, the fan, the room. Not a reply, and the
+                # window stays as it was.
+                self.too_quiet += 1
+                return None
             if careful is not None:
                 heard, rest = wake_split(careful)
                 text = rest if heard else careful
@@ -548,7 +628,9 @@ def load_asr(model=ASR_MODEL, hint=None):
     """
     m = open_whisper(model)
 
-    def transcribe(samples, rate=RATE):
+    def scored(samples, rate=RATE):
+        """(text, how sure): the lowest mean log-probability of the parts kept, or
+        None when nothing was kept."""
         audio = np.asarray(samples, dtype=np.float32) / 32768.0
         # A quiet mic gives Whisper little to go on. Bring speech up, within reason.
         peak = float(np.abs(audio).max()) if audio.size else 0.0
@@ -557,6 +639,11 @@ def load_asr(model=ASR_MODEL, hint=None):
         segments, _ = m.transcribe(audio, language="en", beam_size=1,
                                    vad_filter=True, hotwords=hint,
                                    condition_on_previous_text=False)
-        return " ".join(s.text.strip() for s in segments
-                        if s.no_speech_prob < 0.6 and s.avg_logprob > -1.5).strip()
+        kept = [s for s in segments if s.no_speech_prob < 0.6 and s.avg_logprob > -1.5]
+        return (" ".join(s.text.strip() for s in kept).strip(),
+                min(s.avg_logprob for s in kept) if kept else None)
+
+    def transcribe(samples, rate=RATE):
+        return scored(samples, rate)[0]
+    transcribe.scored = scored
     return transcribe
