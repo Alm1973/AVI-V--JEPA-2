@@ -25,12 +25,15 @@ class Mail:
         self.smtp = smtp or smtplib.SMTP_SSL
         self.imap = imap or imaplib.IMAP4_SSL
 
-    def login(self):
+    def _vault(self):
         try:
             with open(self.vault_path) as f:
-                vault = json.load(f)
+                return json.load(f)
         except (OSError, ValueError):
-            vault = {}
+            return {}
+
+    def login(self):
+        vault = self._vault()
         address, password = vault.get("email_address"), vault.get("email_app_password")
         if not (address and password):
             raise RuntimeError("no email account yet: ask Shaurya to set one up")
@@ -44,6 +47,12 @@ class Mail:
             return False
 
     def servers(self, address):
+        """The account's mail servers: named in the vault (smtp_host, smtp_port,
+        imap_host), or known for its domain."""
+        vault = self._vault()
+        if vault.get("smtp_host"):
+            return (vault["smtp_host"], int(vault.get("smtp_port") or 465),
+                    vault.get("imap_host") or vault["smtp_host"])
         domain = address.rsplit("@", 1)[-1].lower()
         if domain not in SERVERS:
             raise RuntimeError(f"don't know the mail servers for {domain}")
@@ -57,7 +66,10 @@ class Mail:
         msg["To"] = to
         msg["Subject"] = subject
         msg.set_content(str(body).rstrip() + SIGNATURE)
-        with self.smtp(host, port, timeout=30) as s:
+        smtp = self.smtp
+        if self._vault().get("smtp_ssl") is False and smtp is smtplib.SMTP_SSL:
+            smtp = smtplib.SMTP                      # a server that takes plain SMTP
+        with smtp(host, port, timeout=30) as s:
             s.login(address, password)
             s.send_message(msg)
         return f"sent to {to}"

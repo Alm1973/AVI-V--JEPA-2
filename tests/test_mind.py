@@ -7,6 +7,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parents[1] / "avi_home"
@@ -2231,6 +2232,25 @@ class Email(Base):
         m.tick()
         self.assertEqual(self.memory.actions()[0]["kind"], "email_send")
         self.assertIn(("emailed", "a@b.com: s"), self.body.fed)
+
+
+class MailServersFromTheVault(Base):
+    """The vault may name its own servers (2026-11-14): any provider, or a local one."""
+    vault = Email.vault
+
+    def test_named_servers_and_plain_smtp(self):
+        path = self.vault({"email_address": "v@lab.invalid", "email_app_password": "x",
+                           "smtp_host": "127.0.0.1", "smtp_port": 2525, "smtp_ssl": False})
+        m = email_tool.Mail(path)
+        self.assertEqual(m.servers("v@lab.invalid"), ("127.0.0.1", 2525, "127.0.0.1"))
+        FakeSMTP.sent = []
+        with mock.patch.object(email_tool.smtplib, "SMTP", FakeSMTP):
+            self.assertEqual(m.send("a@b.com", "s", "b"), "sent to a@b.com")
+        self.assertEqual(len(FakeSMTP.sent), 1)
+
+    def test_gmail_is_still_known_by_its_domain(self):
+        m = email_tool.Mail(self.vault({"email_address": "v@gmail.com", "email_app_password": "x"}))
+        self.assertEqual(m.servers("v@gmail.com")[0], "smtp.gmail.com")
 
 
 class Memories(Base):
