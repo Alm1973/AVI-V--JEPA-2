@@ -272,8 +272,10 @@ def run():
         voices = vid.VoiceID(vid.onnx_embed(os.path.join(os.environ["USERPROFILE"], "avi", vid.MODEL)))
         SESSION = session(spot, careful, voices, lambda: face["in_view"])
         v_says("Hi. This is the room test. Every time I say go, say: hey V, what time is it. "
-               "In your normal voice. First three from your chair.", 1.0)
-        for _ in range(3):
+               "In your normal voice. First four from your chair.", 1.0)
+        # Four, not three: his voiceprint starts from three wakes with his face in view,
+        # and in the first room test only two of three woke V (2026-11-13).
+        for _ in range(4):
             trial("chair", GO.format(next(n)), TARGET)
         face["in_view"] = False
         v_says("Now go to your bed, and sit or lie there. I'll start again in fifteen seconds.", 15.0)
