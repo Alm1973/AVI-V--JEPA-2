@@ -85,13 +85,16 @@ class VoiceID:
         self.clock = clock
         self.lock = threading.Lock()
         self.wakes = []                  # his wakes' vectors, newest last
+        self.levels = []                 # and how loud each was (dBFS), kept the same way
         self.added = self.refused = 0
         if path and os.path.exists(path):
             try:
                 with open(path, encoding="utf-8") as f:
-                    self.wakes = [unit(v) for v in json.load(f).get("wakes", [])][-KEEP:]
+                    saved = json.load(f)
+                self.wakes = [unit(v) for v in saved.get("wakes", [])][-KEEP:]
+                self.levels = [float(x) for x in saved.get("levels", [])][-KEEP:]
             except (ValueError, OSError, TypeError):
-                self.wakes = []          # a damaged file: start again rather than not hear
+                self.wakes, self.levels = [], []   # a damaged file: start again rather than not hear
 
     def vector(self, samples):
         f = features(samples)
@@ -114,9 +117,11 @@ class VoiceID:
         s = self.him(vec)
         return s is not None and s >= MATCH
 
-    def learn(self, vec, his_face=False):
-        """A wake's voice. Kept only if it sounds like him already, or, before there is
-        a voiceprint, if his face is in view. Returns whether it was kept."""
+    def learn(self, vec, his_face=False, level=None):
+        """A wake's voice, and how loud it was. Kept only if it sounds like him already,
+        or, before there is a voiceprint, if his face is in view. Returns whether it was
+        kept. His level is kept with it, so after a restart V knows how loud he is
+        straight away (room test 2, 2026-11-13: relearning it took until the last try)."""
         if vec is None:
             return False
         s = self.him(vec)
@@ -125,17 +130,24 @@ class VoiceID:
             return False
         with self.lock:
             self.wakes = (self.wakes + [unit(vec)])[-KEEP:]
+            if level is not None:
+                self.levels = (self.levels + [round(float(level), 1)])[-KEEP:]
             self.added += 1
-            wakes = [w.tolist() for w in self.wakes]
+            wakes, levels = [w.tolist() for w in self.wakes], list(self.levels)
         if self.path:
             tmp = self.path + ".part"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"wakes": wakes, "updated": self.clock()}, f)
+                json.dump({"wakes": wakes, "levels": levels, "updated": self.clock()}, f)
             os.replace(tmp, self.path)
         return True
 
+    def levels_db(self):
+        with self.lock:
+            return list(self.levels)
+
     def status(self):
         return {"wakes": len(self.wakes), "ready": len(self.wakes) >= MIN_PRINT,
+                "levels": len(self.levels),
                 "added": self.added, "refused": self.refused}
 
 

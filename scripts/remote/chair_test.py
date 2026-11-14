@@ -119,7 +119,7 @@ def session(spot, careful, voices=None, his_face=None):
            "reply": ear_mod.Hearing(spot, careful, clock=lambda: clk[0], **kw)}
     # V has one Hearing; here two hear every utterance. Only "cold" may teach the
     # voiceprint, or each wake would be learned twice.
-    out["reply"]._woke_by = lambda samples, now: None
+    out["reply"]._woke_by = lambda samples, now, level=None: None
     return out
 
 
@@ -263,7 +263,8 @@ def run():
         say(json.dumps(res))
         return res
 
-    n = iter(NUMBERS + ["twelve", "thirteen", "fourteen"])
+    n = iter(NUMBERS + ["twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+                        "eighteen", "nineteen", "twenty"])
     if room:
         # 2026-11-13: his room, not only his chair. V's hearing as deployed, with the
         # voice match (voiceprint from his chair tries, in memory only, dropped at the end).
@@ -273,10 +274,14 @@ def run():
         SESSION = session(spot, careful, voices, lambda: face["in_view"])
         v_says("Hi. This is the room test. Every time I say go, say: hey V, what time is it. "
                "In your normal voice. First four from your chair.", 1.0)
-        # Four, not three: his voiceprint starts from three wakes with his face in view,
-        # and in the first room test only two of three woke V (2026-11-13).
-        for _ in range(4):
+        # Until three of his wakes have counted (his voiceprint and his level start from
+        # them, with his face in view), at least three tries and at most seven. In both
+        # room tests so far only two did, so neither check ever came into play.
+        tries = 0
+        while tries < 3 or (SESSION["voices"].status()["wakes"] < 3 and tries < 7):
             trial("chair", GO.format(next(n)), TARGET)
+            tries += 1
+        OUT["chair_tries_to_learn_him"] = tries
         face["in_view"] = False
         v_says("Now go to your bed, and sit or lie there. I'll start again in fifteen seconds.", 15.0)
         for _ in range(3):

@@ -424,6 +424,10 @@ class Hearing:
         self.too_quiet = 0                # reply-window sounds dropped as far quieter than him
         self.voice = collections.deque(maxlen=VOICE_KEEP)    # his level, from his wakes
         self.voice_id = voice_id          # whose voice (hearing/voice_id.py), or None
+        if voice_id is not None and hasattr(voice_id, "levels_db"):
+            # His level, kept with his voiceprint: known from the first utterance after
+            # a start, not only after three wakes.
+            self.voice.extend(voice_id.levels_db()[-VOICE_KEEP:])
         self.his_face = his_face or (lambda: False)      # his face in view now
         self.guest_here = guest_here or (lambda: False)  # someone else in view now
         self.talkers = []                 # [(voice vector, when)] of who said "hey V"
@@ -503,14 +507,15 @@ class Hearing:
         self.not_their_voice += 1
         return False
 
-    def _woke_by(self, samples, now):
-        """Who said "hey V": they may reply, and if it is him, his voiceprint learns."""
+    def _woke_by(self, samples, now, level=None):
+        """Who said "hey V": they may reply, and if it is him, his voiceprint (and how
+        loud he is) learns."""
         vec = self._vector(samples)
         if vec is None:
             return
         self.talkers = [(v, t) for v, t in self.talkers if now - t <= TALKER_S] + [(vec, now)]
         try:
-            self.voice_id.learn(vec, his_face=self.his_face())
+            self.voice_id.learn(vec, his_face=self.his_face(), level=level)
         except Exception:
             self.voice_errors += 1
 
@@ -589,7 +594,7 @@ class Hearing:
             woke = careful is not None
         if woke:
             self.voice.append(level)
-            self._woke_by(samples, now)
+            self._woke_by(samples, now, level)
             self.woke += 1
             self.follow_until = 0.0
             text = careful

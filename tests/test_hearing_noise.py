@@ -130,6 +130,18 @@ class SureButWrong(unittest.TestCase):
         self.assertEqual(h.hear(sound(-36.0)), ("command", "what time is it?"))    # from his bed
         self.assertEqual((h.checked_sure, h.recovered), (1, 1))
 
+    def test_after_a_restart_the_kept_level_lets_the_first_miss_be_caught(self):
+        """Room test 2: his level was relearned from scratch and arrived at the last try."""
+        class Kept:
+            def levels_db(self):
+                return [HIS] * 3
+            def vector(self, samples):
+                return None
+        h = ear_mod.Hearing(model([("what time is it", -0.3)]), model([("Hey V, what time is it?", -0.4)]),
+                            clock=Clock(), voice_id=Kept())
+        self.assertEqual(h.hear(sound(-36.0)), ("command", "what time is it?"))
+        self.assertEqual(h.checked_sure, 1)
+
     def test_before_his_level_is_known_a_sure_miss_is_not_rechecked(self):
         h = self.hearing([("what time is it", -0.3)], [])
         self.assertIsNone(h.hear(sound(HIS)))

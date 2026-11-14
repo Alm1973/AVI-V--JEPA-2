@@ -92,6 +92,26 @@ class Voiceprint(unittest.TestCase):
             f.write("{not json")
         self.assertEqual(vid.VoiceID(lambda f: None, self.path).status()["wakes"], 0)
 
+    def test_his_level_is_kept_with_it_and_survives_a_restart(self):
+        for db in (-30.0, -32.0, -31.0):
+            self.v.learn(near(HIM), his_face=True, level=db)
+        self.assertFalse(self.v.learn(near(GUEST), his_face=True, level=-10.0))   # not his
+        again = vid.VoiceID(lambda f: None, self.path)
+        self.assertEqual(again.levels_db(), [-30.0, -32.0, -31.0])
+
+    def test_hearing_knows_his_level_from_the_first_utterance_after_a_start(self):
+        for db in (-30.0, -32.0, -31.0):
+            self.v.learn(near(HIM), his_face=True, level=db)
+        h = ear_mod.Hearing(lambda s, r: "", lambda s, r: "", voice_id=vid.VoiceID(lambda f: None, self.path))
+        self.assertAlmostEqual(h.voice_db(), -31.0)
+
+    def test_an_older_file_without_levels_still_loads(self):
+        import json
+        with open(self.path, "w") as f:
+            json.dump({"wakes": [near(HIM).tolist()] * 3}, f)
+        v = vid.VoiceID(lambda f: None, self.path)
+        self.assertEqual((v.status()["wakes"], v.levels_db()), (3, []))
+
     def test_only_the_newest_wakes_are_kept(self):
         for _ in range(vid.KEEP + 5):
             self.v.learn(near(HIM), his_face=True)
