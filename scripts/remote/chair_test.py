@@ -50,6 +50,7 @@ TARGET = "Hey V, what time is it?"
 NUMBERS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"]
 GO = "Number {}. Go."
 WAIT = "Number {}. Count to two in your head, then go."
+SHORT = "Number {}. Just the name. Go."
 STEPS = [("Q1", "Number {}. A bit quieter. Go."), ("Q2", "Number {}. Quieter again. Go."),
          ("Q3", "Number {}. Very quiet now. Go.")]
 LISTEN_S = 6.0
@@ -102,10 +103,44 @@ def utterances_after(times, x, t_on, t_off, padded, seed, trace=None):
     return am.gate_utterances(times, x, t_on, t_off, padded, listener_mod.PATH_S, seed=seed, trace=trace)
 
 
+SESSION = None     # --wake: one Hearing kept for the whole run, as V keeps one
+
+
+def session(spot, careful):
+    """Two of V's Hearings that last the whole run: "cold" is never told V spoke (nobody
+    in view, so "hey V" is needed) and learns his level from his wakes, as V does;
+    "reply" is told V spoke before each try and uses the level "cold" learned."""
+    clk = [0.0]
+    return {"clk": clk, "cold": ear_mod.Hearing(spot, careful, clock=lambda: clk[0]),
+            "reply": ear_mod.Hearing(spot, careful, clock=lambda: clk[0])}
+
+
+def new_try(t_off):
+    """Each try stands alone, as in v1-v3: no window carries over from the last one (a
+    command opens V's reply window, which would make the next try a reply). His
+    learned level does carry over."""
+    if SESSION is not None:
+        c, r = SESSION["cold"], SESSION["reply"]
+        c.awake_until = c.follow_until = c.follow_cap = 0.0
+        SESSION["clk"][0] = t_off
+        r.awake_until = 0.0
+        r.spoke()
+
+
 def hearing_says(audio, began, t_off, spot, careful):
-    """What V's own Hearing makes of one utterance: (cold, after V spoke). Cold is a
-    fresh Hearing (nobody in view, no window open): "hey V" is needed. After is a
-    Hearing told V just finished speaking. Kinds only; the words are dropped."""
+    """What V's own Hearing makes of one utterance: (cold, after V spoke, seconds the
+    cold decision took). Without a session: fresh Hearings for each. Kinds only; the
+    words are dropped."""
+    if SESSION is not None:
+        S = SESSION
+        S["clk"][0] = began
+        t0 = time.perf_counter()
+        cold = S["cold"].hear(audio, began)
+        took = time.perf_counter() - t0
+        S["reply"].voice.clear()
+        S["reply"].voice.extend(S["cold"].voice)
+        warm = S["reply"].hear(audio, began)
+        return (cold[0] if cold else None), (warm[0] if warm else None), round(took, 2)
     clk = [began]
     cold = ear_mod.Hearing(spot, careful, clock=lambda: clk[0]).hear(audio, began)
     after = ear_mod.Hearing(spot, careful, clock=lambda: clk[0])
@@ -113,7 +148,7 @@ def hearing_says(audio, began, t_off, spot, careful):
     after.spoke()
     clk[0] = began
     warm = after.hear(audio, began)
-    return (cold[0] if cold else None), (warm[0] if warm else None)
+    return (cold[0] if cold else None), (warm[0] if warm else None), None
 
 
 def window(trace, t_from, t_to):
@@ -127,7 +162,7 @@ def window(trace, t_from, t_to):
             "threshold_dbfs": am.db(np.median(th)), "frames": len(w)}
 
 
-def score(utts, times, t_off, target, said, spot, careful):
+def score(utts, times, t_off, target, said, spot, careful, trace=None):
     """Numbers only, per utterance: when it began (from when V's gate was told it
     stopped), how long, how loud, and how its words compare with what he was asked to
     say and with V's own line."""
@@ -136,14 +171,18 @@ def score(utts, times, t_off, target, said, spot, careful):
         a = u["audio"].astype(np.float32)
         quick = spot(u["audio"][:int(ear_mod.SPOT_S * RATE)]) if spot else ""
         full = careful(u["audio"]) if careful else ""
-        cold, warm = hearing_says(u["audio"], am.sample_time(times, u["first"]), t_off, spot, careful)
+        cold, warm, took = hearing_says(u["audio"], am.sample_time(times, u["first"]), t_off, spot, careful)
+        # When his speech ended: the last frame over V's threshold before it was handed on.
+        ends = [t for t, lv, th, deaf in (trace or []) if lv >= th and not deaf and t <= u["handed_at"]]
+        after_end = round(u["handed_at"] - ends[-1], 2) if ends else None
         out.append({"began_after_v_s": round(am.sample_time(times, u["first"]) - t_off, 2),
                     "seconds": round(len(a) / RATE, 2), "dbfs": am.db(np.sqrt((a ** 2).mean())),
                     "wake_quick": bool(ear_mod.wake_split(quick)[0]),
                     "wake_careful": bool(ear_mod.wake_split(full)[0]),
                     "like_target": am.like(full, target)[0], "words": am.like(full, target)[1],
                     "like_v_line": am.like(full, said)[0], "echo_of_v": bool(ear_mod.echo_of(full, said)),
-                    "v_cold": cold, "v_after_speaking": warm})
+                    "v_cold": cold, "v_after_speaking": warm, "decide_s": took,
+                    "handed_on_after_speech_s": after_end})
         del quick, full, a
     return out
 
@@ -157,8 +196,10 @@ def run():
         say("NOT RUN: " + "; ".join(why))
         print("RESULT: NOT RUN")
         return 2
-    work = "--work" in sys.argv[1:]
-    OUT["mode"] = "work" if work else "quiet room"
+    global SESSION
+    wake = "--wake" in sys.argv[1:]
+    work = "--work" in sys.argv[1:] or wake
+    OUT["mode"] = "wake, music" if wake else "work" if work else "quiet room"
     if "--check" in sys.argv[1:]:
         print("RESULT: CHECKS PASS (nothing played)")
         return 0
@@ -191,15 +232,16 @@ def run():
 
     def trial(part, prompt, target, listen=LISTEN_S):
         times, x, t_on, t_off = v_says(prompt, listen)
+        new_try(t_off)
         trace = []
         utts, lis = utterances_after(times, x, t_on, t_off, v_play.padded_s, seed, trace)
-        rows = score(utts, times, t_off, target or TARGET, prompt, spot, careful)
+        rows = score(utts, times, t_off, target or TARGET, prompt, spot, careful, trace)
         his = [r for r in rows if target and r["like_target"] >= 0.6 and r["like_v_line"] < 0.6]
         res = {"part": part, "gate_open_after_v_s": round(lis._speaking_until - t_off, 2),
                "utterances": rows, "heard_him": bool(his),
                "wake": any(r["wake_quick"] and r["wake_careful"] for r in his),
-               "v_cold_command": any(r["v_cold"] == "command" for r in his),
-               "v_after_speaking_heard": any(r["v_after_speaking"] in ("followup", "command") for r in his),
+               "v_cold_command": any(r["v_cold"] in ("command", "wake") for r in his),
+               "v_after_speaking_heard": any(r["v_after_speaking"] in ("followup", "command", "wake") for r in his),
                "levels": window(trace, lis._speaking_until, times[-1]),
                "v_heard": sum(r["echo_of_v"] or r["like_v_line"] >= 0.6 for r in rows)}
         del x
@@ -208,7 +250,24 @@ def run():
         return res
 
     n = iter(NUMBERS + ["twelve", "thirteen", "fourteen"])
-    if work:
+    if wake:
+        # 2026-11-13, after d82527a: the wake re-check and the quiet-reply drop, measured
+        # on his voice with his phone's music on (2 ft left of the board), against v3.
+        SESSION = session(spot, careful)
+        v_says("Hi. This is the hearing test with your music on. Every time I say go, say: "
+               "hey V, what time is it. In your normal voice.", 1.0)
+        for _ in range(4):
+            trial("A", GO.format(next(n)), TARGET)
+        v_says("Now only my name. When I say go, say only: hey V.", 1.0)
+        for _ in range(3):
+            trial("S", SHORT.format(next(n)), "Hey V")
+        for _ in range(2):
+            trial("B", WAIT.format(next(n)), TARGET, listen=LISTEN_S + 2.0)
+        trial("N", "Now stay quiet for half a minute. Leave the music on.", None, listen=30.0)
+        v_says("Now please stay quiet while I say a few things.", 2.0)
+        for line in am.LINES[:4]:
+            trial("C", line, None, listen=3.0)
+    elif work:
         # The room as it is when he works: fan and music left on (2026-11-13). What was
         # already measured in a quiet room (the quieter steps) is not repeated.
         v_says("Hi. This is the hearing test, with the room as it usually is. Every time I "
@@ -248,19 +307,35 @@ def run():
                           "loudest_dbfs": [t["levels"].get("loudest_dbfs") for t in part(p)],
                           "frames_over_threshold": [t["levels"].get("frames_over_threshold") for t in part(p)],
                           "threshold_dbfs": [t["levels"].get("threshold_dbfs") for t in part(p)]}
-                      for p in (("A", "B") if work else ("A", "Q1", "Q2", "Q3"))}
+                      for p in (("A", "S", "B") if wake else ("A", "B") if work else ("A", "Q1", "Q2", "Q3"))}
 
     def not_his(rows, target):
         return [r for r in rows if not target or r["like_target"] < 0.6 or r["like_v_line"] >= 0.6]
     # False detections: anything passed on that was not his sentence, and what V's own
     # Hearing would have made of it (a wake or command with nobody in view; a reply
     # inside the window after V spoke). Words are never shown.
-    others = [r for t in T for r in not_his(t["utterances"], t["part"] in ("A", "B", "Q1", "Q2", "Q3"))]
+    others = [r for t in T for r in not_his(t["utterances"], t["part"] in ("A", "S", "B", "Q1", "Q2", "Q3"))]
     OUT["summary"]["false"] = {
         "passed_on": len(others),
         "v_would_act_cold": sum(r["v_cold"] in ("command", "wake", "stop") for r in others),
         "v_would_take_as_reply": sum(r["v_after_speaking"] in ("followup", "command", "stop") for r in others),
         "levels_dbfs": sorted(r["dbfs"] for r in others)}
+    if wake:
+        mine = [r for t in T if t["part"] in ("A", "S", "B") for r in t["utterances"]
+                if r["like_target"] >= 0.6 and r["like_v_line"] < 0.6]
+        tries = [t for t in T if t["part"] in ("A", "S", "B")]
+        OUT["summary"]["wake_with_music"] = {
+            "cold_wakes": f"{sum(t['v_cold_command'] for t in tries)}/{len(tries)}",
+            "previous_v3": "2/6",
+            "missed_speech": sum(not t["heard_him"] for t in tries),
+            "handed_on_after_speech_s": sorted(r["handed_on_after_speech_s"] for r in mine
+                                               if r["handed_on_after_speech_s"] is not None),
+            "decide_s": sorted(r["decide_s"] for r in mine if r["decide_s"] is not None)}
+        c, r = SESSION["cold"], SESSION["reply"]
+        OUT["summary"]["hearing_counts"] = {
+            "cold": {k: getattr(c, k) for k in ("spotted", "woke", "blank", "near", "rescued",
+                                                 "checked", "recovered", "too_quiet")},
+            "reply_too_quiet": r.too_quiet, "voice_db": c.voice_db()}
     if work:
         N = part("N")[0]
         OUT["summary"]["N_30s_background"] = {
