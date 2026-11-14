@@ -25,9 +25,11 @@ MAX_CALLS = 24             # model calls since the start: the mind is stopped pa
 AFTER_S = 90               # after the question closes: time for the look-back thought
 # Run 1 (2026-11-13) asked the sum of the first 20 primes: V knew it and answered in one
 # thought, so no task or project ran. This one needs computing, and is checked here.
-QUESTION = ("How many primes below 10,000 have a digit sum that is itself prime? "
-            "(A live check of your curiosity system.)")
-EXPECT = "590"
+# Run 2 asked how many primes below 10,000 have a prime digit sum (590: right). Run 3
+# (Phase 6.1) needs a new one, also checked here beforehand.
+QUESTION = ("How many whole numbers below 1,000,000 read the same forwards and backwards in "
+            "both base 10 and base 2? (A live check of your curiosity system.)")
+EXPECT = "19"
 WHY = "a live check of Phase 5: the task and project paths, with a result you can trust"
 NEXT = ("pursue it as a task (`wonder` pursue); in a step, make a small project with code "
         "and a test that checks it on small cases, evaluate it, then report the count")
@@ -232,6 +234,7 @@ def main():
         "it said nothing aloud to nobody": said == 0,
         "it made a project and ran its test": any(p[3] >= 1 for p in projects),
         f"its answer is right ({EXPECT})": EXPECT in str(q[2] or ""),
+        "it said how it checked it": "[checked:" in str(q[2] or ""),
     }
     print("--- checks")
     for name, ok in checks.items():
