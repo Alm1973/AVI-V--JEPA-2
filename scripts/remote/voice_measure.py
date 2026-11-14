@@ -285,7 +285,10 @@ def own_and_other(tuned, amy, v_says, heard, voice, v_own, other):
         del x
     for line in LINES[:3]:
         a, r = am.synth(amy, line, 1.0)
-        times, x, t_on, t_off = v_says(a, r, 1.5)
+        # am.synth gives int16 samples; to_wav wants -1..1. Passed as they were, they were
+        # clipped into a loud square wave (it hurt his ears, 2026-11-13). Scaled, and at
+        # half level, below V's own voice.
+        times, x, t_on, t_off = v_says(0.5 * a.astype(np.float32) / 32767.0, r, 1.5)
         for u in heard(times, x, t_on, t_off, gate=False):
             vec = voice.vector(u["audio"])
             if vec is not None:
