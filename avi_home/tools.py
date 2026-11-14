@@ -107,6 +107,17 @@ SCHEMAS = [
            "id": {"type": "integer"}, "checkpoint": _s("what's done, and what's next"),
            "done": {"type": "integer"}, "pause": {"type": "integer"},
            "resume": {"type": "integer"}, "resume_at": _s("local 'YYYY-MM-DD HH:MM'")}),
+    _tool("wonder", "Questions you could look into. question (+ why, evidence, next_step, "
+          "usefulness 0-1, steps) keeps one; pursue: id starts it as a bounded task; done: id "
+          "+ outcome when you found out (found: false if you looked and couldn't); drop: id "
+          "+ why; why: id shows where it came from and how it was scored. A closed question "
+          "comes back only with new evidence.",
+          {"question": _s("what you want to find out"), "why": _s("why it matters to you"),
+           "evidence": _s("what made you ask"), "next_step": _s("the first thing to try"),
+           "usefulness": {"type": "number"}, "steps": {"type": "integer"},
+           "pursue": {"type": "integer"}, "done": {"type": "integer"},
+           "outcome": _s("what you found, or what you tried"), "found": {"type": "boolean"},
+           "drop": {"type": "integer"}, "explain": {"type": "integer"}}),
     _tool("set_goal", "Keep a goal to work on across thoughts.", {"text": _s("the goal")}, ["text"]),
     _tool("finish_goal", "Mark a goal done.", {"id": {"type": "integer"}}, ["id"]),
     _tool("lesson", "Write down something you learned.", {"text": _s("the lesson")}, ["text"]),
@@ -177,7 +188,7 @@ SCHEMAS = [
 # Sent with every thought. The rest are one call away: their descriptions alone cost
 # 1,700 tokens a thought, and a free day is only about 50 thoughts per 200,000 tokens.
 CORE_NAMES = ("say", "ask", "wait", "robot", "look", "remember", "lesson", "workshop",
-              "ask_claude", "plan", "defer", "task")
+              "ask_claude", "plan", "defer", "task", "wonder")
 CORE = [s for s in SCHEMAS if s["function"]["name"] in CORE_NAMES]
 # While he's talking to it, a thought is sent fewer tools, said shorter: the same tools,
 # without the ones for its own time, and `wait` without its list of events. Every
@@ -490,6 +501,26 @@ class Tools:
                 saved.add(int(id))
             return json.dumps(out)
         return json.dumps(tasks.add(text, why, max_steps, stop_when, until))
+
+    def t_wonder(self, question=None, why=None, evidence=None, next_step=None, usefulness=None,
+                 steps=None, pursue=None, done=None, outcome=None, found=True, drop=None,
+                 explain=None):
+        curious = getattr(self.mind, "curious", None)
+        if curious is None:
+            return "questions aren't available here"
+        tasks = getattr(self.mind, "tasks", None)
+        if explain is not None:
+            return json.dumps(curious.explain(explain))
+        if pursue is not None:
+            if tasks is None:
+                return "tasks aren't available here"
+            return json.dumps(curious.pursue(pursue, tasks))
+        if done is not None:
+            return json.dumps(curious.close(done, outcome, found=found is not False, tasks=tasks))
+        if drop is not None:
+            return json.dumps(curious.drop(drop, why, tasks=tasks))
+        return json.dumps(curious.add(question, "you", why=why, evidence=evidence,
+                                      next_step=next_step, usefulness=usefulness, steps=steps))
 
     def t_wait(self, minutes=None, ignore=None, notice=None, why=None):
         if self.mind is not None:

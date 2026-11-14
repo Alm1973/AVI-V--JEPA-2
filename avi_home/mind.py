@@ -28,6 +28,7 @@ import single as single_mod                           # noqa: E402
 import jobs as jobs_mod                               # noqa: E402
 import observed as observed_mod                       # noqa: E402
 import brief as brief_mod                             # noqa: E402
+import curious as curious_mod                         # noqa: E402
 import deferred as deferred_mod                       # noqa: E402
 import google_tool                                    # noqa: E402
 import identity as identity_mod                       # noqa: E402
@@ -104,7 +105,7 @@ STEP_CALLS = 12             # and in one step of a task
 WRAP_UP = ("That's a long thought. Wrap up now: save where you are (`task` checkpoint, "
            "`plan` or `remember`), then `wait`.")
 SAVED_SHOWN = 5             # deferred discoveries listed in its own time
-NO_SKIP = ("good_moment", "task_step")   # wakes it made for itself on purpose: the copy can't skip them
+NO_SKIP = ("good_moment", "task_step", "curious")   # wakes it made for itself on purpose: the copy can't skip them
 RESUME_S = 300.0            # after a restart, his unanswered words this fresh are answered
 PROMISE_CHECK_MIN = 20.0    # a promise with nothing saved behind it comes back this soon
 KEEPS = ("plan", "set_alarm", "set_goal", "start_job", "task", "defer")   # tools that make a promise real
@@ -148,6 +149,11 @@ ASKS_SEEN = re.compile(
     r"what('?s| is| has)? ?(changed|moved|different)|(anything|something|someone|anyone) "
     r"(change|changed|move|moved|different|come|came)|while i was (gone|away|out)|"
     r"where('?s| is| did| are) (my|the))\b", re.I)
+# He asks what it's doing, or why: only then does a reply's task line carry why
+# (Phase 5). The size guard has no room for it in every reply.
+ASKS_DOING = re.compile(
+    r"\b(what (are|were|r) (you|u) (up to|doing|working on|busy with|on)|what'?s (that|this) (task|for)|"
+    r"why (are|were|did) you|what for|how come|what(?:'?s| is) your task)\b", re.I)
 SEEN_TALK = 3               # changes shown in a reply when he asks
 SEEN_OWN = 6                # and in its own time
 TROUBLE_S = 6 * 3600.0      # how far back it's shown what went wrong for it
@@ -156,6 +162,12 @@ TROUBLE = re.compile(r"^(failed|it failed|error)|\berror\b|\"(found|looked|ok)\"
 TROUBLE_TOOLS = ("robot", "look", "google", "shell", "python", "run_skill", "start_job",
                  "web_search", "web_fetch", "screen_read", "screen_act", "make_skill")
 MAIL_CHECK_S = 300.0        # how often to look for new mail, once it has an account
+# Phase 5: questions it could look into (curious.py). Gathered from its own records in
+# plain code, no model call; a "curious" wake offers the best safe one when it has time.
+GATHER_S = 1800.0           # how often it files what its records turn up
+CURIOUS_GAP_S = 3600.0      # between two curious wakes
+CURIOUS_DAILY = 3           # curious wakes a day: each may start a task (a budget on model calls)
+CURIOUS_FLOOR = 0.3         # a question scoring under this isn't worth a wake by itself
 
 
 class Mind:
@@ -175,6 +187,8 @@ class Mind:
         self.deferred = deferred_mod.Deferred(memory, clock=clock)
         self.runtime = runtime_mod.Runtime(memory, clock=clock)
         self.tasks = tasks_mod.Tasks(memory, clock=clock)
+        self.curious = curious_mod.Curious(memory, clock=clock)
+        self.last_gather = 0.0
         self.observed = observed_mod.Observed(memory, clock=clock)
         self.task_saved = set()           # tasks this thought saved a checkpoint for
         self.status = None                # its runtime state, set each tick
@@ -577,6 +591,47 @@ class Mind:
             "id": t["id"], "step": t["steps"] + 1, "of": t["max_steps"]}})
         return t
 
+    def gather(self, now):
+        """File the questions its own records turn up (Phase 5.1): no model call."""
+        if now - self.last_gather < GATHER_S:
+            return []
+        self.last_gather = now
+        now_troubles = [r for r in self.memory.get("troubles", []) if now - r["ts"] < TROUBLE_S]
+        try:
+            people, gestures = self.models.people.summary(), self.models.gesture_words
+        except Exception:                       # a model that isn't fitted yet
+            people, gestures = [], []
+        added = curious_mod.gather(self.curious, self.memory, now, now_troubles, people, gestures)
+        if added:
+            self.log(f"new questions: {added}")
+        return added
+
+    def _curious_today(self, now):
+        today = time.strftime("%Y-%m-%d", time.localtime(now))
+        got = self.memory.get("curious_wakes") or {}
+        return today, (got.get("n", 0) if got.get("day") == today else 0), got.get("at", 0.0)
+
+    def wonder_moment(self, now):
+        """Phase 5.2: it has time and nothing of its own going: one thought is offered
+        to look into the best safe question, or one of its own. V decides. Bounded by
+        CURIOUS_DAILY and CURIOUS_GAP_S, and by everything a task step needs."""
+        if self.pending or now < self.not_before:
+            return None
+        if not self.runtime.may("task", self.status)[0]:
+            return None
+        if any(t["state"] == "active" for t in self.tasks.open()) or self.curious.pursuing():
+            return None
+        today, n, last = self._curious_today(now)
+        if n >= CURIOUS_DAILY or now - last < CURIOUS_GAP_S:
+            return None
+        best = self.curious.best(now, floor=CURIOUS_FLOOR)
+        if best is None:
+            return None
+        self.memory.put("curious_wakes", {"day": today, "n": n + 1, "at": now})
+        self.pending.append({"kind": "curious", "ts": now, "detail": {
+            "id": best["id"], "question": best["question"][:120], "score": best["score"]}})
+        return best
+
     def assess(self, now, body_ok=True):
         """Its runtime state for this tick: idle, active, conversation, degraded, paused."""
         self.status = self.runtime.assess(
@@ -638,7 +693,11 @@ class Mind:
                                  "detail": {"id": p["id"], "plan": p["text"]}})
         for t in self.tasks.expire(now):
             self.log(f"task {t['id']} stopped: its time ran out")
+        for c in self.curious.settle(self.tasks):
+            self.log(f"question {c['id']} {c['state']}: {(c['outcome'] or c['ended_why'] or '')[:120]}")
+        self.gather(now)
         self.next_step(now)
+        self.wonder_moment(now)
         if (reflect_mod.due(self.memory, now)
                 or reflect_mod.bedtime(self.memory, now)):
             self.reflect_now()
@@ -710,7 +769,7 @@ class Mind:
         jobs = self.jobs.words()
         if jobs:
             lines.append("Jobs you have running: " + "; ".join(jobs))
-        extra = self._task_words(now, talking) + self._saved_words(now, talking)
+        extra = self._task_words(now, talking, words) + self._saved_words(now, talking)
         lines += extra
         seen = self._seen_words(now, talking, words, room=TALK_BELIEFS - 1 - len(extra))
         lines += seen
@@ -777,9 +836,7 @@ class Mind:
             goals = self.memory.goals()
             if goals:
                 lines.append("Your goals: " + "; ".join(f"[{g['id']}] {g['text']}" for g in goals))
-            wants = reflect_mod.questions(self.models, self.memory)
-            if wants:
-                lines.append("What you want to find out:\n" + "\n".join("- " + s for s in wants))
+            lines += self._curious_words(now)
             skills = self.skills.words()
             if skills:
                 lines.append("Skills you made:\n" + "\n".join("- " + s for s in skills))
@@ -817,15 +874,26 @@ class Mind:
                      "see it, and none of it is a question.")
         return "\n\n".join(lines)
 
-    def _task_words(self, now, talking):
+    def _task_words(self, now, talking, words=()):
         """Its tasks (Phase 3). Woken for a step: that task in full. In its own time:
         all open ones, and any that stopped themselves. Mid-reply: one short line, so
         it can say what it was doing."""
         tasks = self.tasks.open()
         if talking:
             active = [t for t in tasks if t["state"] == "active"]
-            return [("You're partway through your task " + tasks_mod.Tasks.line(active[0], short=90)
-                     + "; it waits while you talk.")[:TALK_LINE]] if active else []
+            if not active:
+                return []
+            t, head, tail = active[0], "You're partway through your task ", "; it waits while you talk."
+            plain = head + tasks_mod.Tasks.line(t, short=90) + tail
+            if not t["why"] or not any(ASKS_DOING.search((e.get("detail") or {}).get("text") or "")
+                                       for e in words):
+                return [plain[:TALK_LINE]]
+            # He asked what it's doing: with why, so it can say. Never longer than the
+            # longest line without it.
+            head += tasks_mod.Tasks.line(t, short=70)
+            room = len("You're partway through your task ") + 90 - len(head) - len("; why: ")
+            why = f"; why: {t['why'][:room]}" if room >= 20 else ""
+            return [(head + why + tail)[:TALK_LINE]]
         out = []
         step = next((e for e in self.pending if e["kind"] == "task_step"), None)
         now_on = self.tasks.get(step["detail"]["id"]) if step else None
@@ -846,6 +914,18 @@ class Mind:
                        "to go on, or tell him where it stands):\n" + "\n".join(
                            "- " + tasks_mod.Tasks.line(t) for t in ended[-3:]))
         return out
+
+    def _curious_words(self, now):
+        """What it wonders about (Phase 5), for its own time only."""
+        out = self.curious.words(now)
+        if any(e["kind"] == "curious" for e in self.pending):
+            out.append("You have time, and nothing of your own going. If one of these questions "
+                       "is worth it, `wonder` pursue: id starts it as a bounded task; or ask one "
+                       "of your own (`wonder` question). Or leave it: that's your call. When you "
+                       "find out, or can't, `wonder` done: id with what you found (found: false "
+                       "if nothing): a question you closed isn't looked into again without new "
+                       "evidence.")
+        return [("What you want to find out:\n" if i == 0 else "") + w for i, w in enumerate(out)]
 
     def _seen_words(self, now, talking, words, room=SEEN_TALK):
         """What it has seen change, from its own record (Phase 4): each line says how

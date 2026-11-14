@@ -74,6 +74,15 @@ MIGRATIONS = {
         "value TEXT NOT NULL, confidence REAL NOT NULL, source TEXT NOT NULL, "
         "first_seen REAL NOT NULL, last_seen REAL NOT NULL, looks INTEGER NOT NULL DEFAULT 1, "
         "detail TEXT, PRIMARY KEY (view, subject))"]),
+    6: ("what V wonders about: each question, where it came from, its score, how it ended", [
+        "CREATE TABLE IF NOT EXISTS curiosities (id INTEGER PRIMARY KEY, made REAL NOT NULL, "
+        "updated REAL NOT NULL, question TEXT NOT NULL, source TEXT NOT NULL, trigger TEXT, "
+        "why TEXT, evidence TEXT, next_step TEXT, novelty REAL NOT NULL, usefulness REAL NOT NULL, "
+        "gain REAL NOT NULL, cost_steps INTEGER NOT NULL, interrupt REAL NOT NULL, "
+        "risk TEXT NOT NULL, privacy TEXT NOT NULL, score REAL NOT NULL, state TEXT NOT NULL, "
+        "task INTEGER, tries INTEGER NOT NULL DEFAULT 0, again_of INTEGER, outcome TEXT, "
+        "ended_why TEXT, closed_at REAL, steps_used INTEGER)",
+        "CREATE INDEX IF NOT EXISTS curiosities_state ON curiosities(state)"]),
 }
 SCHEMA_VERSION = max(MIGRATIONS) + 1
 KEEP_PRE_COPIES = 2
