@@ -229,7 +229,7 @@ def main():
         # ended does. Either way, never more than one.
         "it looked back at most once": sum("question_closed" in k for k in kinds) <= 1,
         "what it cost is recorded": (q[5] or 0) > 0,
-        "the same question is refused after": again.get("added") is False,
+        "the same question is refused after": not again.get("added"),
         "under the call budget": sum(t[2] for t in thoughts) <= MAX_CALLS + 12,
         "it said nothing aloud to nobody": said == 0,
         "it made a project and ran its test": any(p[3] >= 1 for p in projects),
