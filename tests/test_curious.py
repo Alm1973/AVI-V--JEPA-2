@@ -270,6 +270,16 @@ class InTheMind(tt.Life):
         self.assertEqual(m.curious.explain(cid)["spent"], "0 of ~3 steps, 2 model calls")
         self.assertEqual(m.tasks.open(), [])
 
+    def test_marking_its_task_done_after_the_question_closed_it_is_not_an_error(self):
+        """Seen live 2026-11-13: `wonder` done, then `task` done on the same task."""
+        m, cid = self.ask()
+        tid = m.curious.pursue(cid, m.tasks)["task"]
+        m.tools.run("wonder", {"done": cid, "outcome": "590"})
+        out = json.loads(m.tools.run("task", {"done": tid, "checkpoint": "590"}))
+        self.assertNotIn("error", out)
+        self.assertTrue(out["done"])
+        self.assertIn("error", json.loads(m.tools.run("task", {"done": 99})))
+
     def test_a_kept_focus_on_a_task_that_is_gone_is_dropped(self):
         """Seen live 2026-11-13: the focus kept from a test task removed on 11-11 sent V
         checkpointing a task that no longer existed."""

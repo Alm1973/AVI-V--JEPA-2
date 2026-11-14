@@ -494,6 +494,12 @@ class Tools:
         saved = getattr(self.mind, "task_saved", set())
         if done is not None:
             saved.add(int(done))
+            t = tasks.get(done)
+            if t and t["state"] == "done":
+                # Seen live 2026-11-13: `wonder` done had already finished its task, and
+                # the "no open task" error that followed was noise. Done is done.
+                return json.dumps({"id": t["id"], "done": True, "already": "finished: "
+                                   + (t["result"] or "")[:120]})
             return json.dumps(tasks.finish(done, result or checkpoint))
         if pause is not None or (id is not None and resume_at):
             tid = pause if pause is not None else id

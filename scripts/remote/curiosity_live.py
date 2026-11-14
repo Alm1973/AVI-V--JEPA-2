@@ -211,6 +211,10 @@ def main():
             "WHERE id=? AND state IN ('active','paused')", (now, q[1] or -1))
     m._exec("UPDATE projects SET state='stopped', ended_why='live check over', closed_at=? "
             "WHERE made >= ? AND state='active'", (now, T0))
+    # Run 2 saw V keep the result to tell him: a test's result isn't news for him.
+    print("--- closed saved lines:", m._exec(
+        "UPDATE deferred SET state='dropped', closed_at=?, outcome='live check over' WHERE ts >= ? "
+        "AND state='waiting' AND text LIKE ?", (now, T0, f"%{EXPECT}%")).rowcount)
     m.close()
     kinds = [t[1] for t in thoughts]
     checks = {
@@ -222,7 +226,7 @@ def main():
         # A question it closed itself (`wonder` done) needs no look-back; one whose task
         # ended does. Either way, never more than one.
         "it looked back at most once": sum("question_closed" in k for k in kinds) <= 1,
-        "what it cost is recorded": bool(q[4]) and q[5] is not None,
+        "what it cost is recorded": (q[5] or 0) > 0,
         "the same question is refused after": again.get("added") is False,
         "under the call budget": sum(t[2] for t in thoughts) <= MAX_CALLS + 12,
         "it said nothing aloud to nobody": said == 0,
