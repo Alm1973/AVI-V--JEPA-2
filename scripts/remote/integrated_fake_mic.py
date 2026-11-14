@@ -21,6 +21,8 @@ if os.environ.get("V_TEST_BACKEND"):           # "dry-run": COM5 is never opened
     sys.argv += ["--backend", os.environ["V_TEST_BACKEND"]]
 if os.environ.get("V_TEST_BIND"):              # "127.0.0.1": no wait for a Tailscale address
     sys.argv += ["--bind", os.environ["V_TEST_BIND"]]
+if os.environ.get("V_TEST_CAMERA"):            # an index with no camera: the body sees nothing
+    sys.argv += ["--camera", os.environ["V_TEST_CAMERA"]]
 
 from avi_bot.hearing import ear as ear_mod   # noqa: E402
 from piper import PiperVoice                 # noqa: E402
@@ -105,6 +107,27 @@ def silent(sound, flags=0):
 winsound.PlaySound = silent
 open(LOG, "w").close()
 import avi_bot.dashboard.server as server_mod   # noqa: E402
+if os.environ.get("V_TEST_MODEL_LOG"):
+    # The lab (2026-11-14): every reply the mind gets from a model, whole, to a file the
+    # mind can't see. Its own log keeps only the first 160 characters of a tool call.
+    import avi_bot.body_api as _api
+    import json as _json
+    _think, _mlog = _api.think, os.environ["V_TEST_MODEL_LOG"]
+
+    def _logged_think(*a, **kw):
+        out = _think(*a, **kw)
+        try:
+            msg = ((out.get("result") or out).get("choices") or [{}])[0].get("message") or {}
+            row = {"ts": time.time(), "content": msg.get("content"),
+                   "tool_calls": [{"name": (c.get("function") or {}).get("name"),
+                                   "arguments": (c.get("function") or {}).get("arguments")}
+                                  for c in msg.get("tool_calls") or []]}
+        except Exception as exc:
+            row = {"ts": time.time(), "error": repr(exc)[:200]}
+        with open(_mlog, "a", encoding="utf-8") as f:
+            f.write(_json.dumps(row) + "\n")
+        return out
+    _api.think = _logged_think
 import collections as _c, re as _re   # noqa: E402
 
 
