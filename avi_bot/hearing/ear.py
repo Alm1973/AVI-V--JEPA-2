@@ -83,6 +83,11 @@ RESCUE_WAKE = re.compile(
 #    under his normal level (whispering, chair test v2); the music's false reply 19 dB
 #    under (v3); faint room sounds 23 dB and more (v2).
 QUIET_REPLY_DB = 17.0
+# 3. (2026-11-13, his go) With music as loud as him, only the voice tells them apart. In
+#    the reply window and right after a bare "hey V", what is heard must sound like him
+#    or like someone who said "hey V" lately (hearing/voice_id.py), unless someone other
+#    than him is in view: then it may be them, and is passed on as before.
+TALKER_S = 1200.0            # a voice that said "hey V" may reply for this long
 VOICE_MIN = 3                # his level is used once this many wakes have set it
 VOICE_KEEP = 12
 SPOT_MODEL = "tiny.en"
@@ -391,7 +396,7 @@ class Hearing:
     """
 
     def __init__(self, spot, transcribe, clock=time.time, awake_s=AWAKE_S,
-                 debug=None):
+                 debug=None, voice_id=None, his_face=None, guest_here=None):
         self.spot = spot                  # (samples, rate) -> rough text
         self.transcribe = transcribe      # (samples, rate) -> careful text
         self.clock = clock
@@ -413,6 +418,12 @@ class Hearing:
         self.recovered = 0                # of those, woke V
         self.too_quiet = 0                # reply-window sounds dropped as far quieter than him
         self.voice = collections.deque(maxlen=VOICE_KEEP)    # his level, from his wakes
+        self.voice_id = voice_id          # whose voice (hearing/voice_id.py), or None
+        self.his_face = his_face or (lambda: False)      # his face in view now
+        self.guest_here = guest_here or (lambda: False)  # someone else in view now
+        self.talkers = []                 # [(voice vector, when)] of who said "hey V"
+        self.not_their_voice = 0          # dropped: didn't sound like anyone talking with V
+        self.voice_errors = 0
 
     def seen_someone(self, present_s=PRESENT_S):
         """Someone is in view: what's said needs no "hey V" while they are, and a little
@@ -461,6 +472,43 @@ class Hearing:
             return None
         return float(np.median(list(self.voice)))
 
+    def _vector(self, samples):
+        if self.voice_id is None:
+            return None
+        try:
+            return self.voice_id.vector(samples)
+        except Exception:
+            self.voice_errors += 1        # a broken model must not stop him being heard
+            return None
+
+    def _theirs(self, samples, now):
+        """Could this be someone talking with V? Yes when nothing is known to say no:
+        no voice model, no vector, someone else in view, or no voice known yet."""
+        vec = self._vector(samples)
+        if vec is None or self.guest_here():
+            return True
+        from avi_bot.hearing import voice_id as voice_id_mod
+        self.talkers = [(v, t) for v, t in self.talkers if now - t <= TALKER_S]
+        if self.voice_id.is_him(vec):
+            return True
+        if any(voice_id_mod.alike(v, vec) >= voice_id_mod.MATCH for v, _ in self.talkers):
+            return True
+        if self.voice_id.print_() is None and not self.talkers:
+            return True
+        self.not_their_voice += 1
+        return False
+
+    def _woke_by(self, samples, now):
+        """Who said "hey V": they may reply, and if it is him, his voiceprint learns."""
+        vec = self._vector(samples)
+        if vec is None:
+            return
+        self.talkers = [(v, t) for v, t in self.talkers if now - t <= TALKER_S] + [(vec, now)]
+        try:
+            self.voice_id.learn(vec, his_face=self.his_face())
+        except Exception:
+            self.voice_errors += 1
+
     def _far_quieter(self, level):
         voice = self.voice_db()
         return voice is not None and level < voice - QUIET_REPLY_DB
@@ -505,6 +553,8 @@ class Hearing:
             if self._far_quieter(level):
                 self.too_quiet += 1
                 return None               # the window stays open
+            if not self._theirs(samples, now):
+                return None               # the window stays open
             text = self._careful(samples)
             if is_filler(text):
                 self.fillers += 1
@@ -531,6 +581,7 @@ class Hearing:
             woke = careful is not None
         if woke:
             self.voice.append(level)
+            self._woke_by(samples, now)
             self.woke += 1
             self.follow_until = 0.0
             text = careful
@@ -552,6 +603,9 @@ class Hearing:
                 # Far under his voice: the music, the fan, the room. Not a reply, and the
                 # window stays as it was.
                 self.too_quiet += 1
+                return None
+            if not self._theirs(samples, now):
+                # Doesn't sound like him or anyone who said "hey V": the music, the TV.
                 return None
             if careful is not None:
                 heard, rest = wake_split(careful)

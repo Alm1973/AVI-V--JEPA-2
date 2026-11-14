@@ -1975,6 +1975,35 @@ class Arm:
         return bool(settings_mod.load(settings_mod.path()).get("listen", True))
 
     hearing_restarts = 0
+    _voices = None
+
+    def voices(self):
+        """Whose voice is it (hearing/voice_id.py): loaded once, on the hearing thread.
+        (None, why) when the model can't be had: hearing then runs as before."""
+        if self._voices is None:
+            from avi_bot.hearing import voice_id as voice_id_mod
+            got, why = voice_id_mod.load(str(_ROOT), self.store_path(voice_id_mod.PROFILES))
+            self._voices = (got, why)
+            self.note("voice match: " + ("on" if got is not None else f"off ({why})"))
+        return self._voices
+
+    def _faces_in_view(self):
+        loop = self.senses
+        faces = getattr(loop, "faces", None) if loop is not None else None
+        if faces is None:
+            return None, []
+        owner = faces.owner()
+        return (faces_mod.name_of(owner["id"]) if owner else None), faces.in_view(time.time())
+
+    def his_face_in_view(self):
+        """His face (the one seen by far the most) is in view now."""
+        his, names = self._faces_in_view()
+        return his is not None and his in names
+
+    def guest_in_view(self):
+        """Someone other than him is in view now: their words may be meant for V."""
+        his, names = self._faces_in_view()
+        return any(n != his for n in names)
     hearing_errors = 0
     hearing_dropped = 0
 
@@ -2022,9 +2051,11 @@ class Arm:
             return
         self.listener = listener_mod.Listener()
         ear = ear_mod.Ear(self.listener)
+        voices, voices_why = self.voices()
         hearing = self.hearing_now = ear_mod.Hearing(
             spot, careful,
-            debug=lambda: settings_mod.hearing_debug(settings_mod.path()))
+            debug=lambda: settings_mod.hearing_debug(settings_mod.path()),
+            voice_id=voices, his_face=self.his_face_in_view, guest_here=self.guest_in_view)
         channel = int(os.environ.get("AVI_MIC_CHANNEL", "0"))
         frames = queue.Queue(maxsize=250)       # 20 s of slack
         said = queue.Queue(maxsize=8)
@@ -2085,6 +2116,9 @@ class Arm:
                         # misses, as counts only (scripts/mic_report.py)
                         "blank": hearing.blank, "near": hearing.near,
                         "rescued": hearing.rescued,
+                        "voice_id": (voices.status() if voices is not None else f"off: {voices_why}"),
+                        "not_their_voice": hearing.not_their_voice,
+                        "voice_errors": hearing.voice_errors,
                         "checked": hearing.checked, "recovered": hearing.recovered,
                         "too_quiet": hearing.too_quiet, "voice_db": hearing.voice_db(),
                         "fillers": hearing.fillers, "cut": ear.cut,

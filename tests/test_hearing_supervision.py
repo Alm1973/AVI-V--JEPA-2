@@ -32,6 +32,9 @@ def arm_class(*names, **consts):
     cls = type("FakeArm", (), {n: space[n] for n in names})
     cls.hearing_restarts = cls.hearing_errors = cls.hearing_dropped = 0
     cls.hearing_commands = 0
+    # No voice model here: hearing runs as it does without one (hearing/voice_id.py).
+    cls.voices = lambda self: (None, "not in this test")
+    cls.his_face_in_view = cls.guest_in_view = lambda self: False
     return cls
 
 
