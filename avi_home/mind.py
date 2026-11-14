@@ -931,7 +931,9 @@ class Mind:
             out.append("A question of yours just closed (above). Look back on it: if it taught "
                        "you something, keep it (`remember`, `lesson`); if he'd want it, `defer` it "
                        "for a good moment; if it stopped short and is still worth it, `wonder` it "
-                       "again with what's new. Nothing is also fine.")
+                       "again with what's new; if it points to something small worth making, "
+                       "`project` start (question: its id) and tell him what you propose. "
+                       "Nothing is also fine.")
         if any(e["kind"] == "curious" for e in self.pending):
             out.append("You have time, and nothing of your own going. If one of these questions "
                        "is worth it, `wonder` pursue: id starts it as a bounded task; or ask one "

@@ -276,6 +276,7 @@ class InTheMind(tt.Life):
         self.assertIn("question_closed", self.last())
         self.assertIn("prices for three; next: compare", self.last())
         self.assertIn("A question of yours just closed", self.last())
+        self.assertIn("`project` start (question: its id)", self.last())
         self.assertIn("lamp reviews rarely state flicker", m.memory.lessons()[0])
         self.assertIsNone(m.tick())                          # once, not again
 
