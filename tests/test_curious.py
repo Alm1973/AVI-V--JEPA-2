@@ -216,7 +216,7 @@ class Sources(Base):
         qs = {self.c.get(i)["question"]: self.c.get(i) for i in added}
         self.assertIn("Who is person_B?", qs)
         self.assertIn("What does shape_2 mean?", qs)
-        self.assertIn("Is it true that his favourite music: jazz?", qs)
+        self.assertIn("Is my note right? his favourite music: jazz", qs)
         self.assertFalse(any("school" in q for q in qs))
         self.assertTrue(all(c["privacy"] == "personal" for c in qs.values()))
         self.assertEqual(qs["Who is person_B?"]["interrupt"], 0.7)         # it would ask him

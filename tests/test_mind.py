@@ -13,7 +13,7 @@ HOME = Path(__file__).resolve().parents[1] / "avi_home"
 # V's home is its own little world of top-level modules, and one of them is
 # called memory, like assistant/memory.py. Imported in isolation, so neither
 # shadows the other for the rest of the test run.
-_OURS = ("mind", "attention", "curious", "deferred", "digest", "projects", "observed", "runtime", "single", "tasks", "alarms", "plans", "outcomes", "state", "tools", "connectors", "memory", "skills",
+_OURS = ("mind", "attention", "curious", "deferred", "digest", "projects", "permits", "observed", "runtime", "single", "tasks", "alarms", "plans", "outcomes", "state", "tools", "connectors", "memory", "skills",
          "body", "email_tool", "learn", "learn.copy_model", "learn.curiosity", "learn.gestures",
          "learn.helps", "learn.identity", "learn.reflect", "learn.routine")
 _saved = {k: sys.modules.pop(k) for k in _OURS if k in sys.modules}
@@ -24,6 +24,7 @@ try:
     import curious as curious_mod
     import digest as digest_mod
     import projects as projects_mod
+    import permits as permits_mod
     import deferred as deferred_mod
     import email_tool
     import mind as mind_mod
@@ -2226,6 +2227,7 @@ class Email(Base):
         self.vault({"email_address": "avi@gmail.com", "email_app_password": "x"})
         m = self.mind([_calls(("email_send", {"to": "a@b.com", "subject": "s", "body": "b"}))])
         m.tools.mail = email_tool.Mail(email_tool.vault_path(self.dir), smtp=FakeSMTP)
+        self.memory.put("his_email", "a@b.com")      # his own address: it goes (Phase 6.2)
         m.tick()
         self.assertEqual(self.memory.actions()[0]["kind"], "email_send")
         self.assertIn(("emailed", "a@b.com: s"), self.body.fed)

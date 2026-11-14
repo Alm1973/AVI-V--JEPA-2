@@ -96,6 +96,14 @@ MIGRATIONS = {
         "UNIQUE (project, path))",
         "ALTER TABLE tasks ADD COLUMN calls INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE curiosities ADD COLUMN calls_used INTEGER"]),
+    8: ("permission levels: every outside call audited; drafts waiting for his approval", [
+        "CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, ts REAL NOT NULL, "
+        "tool TEXT NOT NULL, level INTEGER NOT NULL, decision TEXT NOT NULL, reason TEXT, "
+        "args_hash TEXT, woke TEXT, approval INTEGER)",
+        "CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts)",
+        "CREATE TABLE IF NOT EXISTS approvals (id INTEGER PRIMARY KEY, made REAL NOT NULL, "
+        "tool TEXT NOT NULL, args TEXT NOT NULL, why TEXT, state TEXT NOT NULL, "
+        "expires REAL NOT NULL, closed REAL, woke TEXT, result TEXT)"]),
 }
 SCHEMA_VERSION = max(MIGRATIONS) + 1
 _ADD_COLUMN = re.compile(r"^ALTER TABLE (\w+) ADD COLUMN (\w+)", re.I)

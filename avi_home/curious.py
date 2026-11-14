@@ -51,6 +51,37 @@ NEEDS_YES = re.compile(
     r"password|credential|token|api key)\w*", re.I)
 # About people: looked into with what V already has, never put into a web search.
 PERSONAL = re.compile(r"\b(he|him|his|shaurya|person|people|someone|face|voice|who is)\b", re.I)
+# People it sees (his rule, 2026-11-14): basic questions about the moment are fine; no
+# identity hunting, no inferring sensitive traits, no profiling. Refused in code.
+ABOUT_PEOPLE = re.compile(r"\b(face|faces|person|people|someone|somebody|stranger|visitor|guest|"
+                          r"who (?:is|was|are|were)|voice|unknown (?:face|person)|they|them|their)\b", re.I)
+SENSITIVE = re.compile(
+    r"\b(health|ill|illness|sick|disease|diagnos\w*|disab\w*|medic\w*|mental|pregnan\w*|"
+    r"religio\w*|faith|church|mosque|temple|ethnic\w*|race|racial|skin colou?r|nationality|"
+    r"immigra\w*|citizenship|visa|sexual\w*|gay|lesbian|orientation|gender identity|politic\w*|"
+    r"vote[sd]?|voting|income|salary|debt|wealth|criminal|arrest\w*|age|how old)\b", re.I)
+HUNTING = re.compile(
+    r"\b(real name|full name|identify|identity|look (?:them|him|her|it) up|search (?:for )?(?:them|him|her)|"
+    r"social media|instagram|facebook|linkedin|profile|where (?:they|he|she) (?:live|lives|work|works)|"
+    r"home address|phone number|track|follow (?:them|him|her)|background check|everything about)\b", re.I)
+PEOPLE_RULE = ("not kept: about someone you see, ask only what helps in the moment (who's at "
+               "the desk, do they need something). No finding out who they are from outside, "
+               "no guessing sensitive things (health, beliefs, origin, money, age), no profile.")
+
+
+def about_people(text):
+    return bool(ABOUT_PEOPLE.search(text or ""))
+
+
+def people_rule(text):
+    """Why a question breaks his rule about people, or None."""
+    if not (about_people(text) or PERSONAL.search(text or "")):
+        return None
+    if SENSITIVE.search(text) or HUNTING.search(text):
+        return PEOPLE_RULE
+    return None
+
+
 ASKS_HIM = re.compile(r"\b(ask (him|shaurya)|he (could|can|would) (tell|say))\b", re.I)
 FIELDS = ("id", "made", "updated", "question", "source", "trigger", "why", "evidence",
           "next_step", "novelty", "usefulness", "gain", "cost_steps", "interrupt", "risk",
@@ -146,6 +177,9 @@ class Curious:
         question = _clean(question, 240)
         if not question:
             return {"error": "what's the question?"}
+        broke = people_rule(f"{question} {next_step or ''}")
+        if broke:
+            return {"added": False, "refused": broke}
         source = source if source in SOURCES else "you"
         use0, gain0 = SOURCES[source]
         use, gain = _unit(usefulness, use0), _unit(gain, gain0)
@@ -451,7 +485,15 @@ def from_gaps(memory, people=None, gestures=None, limit=3):
     unsure = sorted((b for b in memory.beliefs(limit=500) if b["confidence"] < 0.6),
                     key=lambda b: b["confidence"])[:limit]
     for b in unsure:
-        out.append(dict(question=f"Is it true that {b['key'].replace('_', ' ')}: {b['value']}?",
+        key, value = b["key"].replace("_", " "), str(b["value"]).strip().rstrip(".?!")
+        if about_people(f"{key} {value}"):
+            # Someone it saw: one plain question for him, about the moment, not a search.
+            out.append(dict(question=f"Who was it ({key})? I noted: {value[:110]}",
+                            source="memory gap", trigger=f"believed at {b['confidence']:.0%}",
+                            why="you met them and aren't sure", next_step="ask him at a good moment",
+                            usefulness=0.4, steps=1))
+            continue
+        out.append(dict(question=f"Is my note right? {key}: {value[:160]}",
                         source="memory gap", trigger=f"believed at {b['confidence']:.0%}",
                         evidence=str(b.get("evidence") or "")[:120] or None,
                         why="you act on it, and you're not sure", steps=2))

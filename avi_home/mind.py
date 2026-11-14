@@ -195,6 +195,7 @@ class Mind:
         self.observed = observed_mod.Observed(memory, clock=clock)
         self.task_saved = set()           # tasks this thought saved a checkpoint for
         self.wondered = set()             # questions this thought started or closed (Phase 5.7)
+        self.step_task = None             # the task whose step this thought is (Phase 6.2)
         self.status = None                # its runtime state, set each tick
         self.seated_since = None          # his face at the desk, without a break, since
         self.connectors = Connectors(os.path.join(self.home, "connectors"))
@@ -686,6 +687,11 @@ class Mind:
             return "body"
         self.outcomes.expire(here=bool(self.state.get("here")))
         paused = not self.runtime.may("event", self.assess(now))[0]
+        if not paused:
+            # Drafts he approved (Phase 6.2): each runs once, as written; V hears how it went.
+            for done in self.tools.run_approved():
+                self.log(f"ran approved draft {done['id']} ({done['tool']}): {done['result'][:120]}")
+                self.pending.append({"kind": "approved", "ts": now, "detail": done})
         self.notice_his_day(now)
         if not paused:
             self.good_moment(now)
@@ -1264,6 +1270,7 @@ class Mind:
         self.task_saved = set()
         self.wondered = set()
         self.task_touched = set()        # tasks this thought worked on (Phase 6.1)
+        self.step_task = step["detail"]["id"] if step else None
         # A task step is work: it gets every tool at once, not a round through workshop.
         schemas = tools_mod.TALK if hurry else tools_mod.SCHEMAS if step else tools_mod.CORE
         waiting = hurry

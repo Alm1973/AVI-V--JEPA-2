@@ -178,11 +178,28 @@ def main(argv=None):
         home = argv[i + 1]
         del argv[i:i + 2]
     what = argv[0] if argv else "status"
-    if what not in ("status", "pause", "resume"):
-        print("usage: runtime.py [--home <home>] status | pause [why] | resume")
+    if what not in ("status", "pause", "resume", "approvals", "approve", "deny", "audit"):
+        print("usage: runtime.py [--home <home>] status | pause [why] | resume | approvals | "
+              "approve <id> | deny <id> | audit [n]")
         return 2
     from memory import Memory
+    import permits
     memory = Memory(os.path.join(home, "mind.db"))
+    if what in ("approvals", "approve", "deny", "audit"):
+        # Phase 6.2: what V drafted for him, and his answer. An approval runs once.
+        if what == "approvals":
+            out = permits.listing(memory)
+        elif what == "audit":
+            out = permits.recent(memory, int(argv[1]) if len(argv) > 1 else 30)
+        elif len(argv) < 2 or not argv[1].isdigit():
+            print(f"usage: runtime.py {what} <id>   (ids: runtime.py approvals)")
+            memory.close()
+            return 2
+        else:
+            out = permits.decide(memory, int(argv[1]), what == "approve")
+        print(json.dumps(out, indent=1, default=str) if not isinstance(out, str) else out)
+        memory.close()
+        return 0
     rt = Runtime(memory)
     if what == "pause":
         rt.pause(" ".join(argv[1:]))

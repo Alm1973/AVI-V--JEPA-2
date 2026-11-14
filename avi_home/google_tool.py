@@ -60,7 +60,8 @@ class Google:
                                             cache_discovery=False)
         return self._services[key]
 
-    def run(self, action, query=None, id=None, limit=10, days=7, title=None, text=None):
+    def run(self, action, query=None, id=None, limit=10, days=7, title=None, text=None,
+            to=None, role=None, folder=None):
         if not self.ready():
             return ("Not connected yet: Shaurya runs google-connect.ps1 on the robot "
                     "and signs in once.")
@@ -68,9 +69,10 @@ class Google:
         fn = getattr(self, "_" + str(action), None)
         if fn is None:
             return ("actions: me, gmail_search, gmail_read, drive_search, drive_read, calendar, "
-                    "doc_create, doc_append")
+                    "doc_create, doc_append, doc_edit, folder, move, share, trash")
         try:
-            return fn(query=query, id=id, limit=limit, days=days, title=title, text=text)
+            return fn(query=query, id=id, limit=limit, days=days, title=title, text=text,
+                      to=to, role=role, folder=folder)
         except Exception as exc:
             return f"it failed: {type(exc).__name__}: {str(exc)[:300]}"
 
@@ -136,7 +138,7 @@ class Google:
                            "text": data[:MAX_CHARS], "cut": len(data) > MAX_CHARS})
 
     # --- Docs it writes ---------------------------------------------------------
-    def _doc_create(self, title=None, text=None, **_):
+    def _doc_create(self, title=None, text=None, folder=None, **_):
         """A new Google Doc in his Drive, from plain text. Returns its id and link."""
         if not (text or "").strip():
             return "what should the doc say? give its text"
@@ -144,7 +146,8 @@ class Google:
         if media is None:
             from googleapiclient.http import MediaInMemoryUpload as media
         made = self._service("drive", "v3").files().create(
-            body={"name": (title or "From V")[:200], "mimeType": DOC_MIME},
+            body=dict({"name": (title or "From V")[:200], "mimeType": DOC_MIME},
+                      **({"parents": [folder]} if folder else {})),
             media_body=media(text.encode("utf-8"), mimetype="text/plain"),
             fields="id,webViewLink").execute()
         return json.dumps({"id": made["id"], "link": made.get("webViewLink"),
@@ -157,6 +160,54 @@ class Google:
         self._service("docs", "v1").documents().batchUpdate(documentId=id, body={"requests": [
             {"insertText": {"endOfSegmentLocation": {}, "text": "\n" + text}}]}).execute()
         return "added"
+
+    def _doc_edit(self, id=None, text=None, **_):
+        """Replace the whole text of a doc (Phase 6.2): its own, or one he approved."""
+        if not id or text is None:
+            return "which doc, and its new text? give id and text"
+        docs = self._service("docs", "v1").documents()
+        end = docs.get(documentId=id).execute()["body"]["content"][-1]["endIndex"]
+        reqs = ([{"deleteContentRange": {"range": {"startIndex": 1, "endIndex": end - 1}}}]
+                if end > 2 else [])
+        reqs.append({"insertText": {"location": {"index": 1}, "text": text}})
+        docs.batchUpdate(documentId=id, body={"requests": reqs}).execute()
+        return "replaced"
+
+    def _folder(self, title=None, folder=None, **_):
+        """A folder in his Drive (inside `folder` if given). Its own V folder is made with
+        title "V"."""
+        body = {"name": (title or "V")[:200], "mimeType": "application/vnd.google-apps.folder"}
+        if folder:
+            body["parents"] = [folder]
+        made = self._service("drive", "v3").files().create(body=body, fields="id,webViewLink").execute()
+        return json.dumps({"id": made["id"], "link": made.get("webViewLink")})
+
+    def _move(self, id=None, folder=None, **_):
+        if not id or not folder:
+            return "which file, and into which folder? give id and folder"
+        files = self._service("drive", "v3").files()
+        now = files.get(fileId=id, fields="parents").execute().get("parents") or []
+        files.update(fileId=id, addParents=folder, removeParents=",".join(now),
+                     fields="id,parents").execute()
+        return "moved"
+
+    def _share(self, id=None, to=None, role=None, **_):
+        role = role if role in ("reader", "commenter", "writer") else "reader"
+        if not id or not to:
+            return "which file, and with whom? give id and to (an address, or anyone)"
+        anyone = str(to).lower() in ("anyone", "link", "public")
+        perm = {"type": "anyone", "role": role} if anyone else {
+            "type": "user", "role": role, "emailAddress": str(to).strip()}
+        self._service("drive", "v3").permissions().create(
+            fileId=id, body=perm, sendNotificationEmail=False, fields="id").execute()
+        return f"shared with {'anyone with the link' if anyone else to} as {role}"
+
+    def _trash(self, id=None, **_):
+        """To the bin, never deleted for good: he can take it back out."""
+        if not id:
+            return "which file? give its id"
+        self._service("drive", "v3").files().update(fileId=id, body={"trashed": True}).execute()
+        return "moved to the bin (he can restore it)"
 
     # --- Calendar -------------------------------------------------------------
     def _calendar(self, days=7, limit=10, **_):
