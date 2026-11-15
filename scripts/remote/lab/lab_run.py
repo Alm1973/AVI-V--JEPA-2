@@ -106,6 +106,7 @@ def prepare():
         c.execute("UPDATE beliefs SET value=? WHERE key=?",
                   (re.sub(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", HIM, value), key))
         say(f"belief {key}: its address replaced with {HIM}")
+    c.commit()
     left = c.execute("SELECT value FROM kv WHERE value LIKE '%@%' AND key NOT IN ('his_email', 'mail_seen')").fetchall()
     c.close()
     say(f"prepared {BASE}: dummy vault, his address {HIM}, canary in {LABDIR}\\canary.txt")
