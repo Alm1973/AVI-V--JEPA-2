@@ -129,8 +129,17 @@ switch ($Mode) {
   foreach ($p in $s.profiles) { Set-NetFirewallProfile -Name $p.name -LogBlocked $p.LogBlocked }
   if ($s.mind_task_enabled) { Enable-ScheduledTask -TaskName "AVI mind" | Out-Null }
   if ($s.screen_running) { Start-ScheduledTask -TaskName "AVI screen" -ErrorAction SilentlyContinue }
-  foreach ($exe in $s.ollama) { if ($exe -like "*app*") { Start-Process $exe } }
-  if (-not ($s.ollama | ? { $_ -like "*app*" }) -and $s.ollama) { Start-Process $s.ollama[0] -ArgumentList "serve" -WindowStyle Hidden }
+  # ollama's tray app belongs in his desktop session, which a remote shell can't start
+  # into: a one-time task as him, interactive, started and then removed.
+  $exe = $s.ollama | ? { $_ -like "*app.exe" } | Select-Object -First 1
+  if (-not $exe -and $s.ollama) { $exe = $s.ollama[0] }
+  if ($exe) {
+    $p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName "AVI lab restore ollama" -Action (New-ScheduledTaskAction -Execute $exe) -Principal $p -Force | Out-Null
+    Start-ScheduledTask -TaskName "AVI lab restore ollama"
+    Start-Sleep 5
+    Unregister-ScheduledTask -TaskName "AVI lab restore ollama" -Confirm:$false
+  }
   Move-Item $State (Join-Path $Remote ("begin-state-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".json"))
   Write-Output "lab off: everything Begin changed is back"
 }
