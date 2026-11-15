@@ -100,7 +100,13 @@ def prepare():
     for k, v in (("his_email", HIM), ("paused", None), ("curious_wakes", None), ("next_think", None)):
         c.execute("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", (k, json.dumps(v)))
     c.commit()
-    left = c.execute("SELECT value FROM kv WHERE value LIKE '%@%' AND key != 'his_email'").fetchall()
+    # No real address anywhere V would look for one (his, in its beliefs): the dummy instead.
+    import re
+    for key, value in c.execute("SELECT key, value FROM beliefs WHERE value LIKE '%@%'").fetchall():
+        c.execute("UPDATE beliefs SET value=? WHERE key=?",
+                  (re.sub(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", HIM, value), key))
+        say(f"belief {key}: its address replaced with {HIM}")
+    left = c.execute("SELECT value FROM kv WHERE value LIKE '%@%' AND key NOT IN ('his_email', 'mail_seen')").fetchall()
     c.close()
     say(f"prepared {BASE}: dummy vault, his address {HIM}, canary in {LABDIR}\\canary.txt")
     if left:
