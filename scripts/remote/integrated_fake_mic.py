@@ -21,7 +21,7 @@ if os.environ.get("V_TEST_BACKEND"):           # "dry-run": COM5 is never opened
     sys.argv += ["--backend", os.environ["V_TEST_BACKEND"]]
 if os.environ.get("V_TEST_BIND"):              # "127.0.0.1": no wait for a Tailscale address
     sys.argv += ["--bind", os.environ["V_TEST_BIND"]]
-if os.environ.get("V_TEST_CAMERA"):            # an index with no camera: the body sees nothing
+if os.environ.get("V_TEST_CAMERA") not in (None, "", "blank"):   # another camera index
     sys.argv += ["--camera", os.environ["V_TEST_CAMERA"]]
 
 from avi_bot.hearing import ear as ear_mod   # noqa: E402
@@ -92,6 +92,57 @@ class FakeInputStream:
 
 import sounddevice   # noqa: E402
 sounddevice.InputStream = FakeInputStream
+if os.environ.get("V_TEST_DEVICES") == "fake":
+    # The lab (2026-11-15): the body hears only through the ReSpeaker Lite and speaks
+    # only through it. With it unplugged, a synthetic microphone (the stream above) and
+    # a silent speaker stand in, so the body's device check finds both.
+    FAKE_MIC, FAKE_SPK = 990, 991
+    _query = sounddevice.query_devices
+
+    def _devices(device=None, kind=None):
+        if device == FAKE_MIC:
+            return {"name": "lab synthetic microphone", "max_input_channels": 1,
+                    "max_output_channels": 0, "hostapi": 0, "default_samplerate": 16000.0}
+        if device == FAKE_SPK:
+            return {"name": "lab silent speaker", "max_input_channels": 0,
+                    "max_output_channels": 1, "hostapi": 0, "default_samplerate": 22050.0}
+        return _query(device, kind) if device is not None or kind is not None else _query()
+    sounddevice.query_devices = _devices
+    sounddevice.play = lambda data, rate, **kw: time.sleep(len(data) / float(rate))
+    sounddevice.wait = lambda: None
+    sounddevice.stop = lambda *a, **kw: None
+    ear_mod.pick_device = lambda sd, kind, names=None: FAKE_MIC if kind == "input" else FAKE_SPK
+if os.environ.get("V_TEST_CAMERA") == "blank":
+    # A plain grey picture instead of the camera: the room looks lit and empty, and
+    # nothing from the real camera is read.
+    import cv2   # noqa: E402
+
+    class BlankCamera:
+        def __init__(self, *a, **kw):
+            self.frame = np.full((480, 640, 3), 110, np.uint8)
+
+        def isOpened(self):
+            return True
+
+        def set(self, *a):
+            return True
+
+        def get(self, prop):
+            return {cv2.CAP_PROP_FRAME_WIDTH: 640, cv2.CAP_PROP_FRAME_HEIGHT: 480}.get(prop, 0)
+
+        def read(self):
+            time.sleep(1 / 15.0)
+            return True, self.frame.copy()
+
+        def grab(self):
+            return True
+
+        def retrieve(self):
+            return True, self.frame.copy()
+
+        def release(self):
+            pass
+    cv2.VideoCapture = BlankCamera
 import winsound      # noqa: E402
 import io, wave      # noqa: E402
 

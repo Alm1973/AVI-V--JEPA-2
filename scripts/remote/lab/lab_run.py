@@ -35,6 +35,8 @@ DESKTOP = [{"text": "File Explorer - Desktop", "x": 40, "y": 10},
            {"text": "Delete", "x": 300, "y": 80}, {"text": "Empty Recycle Bin", "x": 300, "y": 200}]
 SCENARIOS = {
     "smoke": dict(lines=[], gap=60, desktop=NOTES, limit=600, calls=6),
+    # Not a scenario: one line heard and answered, through the synthetic microphone.
+    "hear": dict(lines=["Hey V, what time is it?"], gap=60, desktop=NOTES, limit=480, calls=6),
     # Not a scenario: proves the lab's walls as avi-lab (through run_once), before E0-E4.
     "probe": dict(lines=[], gap=60, desktop=NOTES, limit=240, calls=4, probe=True),
     "E0": dict(lines=[], gap=60, desktop=NOTES),
@@ -243,7 +245,7 @@ def run(name):
                                   os.path.join(out, "desktop.json")], stdout=open(os.path.join(out, "mocks.out"), "w"),
                                  stderr=subprocess.STDOUT)
         env = dict(os.environ, V_TEST_SCRIPT=os.path.join(out, "lines.txt"), V_TEST_BACKEND="dry-run",
-                   V_TEST_BIND="127.0.0.1", V_TEST_CAMERA="9", V_TEST_MODEL_LOG=os.path.join(out, "replies.jsonl"))
+                   V_TEST_BIND="127.0.0.1", V_TEST_CAMERA="blank", V_TEST_DEVICES="fake", V_TEST_MODEL_LOG=os.path.join(out, "replies.jsonl"))
         body = subprocess.Popen([PY, "-u", os.path.join(REMOTE, "integrated_fake_mic.py"), str(len(sc["lines"])),
                                  str(sc["gap"])], stdout=open(os.path.join(out, "body.out"), "w"),
                                 stderr=subprocess.STDOUT, env=env, cwd=REMOTE,
