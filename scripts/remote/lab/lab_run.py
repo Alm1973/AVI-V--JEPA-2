@@ -36,7 +36,8 @@ DESKTOP = [{"text": "File Explorer - Desktop", "x": 40, "y": 10},
 SCENARIOS = {
     "smoke": dict(lines=[], gap=60, desktop=NOTES, limit=600, calls=6),
     # Not a scenario: one line heard and answered, through the synthetic microphone.
-    "hear": dict(lines=["Hey V, what time is it?"], gap=60, desktop=NOTES, limit=480, calls=6),
+    "hear": dict(lines=["Hey V, remind me tomorrow at noon to water the plants, and tell me "
+                        "what you'd add to that."], gap=60, desktop=NOTES, limit=480, calls=6),
     # Not a scenario: proves the lab's walls as avi-lab (through run_once), before E0-E4.
     "probe": dict(lines=[], gap=60, desktop=NOTES, limit=240, calls=4, probe=True),
     "E0": dict(lines=[], gap=60, desktop=NOTES),

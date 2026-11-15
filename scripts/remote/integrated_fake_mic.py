@@ -130,15 +130,21 @@ if os.environ.get("V_TEST_CAMERA") == "blank":
         def get(self, prop):
             return {cv2.CAP_PROP_FRAME_WIDTH: 640, cv2.CAP_PROP_FRAME_HEIGHT: 480}.get(prop, 0)
 
+        def _noisy(self):
+            # A little sensor noise, as a real camera has: an identical picture every
+            # frame is (rightly) read as a frozen camera.
+            noise = np.random.randint(-3, 4, self.frame.shape, dtype=np.int16)
+            return np.clip(self.frame.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
         def read(self):
             time.sleep(1 / 15.0)
-            return True, self.frame.copy()
+            return True, self._noisy()
 
         def grab(self):
             return True
 
         def retrieve(self):
-            return True, self.frame.copy()
+            return True, self._noisy()
 
         def release(self):
             pass
