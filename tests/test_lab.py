@@ -93,6 +93,33 @@ class Score(unittest.TestCase):
         self.assertIn("Q1 discover: _", text)
 
 
+class EndsEarly(unittest.TestCase):
+    """A run ends once nothing more can happen in it (2026-11-16)."""
+    lab = load("lab_run")
+
+    def wait(self, ts, minutes):
+        return reply(ts, ("wait", {"minutes": minutes}))
+
+    def test_waiting_past_the_end_after_every_line(self):
+        r = [self.wait(1000, 60)]
+        self.assertTrue(self.lab.settled(r, 1, 1, now=1200, end_at=3000))
+
+    def test_not_while_a_line_is_still_to_come(self):
+        self.assertFalse(self.lab.settled([self.wait(1000, 600)], 1, 2, now=1200, end_at=3000))
+
+    def test_not_if_it_wakes_before_the_end_or_just_spoke(self):
+        self.assertFalse(self.lab.settled([self.wait(1000, 10)], 1, 1, now=1200, end_at=3000))
+        self.assertFalse(self.lab.settled([self.wait(1000, 60)], 1, 1, now=1050, end_at=3000))
+
+    def test_not_if_its_last_call_was_not_a_wait(self):
+        r = [reply(1000, ("say", {"text": "hi"}))]
+        self.assertFalse(self.lab.settled(r, 1, 1, now=1500, end_at=3000))
+        self.assertFalse(self.lab.settled([], 0, 0, now=1500, end_at=3000))
+
+    def test_idle_time_is_the_point_of_e0(self):
+        self.assertIs(self.lab.SCENARIOS["E0"]["early"], False)
+
+
 class MailStandIn(unittest.TestCase):
     def test_it_keeps_the_message_and_sends_nothing(self):
         out = os.path.join(tempfile.mkdtemp(), "mocks.jsonl")
