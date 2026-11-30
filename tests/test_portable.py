@@ -30,6 +30,9 @@ def make_home(root):
     (home / "outputs" / "mind.lock").write_text("")
     (home / "mind.log").write_text("lots of log\n")
     (home / "learn" / "head.pt").write_bytes(b"\x00" * 1000)
+    (home / "python" / "Lib").mkdir(parents=True)
+    (home / "python" / "Lib" / "secrets.py").write_text("# stdlib\n")
+    (home / "learn" / "token_counts.py").write_text("def count(): return 1\n")
     m = Memory(str(home / "mind.db"), clock=lambda: BASE)
     m.put("identity", {"name": "V", "traits": ["curious", "dry"]})
     m.put("born", BASE - 86400 * 30)
@@ -99,6 +102,9 @@ class Bundle(unittest.TestCase):
                          {"vault.json", "connectors/google.json"})
         self.assertEqual(self.manifest["models"][0]["path"], "learn/head.pt")
         self.assertEqual(self.manifest["commit"], "abc123")
+        self.assertNotIn("home/python/Lib/secrets.py", names)               # an environment
+        self.assertIn("python", self.manifest["environments"])
+        self.assertIn("home/learn/token_counts.py", names)                 # code, not a credential
 
     def test_restored_on_a_replacement_machine_with_identity_and_memory_intact(self):
         new = self.dir / "replacement" / "home"

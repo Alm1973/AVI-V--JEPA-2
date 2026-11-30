@@ -50,6 +50,10 @@ SECRET_NAMES = ("vault", "token", "secret", "credential", "password", ".key", ".
                 "cookies")
 MODEL_EXT = (".pt", ".pth", ".onnx", ".gguf", ".bin", ".safetensors", ".ckpt", ".npz", ".tflite")
 SKIP_DIRS = ("__pycache__", ".git", "outputs", ".pytest_cache", "logs")
+# A Python install or virtual environment in the home: reinstalled on a new machine, not
+# V. Seen on the MSI (2026-11-30): C:\AVI\home\python made the bundle 560 MB.
+ENV_DIRS = ("python", ".venv", "venv", "env", "site-packages", "node_modules", ".conda")
+CODE_EXT = (".py", ".pyi", ".h", ".c", ".js", ".ts", ".md")
 SKIP_EXT = (".pyc", ".log", ".tmp", ".part", ".lock")
 DB_FILES = ("mind.db", "mind.db-wal", "mind.db-shm")
 # Merging: logs are joined (a row the lease holder lacks is added), beliefs and things
@@ -176,11 +180,14 @@ def _sha(data):
 def _left_out(rel):
     """None if the file goes in the bundle; else why it doesn't."""
     parts, low = rel.split("/"), rel.lower()
+    if parts[0] in ENV_DIRS or any(p in ("site-packages", "node_modules") for p in parts[:-1]):
+        return "environment: reinstalled on a new machine"
     if any(p in SKIP_DIRS for p in parts[:-1]):
         return "cache or log"
     if parts[-1] in DB_FILES:
         return "memory (as a snapshot instead)"
-    if any(s in parts[-1].lower() for s in SECRET_NAMES) or parts[0] == "connectors" and low.endswith(".json"):
+    secret_name = any(s in parts[-1].lower() for s in SECRET_NAMES) and not low.endswith(CODE_EXT)
+    if secret_name or parts[0] == "connectors" and low.endswith(".json"):
         return "credential: connect again on the new machine"
     if low.endswith(MODEL_EXT):
         return "model weights: listed, not copied"
@@ -203,7 +210,7 @@ def make_bundle(home, out, key, dev, commit=None, clock=time.time):
             held = _kv(con, "lease")
         finally:
             con.close()
-        files, left, models = {}, [], []
+        files, left, models, envs = {}, [], [], {}
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tar:
             for path in sorted(home.rglob("*")):
@@ -215,6 +222,8 @@ def make_bundle(home, out, key, dev, commit=None, clock=time.time):
                     if why.startswith("model"):
                         models.append({"path": rel, "bytes": path.stat().st_size,
                                        "sha256": backup_mod._sha256(path)})
+                    elif why.startswith("environment"):
+                        envs[parts0(rel)] = envs.get(parts0(rel), 0) + path.stat().st_size
                     elif not why.startswith(("memory", "cache")):
                         left.append({"path": rel, "why": why})
                     continue
@@ -226,7 +235,8 @@ def make_bundle(home, out, key, dev, commit=None, clock=time.time):
             tar.addfile(_info("home/mind.db", len(data)), io.BytesIO(data))
             manifest = {"format": 1, "made": clock(), "device": dev, "lease": held,
                         "commit": commit, "files": files, "rows": snap["rows"],
-                        "identity": ident, "left_out": left, "models": models}
+                        "identity": ident, "left_out": left, "models": models,
+                        "environments": {k: round(v / 2 ** 20, 1) for k, v in envs.items()}}
             text = json.dumps(manifest, indent=1, default=str).encode()
             tar.addfile(_info("manifest.json", len(text)), io.BytesIO(text))
     blob = seal(buf.getvalue(), key)
@@ -236,6 +246,10 @@ def make_bundle(home, out, key, dev, commit=None, clock=time.time):
     os.replace(part, out)
     manifest["bytes"] = len(blob)
     return manifest
+
+
+def parts0(rel):
+    return rel.split("/")[0]
 
 
 def _info(name, size):
