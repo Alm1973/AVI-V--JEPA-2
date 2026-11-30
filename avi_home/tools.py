@@ -423,29 +423,34 @@ class Tools:
         if fn is None:
             try:
                 if any(t["name"] == name for t in self.body.tools()):
-                    return clip(self.t_robot(name, args), self.outputs)
+                    # A body tool called by its own name goes through the gate too, as
+                    # `robot` (it used to skip the check and the audit).
+                    return self.run("robot", {"name": name, "args": args or {}})
             except Exception:
                 pass
             return f"no tool called {name}"
         args = args or {}
+        gated = name
+        if name == "robot" and str(args.get("name")) in permits.BODY_NETWORK:
+            gated = "robot." + str(args.get("name"))
         try:
-            decision, lv, why = self.gate.check(name, args, personal=self._personal())
+            decision, lv, why = self.gate.check(gated, args, personal=self._personal())
         except Exception as exc:          # fail closed for anything past its own space
-            lv = permits.level(name, args)
+            lv = permits.level(gated, args)
             decision, why = ("refuse", f"the permission check failed: {exc!r}") if lv >= 2 else ("run", "")
         woke = self._woke()
         if decision == "refuse":
-            self._audit(name, lv, "refused", why, args, woke)
+            self._audit(gated, lv, "refused", why, args, woke)
             return f"refused: {why}"
         if decision == "draft":
             i = self.gate.draft(name, args, why, woke)
-            self._audit(name, lv, "drafted", why, args, woke, i)
+            self._audit(gated, lv, "drafted", why, args, woke, i)
             return json.dumps({"waiting_for_his_approval": i, "why": why,
                                "note": "nothing was done yet. He approves it on the robot "
                                        "(runtime.py approve <id>); then it runs once, exactly "
                                        "as written, and you hear how it went. Don't try it "
                                        "another way."})
-        self._audit(name, lv, "ran", why, args, woke)
+        self._audit(gated, lv, "ran", why, args, woke)
         try:
             return clip(fn(**args), self.outputs)
         except TypeError as exc:

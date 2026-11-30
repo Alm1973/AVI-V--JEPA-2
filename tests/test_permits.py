@@ -337,6 +337,25 @@ class Budgets(Base):
         self.assertIn("The next one frees at", out)
         self.assertEqual(self.audit()[-1], ("web_search", 3, "refused"))
 
+    def test_the_bodys_weather_is_a_web_read(self):
+        """2026-11-30 live check: the body's weather reached the network as an L1 call."""
+        self.m.tools.run("robot", {"name": "weather", "args": {"day": "tomorrow"}})
+        self.assertEqual(self.audit()[-1], ("robot.weather", 3, "ran"))
+        self.fill("web_search", "ran", 59)
+        out = self.run_("robot", {"name": "weather", "args": {}})
+        self.assertIn("60 web reads", out)
+        self.assertEqual(self.audit()[-1], ("robot.weather", 3, "refused"))
+
+    def test_a_body_tool_called_by_its_own_name_is_still_gated_and_audited(self):
+        self.m.body.tools = lambda: [{"name": "weather", "description": "w", "parameters": {}},
+                                     {"name": "nudge", "description": "turn", "parameters": {}}]
+        self.m.tools.run("weather", {"day": "today"})
+        self.assertEqual(self.audit()[-1], ("robot.weather", 3, "ran"))
+        self.m.tools.run("nudge", {"direction": "left"})
+        self.assertEqual(self.audit()[-1], ("robot", 1, "ran"))
+        self.assertEqual(self.m.body.tool_calls[-2:], [("weather", {"day": "today"}),
+                                                        ("nudge", {"direction": "left"})])
+
     def test_code_runs_and_drafts(self):
         self.fill("python", "ran", permits_mod.BUDGETS["code runs"][2])
         self.assertIn("40 code runs", self.run_("shell", {"command": "echo hi"}))

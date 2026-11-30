@@ -31,7 +31,7 @@ SCREEN_DAILY = 200
 # Phase 6.4 (2026-11-29): a day's use per kind, counted from the audit over the last 24 h.
 # His proposed numbers (V_HANDOFF.md, 6.4). Over one, the call is refused with when it frees.
 BUDGETS = {
-    "web reads": (("web_search", "web_fetch"), "ran", 60),
+    "web reads": (("web_search", "web_fetch", "robot.weather"), "ran", 60),
     "code runs": (("python", "shell", "run_skill", "start_job"), "ran", 40),
     "drafts": (None, "drafted", 10),            # any tool's draft for his approval
 }
@@ -50,6 +50,10 @@ OWN_SPACE = {"remember", "forget", "lesson", "set_goal", "finish_goal", "plan", 
 RUN_CODE = {"python", "shell", "run_skill", "start_job", "stop_job", "set_alarm", "make_skill",
             "restart_self", "ask_claude"}
 NETWORK = {"web_search", "web_fetch"}
+# The body's starter tools that go online (2026-11-30 live check: "weather" reached
+# open-meteo as an L1 "robot" call, outside the audit's L3 and the day's web budget).
+# Gated and audited as "robot.<name>", a network read.
+BODY_NETWORK = {"weather"}
 OUTSIDE = {"email_send", "screen_act", "connect"}
 GOOGLE_READ = {"me", "gmail_search", "gmail_read", "drive_search", "drive_read", "calendar"}
 CONNECTOR_READ = re.compile(r"^(get|list|search|read|fetch|query|find|describe|show|lookup)", re.I)
@@ -85,7 +89,7 @@ def level(name, args=None):
         return 1
     if name in RUN_CODE:
         return 2
-    if name in NETWORK:
+    if name in NETWORK or name.startswith("robot.") and name[6:] in BODY_NETWORK:
         return 3
     if name == "google":
         return 0 if args.get("action") in GOOGLE_READ else 4
