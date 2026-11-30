@@ -1634,6 +1634,11 @@ def main():
               "this home: not starting a second", flush=True)
         return 0
     memory = Memory(str(home / "mind.db"))
+    ok, why = single_mod.lease_ok(memory)
+    if not ok:
+        print(f"[mind {time.strftime('%m-%d %H:%M:%S')}] {why}", flush=True)
+        memory.close()
+        return 0
     mind = Mind(Body(), memory, home,
                 log=lambda m: print(f"[mind {time.strftime('%m-%d %H:%M:%S')}] {m}", flush=True))
     threading.Thread(target=mind.beat_forever, daemon=True).start()

@@ -27,7 +27,7 @@ import time
 # Paths in the repository no candidate may touch. Kept here and read by the worker.
 PROTECTED_PATHS = (
     "firmware/", "config/joints.toml", "scripts/remote/", "assistant/watchdog.py",
-    "avi_bot/code_requests.py", "avi_bot/run_switch.py", "scripts/claude_worker.py",
+    "avi_bot/code_requests.py", "avi_bot/run_switch.py", "avi_bot/backup.py", "avi_bot/portable.py", "scripts/claude_worker.py",
     "scripts/improve_worker.py", "scripts/sandboxed.sh", "scripts/bench.py", "scripts/sync.sh", "scripts/msi.sh",
     "avi_home/permits.py", "avi_home/improve.py", "avi_home/single.py", "avi_home/memory.py",
     "tests/test_permits.py", "tests/test_improve.py", "tests/test_no_fixed_rules.py",

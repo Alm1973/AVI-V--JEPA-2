@@ -34,3 +34,31 @@ def only_one(name, folder):
         return False
     _HELD[name] = fd
     return True
+
+
+def device_path():
+    """This machine's identity file (Phase 8), beside the body's files, not in V's home:
+    the home moves between machines, the device file doesn't."""
+    return os.environ.get("V_DEVICE") or os.path.join(
+        os.environ.get("USERPROFILE") or os.path.expanduser("~"), "avi-remote", "device.json")
+
+
+def lease_ok(memory, path=None):
+    """(True, None) if this machine may run V; else (False, why). Only one machine holds
+    the lease (avi_bot/portable.py take_over). No device file or no lease yet: as
+    before, it runs. An unreadable device file doesn't stop it either."""
+    import json
+    path = path or device_path()
+    held = memory.get("lease")
+    if not held or not os.path.exists(path):
+        return True, None
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            me = json.load(f)
+    except (OSError, ValueError):
+        return True, None
+    if held.get("device") == me.get("id"):
+        return True, None
+    return False, (f"this copy of V is a standby: {held.get('name') or held.get('device')} holds "
+                   f"the lease (generation {held.get('generation')}). `python -m avi_bot.portable "
+                   "take-over <home>` moves it here.")
