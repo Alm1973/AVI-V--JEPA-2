@@ -5,6 +5,8 @@ version, and keeps or discards it. Promotion, monitoring and rollback live here 
 
     python3 scripts/improve_worker.py --once       # build what's queued, promote what he approved
     python3 scripts/improve_worker.py              # keep watching, every few minutes
+    python3 scripts/improve_worker.py list | show <id> | approve <id> | reject <id> [why]
+    python3 scripts/improve_worker.py --once --deploy   # also deploy and watch what he approved
     python3 scripts/improve_worker.py rollback <id> [why]   # by hand
 
 The lifecycle, and where each step's rule is:
@@ -193,6 +195,26 @@ class RemoteStore:
     def result(self, pid, state, reason, candidate=None, report=None):
         return self._cli("result", pid, json.dumps({"state": state, "reason": reason,
                                                     "candidate": candidate, "report": report}))
+
+
+def msi_health():
+    """{mind_up, body_ok, tracebacks} from the MSI, for watch(). Read-only."""
+    from claude_worker import ps
+    code = ("$m = @(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? { $_.CommandLine "
+            "-like '*C:\\AVI\\home\\mind.py*' }).Count; "
+            "$t = (Select-String -Path 'C:\\AVI\\home\\mind.log' -Pattern 'Traceback' "
+            "-ErrorAction SilentlyContinue | Measure-Object).Count; "
+            "try { $b = (Invoke-RestMethod http://127.0.0.1:8765/health -TimeoutSec 5) -ne $null } "
+            "catch { $b = $false }; "
+            "@{mind_up = ($m -gt 0); body_ok = $b; tracebacks = $t} | ConvertTo-Json -Compress")
+    text = ps(code, timeout=60).strip()
+    return json.loads(text) if text.startswith("{") else {"mind_up": False, "body_ok": False}
+
+
+def msi_deploy():
+    """Copy the code to V whole and restart the mind (claude_worker's checked copy)."""
+    from claude_worker import deploy
+    return deploy(["avi_home/"])
 
 
 def claude_make(tree, proposal):
@@ -392,7 +414,12 @@ class Worker:
 
 
 def main(argv):
-    w = Worker()
+    """--deploy: deploy what he approved and watch it (V's deploys are his to allow)."""
+    live = "--deploy" in argv
+    w = Worker(deploy=msi_deploy if live else None, probe=msi_health if live else None)
+    if argv[:1] in (["approve"], ["reject"], ["list"], ["show"]):
+        print(json.dumps(w.store._cli(*argv), indent=1, default=str))
+        return 0
     if argv[:1] == ["rollback"] and len(argv) >= 2:
         print(w.rollback(w.store._cli("show", argv[1]) or {}, " ".join(argv[2:]) or "by hand"))
         return 0
