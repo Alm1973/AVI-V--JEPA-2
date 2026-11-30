@@ -29,8 +29,9 @@ AFTER_S = 90               # after the question closes: time for the look-back t
 # (Phase 6.1) asked about base-10/base-2 palindromes (19): V left it for the night, and
 # its record now refuses it without new evidence (as designed). Run 3b (2026-11-29) asks
 # a new one, checked here beforehand.
-QUESTION = ("How many whole numbers from 1 to 100,000 are divisible by the sum of their own "
-            "digits? (A live check of your curiosity system.)")
+# No shared "(A live check ...)" suffix any more: it made run 3b's question "the same" as
+# run 2's by word overlap (2026-11-30). Why it's asked is in WHY instead.
+QUESTION = "How many whole numbers from 1 to 100,000 are divisible by the sum of their own digits?"
 EXPECT = "11872"
 WHY = "a live check of Phase 5: the task and project paths, with a result you can trust"
 NEXT = ("pursue it as a task (`wonder` pursue); in a step, make a small project with code "
