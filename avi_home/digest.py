@@ -41,9 +41,11 @@ def collect(memory, since, until):
         made.setdefault(pid, []).append(f"{path} ({kind}" + (f", v{versions}" if versions > 1 else "") + ")")
     told = _q(memory, "SELECT text FROM deferred WHERE state='shared' AND closed_at > ? AND "
                       "closed_at <= ? AND COALESCE(source, '') != 'digest'", (since, until))
+    limits = _q(memory, "SELECT reason, count(*) FROM audit WHERE decision='refused' AND ts > ? AND "
+                        "ts <= ? AND reason LIKE '%the day''s limit%' GROUP BY reason", (since, until))
     still = _q(memory, "SELECT count(*) FROM curiosities WHERE state IN ('open','pursuing')")
     linked = {r[0] for r in _q(memory, "SELECT task FROM curiosities WHERE task IS NOT NULL")}
-    return {"question_tasks": linked, "questions": qs, "tasks": tasks, "projects": projects, "made": made, "told": told,
+    return {"question_tasks": linked, "questions": qs, "tasks": tasks, "projects": projects, "made": made, "told": told, "limits": limits,
             "still_open": still[0][0] if still else 0}
 
 
@@ -71,6 +73,10 @@ def text(got, title):
             lines.append(f"- {name}: {ptitle} ({st}{tested})" + (f": {result}" if result else ""))
             for f in got["made"].get(pid, []):
                 lines.append(f"  - made {f}")
+    if got.get("limits"):
+        # Phase 6.4: what it couldn't do because a day's budget was used up.
+        lines.append("## Limits reached")
+        lines += [f"- {why.split(':')[0]} ({n} call{'s' * (n != 1)} refused)" for why, n in got["limits"]]
     if got["told"]:
         lines.append("## Told him")
         lines += [f"- {t[0][:200]}" for t in got["told"]]

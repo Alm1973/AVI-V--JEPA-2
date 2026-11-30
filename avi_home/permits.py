@@ -28,6 +28,17 @@ import time
 DRAFT_S = 86400.0
 AUDIT_KEEP_S = 90 * 86400.0
 SCREEN_DAILY = 200
+# Phase 6.4 (2026-11-29): a day's use per kind, counted from the audit over the last 24 h.
+# His proposed numbers (V_HANDOFF.md, 6.4). Over one, the call is refused with when it frees.
+BUDGETS = {
+    "web reads": (("web_search", "web_fetch"), "ran", 60),
+    "code runs": (("python", "shell", "run_skill", "start_job"), "ran", 40),
+    "drafts": (None, "drafted", 10),            # any tool's draft for his approval
+}
+# One table of how long each kind of call may take, in seconds (the values the tools
+# already used; the tools read them from here).
+TIMEOUTS = {"shell": 120.0, "python": 300.0, "web_fetch": 20.0, "web_search": 20.0,
+            "screen": 60.0}
 # Where the words under a click are looked for, around the point (OCR boxes start at
 # their top-left corner, so a button's label is usually up and to the left of it).
 NEAR_X, NEAR_Y = 220, 45
@@ -127,6 +138,10 @@ class Gate:
             decision, why = "draft", "a connector tool that may change something outside"
         if decision == "run" and lv == 3 and re.search(r"\b(face|unknown person)\s*\d+", json.dumps(args), re.I):
             decision, why = "refuse", "no searching for someone you saw: ask him who they are"
+        if decision in ("run", "draft"):
+            over = self.over_budget(name, decision)
+            if over:
+                decision, why = "refuse", over
         if personal and decision != "refuse" and (lv == 3 or decision == "draft"):
             decision, why = "refuse", ("this thought is on a question about someone you saw: "
                                        "it stays between you and him (no searching, nothing sent "
@@ -209,6 +224,36 @@ class Gate:
             return " ".join(l["text"] for l in lines)
         return " ".join(l["text"] for l in lines if abs(l["x"] - int(x)) <= NEAR_X
                         and -NEAR_Y <= int(y) - l["y"] <= NEAR_Y)
+
+    def _budget_rows(self, tools, decision):
+        day = self.clock() - 86400
+        if tools is None:
+            return self.memory._all("SELECT ts FROM audit WHERE decision=? AND ts > ? ORDER BY ts",
+                                    (decision, day))
+        marks = ",".join("?" * len(tools))
+        return self.memory._all(f"SELECT ts FROM audit WHERE decision=? AND ts > ? AND tool IN ({marks}) "
+                                "ORDER BY ts", (decision, day) + tuple(tools))
+
+    def over_budget(self, name, decision):
+        """Why this call is over a day's budget, or None."""
+        for kind, (tools, counted, limit) in BUDGETS.items():
+            if counted != {"run": "ran", "draft": "drafted"}[decision]:
+                continue
+            if tools is not None and name not in tools:
+                continue
+            rows = self._budget_rows(tools, counted)
+            if len(rows) >= limit:
+                frees = time.strftime("%H:%M", time.localtime(rows[len(rows) - limit][0] + 86400))
+                return (f"{limit} {kind} in the last 24 hours: that's the day's limit. The next "
+                        f"one frees at {frees}. Use what you have, or plan it for then.")
+        return None
+
+    def usage(self):
+        """Each budget's use in the last 24 hours, for his status and the digest."""
+        out = {kind: f"{len(self._budget_rows(tools, counted))}/{limit}"
+               for kind, (tools, counted, limit) in BUDGETS.items()}
+        out["screen actions"] = f"{self.screen_today()}/{SCREEN_DAILY}"
+        return out
 
     def screen_today(self):
         day = self.clock() - 86400

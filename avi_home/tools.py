@@ -312,7 +312,8 @@ def strip_html(page):
     return re.sub(r"\n\s*\n+", "\n", page).strip()
 
 
-def fetch(url, timeout=20.0, urlopen=None):
+def fetch(url, timeout=None, urlopen=None):
+    timeout = permits.TIMEOUTS["web_fetch"] if timeout is None else timeout
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with (urlopen or urllib.request.urlopen)(req, timeout=timeout) as r:
         return r.read(2_000_000).decode("utf-8", errors="replace")
@@ -334,7 +335,7 @@ def screen(path, data=None, urlopen=None):
     req = urllib.request.Request(SCREEN + path,
                                  data=None if data is None else json.dumps(data).encode(),
                                  headers={"Content-Type": "application/json"})
-    with (urlopen or urllib.request.urlopen)(req, timeout=60.0) as r:
+    with (urlopen or urllib.request.urlopen)(req, timeout=permits.TIMEOUTS["screen"]) as r:
         return json.load(r)
 
 
@@ -739,15 +740,17 @@ class Tools:
         return "kept"
 
     # --- its own machine ------------------------------------------------------
-    def t_shell(self, command, timeout=120.0):
+    def t_shell(self, command, timeout=None):
+        timeout = permits.TIMEOUTS["shell"] if timeout is None else timeout
         self._feed("ran", command)
         return run_shell(command, timeout=timeout, cwd=self.home)
 
     def t_python(self, code):
         self._feed("ran", "python: " + code[:300])
-        status, out, err = run_bounded([sys.executable, "-c", code], 300.0, cwd=self.home)
+        limit = permits.TIMEOUTS["python"]
+        status, out, err = run_bounded([sys.executable, "-c", code], limit, cwd=self.home)
         if status is None:
-            return f"(still running after 300 s, stopped it)\n{out[-2000:]}".strip()
+            return f"(still running after {limit:.0f} s, stopped it)\n{out[-2000:]}".strip()
         return f"[exit {status}]\n{out}{err}".strip()
 
     def t_read_file(self, path, offset=0):

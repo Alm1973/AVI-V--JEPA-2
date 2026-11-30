@@ -13,7 +13,7 @@ from unittest import mock
 
 import tests.test_tasks as tt
 from tests.test_google_tool import Fake, G
-from tests.test_mind import HOME, _calls, curious_mod, np, permits_mod, runtime_mod, tools_mod
+from tests.test_mind import HOME, _calls, digest_mod as mind_digest, curious_mod, np, permits_mod, runtime_mod, tools_mod
 
 HIM = "him@example.com"
 WAIT = ("wait", {"minutes": 600})
@@ -318,6 +318,60 @@ class Audit(Base):
         self.assertIn('"to": "a@example.org"', text)
         self.assertIn(f"draft {i} approved", text)
         self.assertIn('"decision": "drafted"', text)
+
+
+class Budgets(Base):
+    """Phase 6.4 (2026-11-29): a day's budget per kind, from the audit; then refused with
+    when it frees, and counted in his status and the digest."""
+    def fill(self, tool, decision, n):
+        for _ in range(n):
+            self.m.tools.gate.audit(tool, 3, decision)
+
+    def test_web_reads_stop_at_sixty_and_say_when_they_free(self):
+        self.fill("web_fetch", "ran", 30)
+        self.fill("web_search", "ran", 29)
+        with mock.patch.object(tools_mod, "search", lambda q: "results"):
+            self.assertEqual(self.run_("web_search", {"query": "lamps"}), "results")   # the 60th
+            out = self.run_("web_search", {"query": "lamps"})
+        self.assertIn("60 web reads in the last 24 hours", out)
+        self.assertIn("The next one frees at", out)
+        self.assertEqual(self.audit()[-1], ("web_search", 3, "refused"))
+
+    def test_code_runs_and_drafts(self):
+        self.fill("python", "ran", permits_mod.BUDGETS["code runs"][2])
+        self.assertIn("40 code runs", self.run_("shell", {"command": "echo hi"}))
+        self.fill("email_send", "drafted", 10)
+        out = self.run_("email_send", {"to": "a@example.org", "subject": "s", "body": "b"})
+        self.assertIn("10 drafts in the last 24 hours", out)
+        self.assertEqual(self.m.memory._all("SELECT count(*) FROM approvals")[0][0], 0)
+
+    def test_a_day_later_it_frees(self):
+        self.fill("python", "ran", 40)
+        self.now[0] += 86401
+        self.assertIsNone(self.m.tools.gate.over_budget("python", "run"))
+
+    def test_other_kinds_are_not_counted_against_each_other(self):
+        self.fill("web_fetch", "ran", 60)
+        self.assertIsNone(self.m.tools.gate.over_budget("python", "run"))
+        self.assertIsNone(self.m.tools.gate.over_budget("email_send", "draft"))
+
+    def test_his_status_and_the_digest_show_it(self):
+        self.fill("web_fetch", "ran", 60)
+        self.run_("web_fetch", {"url": "https://example.org"})
+        use = self.m.tools.gate.usage()
+        self.assertEqual((use["web reads"], use["code runs"], use["drafts"]), ("60/60", "0/40", "0/10"))
+        self.assertEqual(runtime_mod.report(self.m.memory, lambda: self.now[0])["today"]["web reads"], "60/60")
+        got = mind_digest.collect(self.m.memory, self.now[0] - 3600, self.now[0] + 1)
+        text, _ = mind_digest.text(got, "Digest")
+        self.assertIn("## Limits reached", text)
+        self.assertIn("60 web reads in the last 24 hours (1 call refused)", text)
+
+    def test_one_timeout_table(self):
+        self.assertEqual(permits_mod.TIMEOUTS["python"], 300.0)
+        seen = {}
+        with mock.patch.object(tools_mod, "run_shell", lambda c, timeout, cwd: seen.setdefault("t", timeout)):
+            self.run_("shell", {"command": "echo hi"})
+        self.assertEqual(seen["t"], permits_mod.TIMEOUTS["shell"])
 
 
 if __name__ == "__main__":

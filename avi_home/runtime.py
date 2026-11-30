@@ -160,6 +160,11 @@ def report(memory, clock=time.time):
     out = {"runtime": memory.get("runtime"), "paused": memory.get("paused"),
            "focus": memory.get("focus"), "changes": (memory.get("runtime_log") or [])[-5:],
            "next_think_in_min": round(((memory.get("next_think") or now) - now) / 60.0, 1)}
+    try:                                        # Phase 6.4: the day's use of each budget
+        import permits
+        out["today"] = permits.Gate(memory, ".", clock).usage()
+    except Exception:                           # a memory from before the audit table
+        out["today"] = None
     for table in ("tasks", "deferred"):
         try:
             where = "state IN ('active','paused')" if table == "tasks" else "state='waiting'"
