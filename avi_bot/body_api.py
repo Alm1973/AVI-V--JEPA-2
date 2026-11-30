@@ -320,6 +320,9 @@ class API:
         self.feed = feed or Feed()
         self.goal = goal
         self.outage = outage or Outage()
+        # Bypass B7 (2026-11-30): only the Mac's worker (his account, over ssh) claims his
+        # code requests and reports on them. Set by the body: client -> is it V's account?
+        self.is_mind = None
 
     # --- GET -----------------------------------------------------------
     def get(self, path, query):
@@ -428,6 +431,17 @@ class API:
             return {"seq": ev["seq"]}
         return None
 
+    WORKER_ONLY = ("/code_claim", "/code_result")
+
+    def refuses(self, path, client):
+        """True if V's own account calls what only his worker may. A failed check refuses."""
+        if urlparse(path).path not in self.WORKER_ONLY or self.is_mind is None:
+            return False
+        try:
+            return bool(self.is_mind(client))
+        except Exception:
+            return True
+
     def serve(self, host="127.0.0.1", port=PORT):
         api = self
 
@@ -465,6 +479,8 @@ class API:
                     body = json.loads(self.rfile.read(n) or b"{}") if n else {}
                 except ValueError:
                     return self._send({"error": "bad json"}, 400)
+                if api.refuses(self.path, self.client_address):
+                    return self._send({"error": "not for V's own account"}, 403)
                 self._run(lambda: api.post(self.path, body))
 
         srv = QuietServer((host, port), Handler)

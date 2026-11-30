@@ -1741,6 +1741,7 @@ class Arm:
             "working": self.set_working,
         }, bus=self.bus, mind=self.mind, feed=self.feed)
         self.body_api = api
+        api.is_mind = self.from_mind
         api.serve()
         self.note(f"body API: 127.0.0.1:{body_api_mod.PORT}")
         return api

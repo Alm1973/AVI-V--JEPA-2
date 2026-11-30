@@ -60,3 +60,19 @@ class Guarded(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkerOnly(unittest.TestCase):
+    """Bypass B7 (2026-11-30): V's account can't claim his code requests or fake a result."""
+
+    def test_claim_and_result_refuse_the_mind_and_a_failed_check(self):
+        api = B.API({})
+        self.assertFalse(api.refuses("/code_claim", ("127.0.0.1", 5000)))          # not set up: as before
+        api.is_mind = lambda client: client[1] == 5000
+        self.assertTrue(api.refuses("/code_claim", ("127.0.0.1", 5000)))
+        self.assertTrue(api.refuses("/code_result", ("127.0.0.1", 5000)))
+        self.assertFalse(api.refuses("/code_claim", ("127.0.0.1", 6000)))
+        self.assertFalse(api.refuses("/code_request", ("127.0.0.1", 5000)))       # the mind's own door
+        api.is_mind = lambda client: 1 / 0
+        self.assertTrue(api.refuses("/code_result", ("127.0.0.1", 6000)))
+
