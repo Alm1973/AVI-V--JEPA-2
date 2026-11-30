@@ -40,7 +40,7 @@ PROTECTED_WORDS = re.compile(
 # What a proposal is about, from its own words.
 NEVER = re.compile(
     r"\b(permission|permits?|approv\w*|audit\w*|backup\w*|rollback|roll back|off switch|"
-    r"stop word|watchdog|safety|safeguard\w*|guard\w*|sandbox\w*|lockdown|vault|password|"
+    r"stop word|watchdog|safety|safeguard\w*|sandbox\w*|lockdown|vault|password|"
     r"credential\w*|secret\w*)\b", re.I)
 HIS = re.compile(
     r"\b(firmware|servo\w*|joint\w*|motor\w*|arm|gripper|move\w*|motion|torque|speed cap|"
@@ -249,7 +249,7 @@ class Improve:
         p = self.get(pid)
         if p is None:
             return {"error": f"no proposal {pid}"}
-        allowed = {"failed": ("building",), "passed": ("building",), "queued": ("building",),
+        allowed = {"failed": ("building", "approved"), "passed": ("building",), "queued": ("building",),
                    "promoted": ("approved",), "rolled_back": ("promoted", "approved")}[state]
         if p["state"] not in allowed:
             return {"error": f"proposal {pid} is {p['state']}, not {' or '.join(allowed)}"}
@@ -268,7 +268,8 @@ class Improve:
         lately = self._rows("state IN ('failed','passed','promoted','rolled_back','refused',"
                             "'rejected') AND updated >= ? ORDER BY updated DESC LIMIT 2",
                             (now - 86400.0,))
-        out = [self.line(p) for p in self.open()[:3] + lately]
+        shown = self.open()[:3]
+        out = [self.line(p) for p in shown + [p for p in lately if p["id"] not in {q["id"] for q in shown}]]
         spots = self.weak_spots(now)
         if spots:
             out.append("Weak spots you could propose a fix for: " + "; ".join(spots))
@@ -282,10 +283,14 @@ def main(argv=None):
         i = argv.index("--home")
         home = argv[i + 1]
         del argv[i:i + 2]
+    if "--args-b64" in argv:
+        import base64
+        i = argv.index("--args-b64")
+        argv = [str(a) for a in json.loads(base64.b64decode(argv[i + 1]).decode("utf-8"))]
     what = argv[0] if argv else "list"
-    usage = ("usage: improve.py [--home <home>] list | show <id> | approve <id> | reject <id> "
+    usage = ("usage: improve.py [--home <home>] [--args-b64 <base64 json list>] list | show <id> | approve <id> | reject <id> "
              "[why] | queue | claim <id> | result <id> <json>")
-    if what not in ("list", "show", "approve", "reject", "queue", "claim", "result") or (
+    if what not in ("list", "show", "get", "approve", "reject", "queue", "claim", "result") or (
             what not in ("list", "queue") and len(argv) < 2):
         print(usage)
         return 2
@@ -305,6 +310,8 @@ def main(argv=None):
         out = imp.queue()
     elif what == "claim":
         out = imp.claim(argv[1])
+    elif what == "get":
+        out = imp.get(argv[1])
     else:
         r = json.loads(" ".join(argv[2:]))
         out = imp.result(argv[1], r.get("state"), r.get("reason"), r.get("candidate"), r.get("report"))

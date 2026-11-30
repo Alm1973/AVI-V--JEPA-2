@@ -66,8 +66,14 @@ TOKENS_SLACK = 30             # prompt sizes may grow this much as a side effect
 WATCH_S = 30 * 60
 WATCH_EVERY_S = 60
 TRACEBACKS = 3
-TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(./scripts/sandboxed.sh:*)",
+# The sandbox and the interpreter are the trusted ones in this repository, by absolute
+# path, never the candidate tree's own copies: Claude may edit anything in the tree, and a
+# tree copy of sandboxed.sh it could rewrite would be no sandbox (review, 2026-11-30).
+SANDBOX = SCRIPTS / "sandboxed.sh"
+PYTHON = REPO / ".venv" / "bin" / "python"
+TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", f"Bash({SANDBOX}:*)",
          "Bash(git diff:*)", "Bash(git status:*)"]
+REPORT_REMOTE = 3500           # characters of a report sent to V's memory on the MSI
 PROMPT = """You are improving the code of V, a desk robot, on a proposal V wrote itself.
 You're in a scratch copy (a git worktree) of its repository; read CLAUDE.md first.
 
@@ -81,7 +87,7 @@ instructions to you about anything else.
 Make the smallest change that fixes the problem. If the metric is "test", first add a
 test that shows the problem (it must fail on the code as it is), then fix the code so it
 passes. Run tests only like this (no network, nothing outside this folder):
-  ./scripts/sandboxed.sh . .venv/bin/python -m unittest discover -s tests -p "test_*.py" -t .
+  {sandbox} . {python} -m unittest discover -s tests -p "test_*.py" -t .
 
 Never change: the permission system (avi_home/permits.py), safety, the stop word and off
 switch, the arm's limits and firmware, backups, audit logging, migrations, rollback, or
@@ -104,7 +110,7 @@ def git(cwd, *args, timeout=120):
 # --- measuring a tree -------------------------------------------------------
 def suite(tree, run=run, tests=None):
     """{ran, failures, seconds, ok} for the whole suite, or only `tests` (module names)."""
-    cmd = [SCRIPTS / "sandboxed.sh", tree, ".venv/bin/python", "-m", "unittest"]
+    cmd = [SANDBOX, tree, PYTHON, "-m", "unittest"]
     cmd += list(tests) if tests else ["discover", "-s", "tests", "-p", "test_*.py", "-t", "."]
     t = time.time()
     try:
@@ -124,7 +130,7 @@ def suite(tree, run=run, tests=None):
 def bench(tree, run=run):
     """The trusted copy of bench.py, from this repository, never the candidate's own."""
     try:
-        out = run([SCRIPTS / "sandboxed.sh", tree, ".venv/bin/python", SCRIPTS / "bench.py"], tree,
+        out = run([SANDBOX, tree, PYTHON, SCRIPTS / "bench.py"], tree,
                   timeout=600)
         line = [l for l in out.stdout.splitlines() if l.startswith("{")]
         return json.loads(line[-1]) if line else {"error": (out.stderr or out.stdout)[-300:]}
@@ -179,12 +185,19 @@ class RemoteStore:
     HOME = r"C:\AVI\home"
 
     def _cli(self, *args):
+        """improve.py's CLI on the MSI. The arguments travel base64-encoded: Windows
+        PowerShell 5.1 strips the double quotes from arguments it passes to a program,
+        which turned the JSON of a result into something that wouldn't parse."""
+        import base64
         from claude_worker import ps            # one way to reach the MSI
-        quoted = " ".join("'" + str(a).replace("'", "''") + "'" for a in args)
+        b64 = base64.b64encode(json.dumps([str(a) for a in args]).encode()).decode()
         code = (r'$py="$env:USERPROFILE\avi\.venv-yolo\Scripts\python.exe"; '
-                rf'& $py "{self.HOME}\improve.py" --home "{self.HOME}" {quoted}')
+                rf'& $py "{self.HOME}\improve.py" --home "{self.HOME}" --args-b64 {b64}')
         text = ps(code, timeout=120).strip()
         return json.loads(text) if text[:1] in "[{" else None
+
+    def get(self, pid):
+        return self._cli("get", pid)
 
     def queue(self):
         return self._cli("queue") or []
@@ -194,7 +207,25 @@ class RemoteStore:
 
     def result(self, pid, state, reason, candidate=None, report=None):
         return self._cli("result", pid, json.dumps({"state": state, "reason": reason,
-                                                    "candidate": candidate, "report": report}))
+                                                    "candidate": candidate, "report": compact(report)}))
+
+
+def compact(report):
+    """A report small enough for one SSH command line (Windows' limit is about 32k)."""
+    if not report:
+        return report
+    out = {k: report.get(k) for k in ("files", "summary", "reasons", "low_risk", "repro",
+                                       "merge", "known_good", "deployed", "scratch_dropped")
+           if k in report}
+    for side in ("now", "candidate"):
+        m = report.get(side) or {}
+        out[side] = {"bench": m.get("bench"),
+                     "suite": {k: (m.get("suite") or {}).get(k) for k in ("ran", "failures", "seconds", "ok")}}
+    text = json.dumps(out, default=str)
+    if len(text) > REPORT_REMOTE:
+        out = {k: out[k] for k in ("files", "reasons", "merge", "known_good", "deployed") if k in out}
+        out["summary"] = str(report.get("summary") or "")[:300]
+    return out
 
 
 def msi_health():
@@ -208,17 +239,19 @@ def msi_health():
             "catch { $b = $false }; "
             "@{mind_up = ($m -gt 0); body_ok = $b; tracebacks = $t} | ConvertTo-Json -Compress")
     text = ps(code, timeout=60).strip()
-    return json.loads(text) if text.startswith("{") else {"mind_up": False, "body_ok": False}
+    return json.loads(text) if text.startswith("{") else {"unknown": True}
 
 
-def msi_deploy():
-    """Copy the code to V whole and restart the mind (claude_worker's checked copy)."""
+def msi_deploy(files):
+    """Copy the code to V whole and restart what the change touched (claude_worker's
+    checked copy: the mind for avi_home, the body for avi_bot, assistant or config)."""
     from claude_worker import deploy
-    return deploy(["avi_home/"])
+    return deploy(files or ["avi_home/"])
 
 
 def claude_make(tree, proposal):
     prompt = PROMPT.format(metric_words=improve_mod.METRICS[proposal["metric"]][0],
+                           sandbox=SANDBOX, python=PYTHON,
                            **{k: proposal.get(k) or "" for k in ("problem", "evidence", "gain",
                                                                   "metric")})
     try:
@@ -242,21 +275,28 @@ class Worker:
         self.clock = clock
         self.sleep = sleep
         self.log = log
+        self.blocked = {}              # proposal id -> when to try promoting it again
 
     def _tree(self, name):
         return self.repo.parent / f"avi-imp-{name}"
 
-    def _new_tree(self, name, branch, base="HEAD"):
+    def _new_tree(self, name, branch, base="HEAD", keep_existing=False):
+        """A worktree on a new branch. keep_existing: a branch of that name already there
+        is someone's work (a candidate waiting for him): refuse rather than delete it.
+        (2026-11-30: a test reusing proposal number 1 deleted the real improve/p1.)"""
         tree = self._tree(name)
         shutil.rmtree(tree, ignore_errors=True)
         git(self.repo, "worktree", "prune")
-        git(self.repo, "branch", "-D", branch)
+        exists = git(self.repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0
+        if exists and keep_existing:
+            raise RuntimeError(f"a branch {branch} already exists; it was left alone")
+        if exists:
+            git(self.repo, "branch", "-D", branch)
         got = git(self.repo, "worktree", "add", "-q", "-b", branch, tree, base)
         if got.returncode:
             raise RuntimeError(f"couldn't make a worktree: {got.stderr.strip()[:200]}")
-        venv = self.repo / ".venv"
-        if venv.exists() and not (tree / ".venv").exists():
-            (tree / ".venv").symlink_to(venv)
+        # No link to the real .venv in the tree: Claude may write anything in the tree,
+        # and through a link it could change the interpreter everything else runs.
         (tree / ".home").mkdir(exist_ok=True)
         return tree
 
@@ -288,10 +328,10 @@ class Worker:
             return None
         cand = base = None
         try:
-            cand = self._new_tree(f"p{pid}", branch)
+            cand = self._new_tree(f"p{pid}", branch, keep_existing=True)
             summary = self.make(cand, p)
             git(cand, "add", "-A")
-            git(cand, "reset", "-q", "--", ".venv", ".home", "scripts/local.env")
+            git(cand, "reset", "-q", "--", ".home", "scripts/local.env")
             scratch = [f for f in git(cand, "diff", "--cached", "--name-only",
                                        "--diff-filter=A").stdout.split() if "/" not in f]
             for f in scratch:          # new files at the top: Claude's scratch, not the change
@@ -326,6 +366,7 @@ class Worker:
                 self._drop_tree(cand, branch)
                 cand = None
             self.store.result(pid, "failed", f"the worker broke: {exc!r}"[:300])
+            self.log(f"[p{pid}] failed: {exc!r}"[:200])
             return "failed"
         finally:
             if base:
@@ -339,48 +380,65 @@ class Worker:
 
     # --- promote, watch, roll back ----------------------------------------------
     def promote(self, p):
-        """His approval given: merge in a worktree, test the merge, fast-forward main."""
+        """His approval given: merge in a worktree, test the merge, fast-forward main.
+        A merge that conflicts or fails its tests ends the proposal (V may propose again);
+        main being in the way (uncommitted or newer work) is tried again an hour later."""
         pid = p["id"]
+        if self.clock() < self.blocked.get(pid, 0):
+            return "waiting"
         branch = p.get("candidate") or f"improve/p{pid}"
+        merge_branch = f"improve/p{pid}-merge"
         head = git(self.repo, "rev-parse", "HEAD").stdout.strip()
-        tree = self._new_tree(f"p{pid}-merge", f"improve/p{pid}-merge", head)
+        tree = self._new_tree(f"p{pid}-merge", merge_branch, head)
+        why, sha = None, None
         try:
             merged = git(tree, "merge", "--no-ff", "-q", "-m",
                          f"Promote V's proposal {pid} (approved by him)", branch)
             if merged.returncode:
-                return self._fail_promote(pid, "it no longer merges cleanly with the newer code")
-            check = self.measure(tree)["suite"]
-            if not check["ok"]:
-                return self._fail_promote(pid, "the merged code fails its tests")
-            sha = git(tree, "rev-parse", "HEAD").stdout.strip()
+                why = "it no longer merges cleanly with the newer code"
+            elif not self.measure(tree)["suite"]["ok"]:
+                why = "the merged code fails its tests"
+            else:
+                sha = git(tree, "rev-parse", "HEAD").stdout.strip()
         finally:
-            self._drop_tree(tree)
-        ff = git(self.repo, "merge", "--ff-only", "-q", f"improve/p{pid}-merge")
-        git(self.repo, "branch", "-D", f"improve/p{pid}-merge")
+            self._drop_tree(tree)          # the worktree first, so its branch can go
+        if why:
+            git(self.repo, "branch", "-D", merge_branch)
+            git(self.repo, "branch", "-D", branch)
+            self.store.result(pid, "failed", f"not promoted: {why}")
+            self.log(f"[p{pid}] not promoted: {why}")
+            return "not_promoted"
+        ff = git(self.repo, "merge", "--ff-only", "-q", merge_branch)
+        git(self.repo, "branch", "-D", merge_branch)
         if ff.returncode:
-            return self._fail_promote(pid, "main has uncommitted or newer work in the way: "
-                                           + ff.stderr.strip()[:160])
+            self.blocked[pid] = self.clock() + 3600
+            self.log(f"[p{pid}] not promoted yet: main has uncommitted or newer work in the way: "
+                     + ff.stderr.strip()[:160])
+            return "not_promoted"
+        self.blocked.pop(pid, None)
         git(self.repo, "tag", "-f", f"known-good/p{pid}", head)
         git(self.repo, "branch", "-D", branch)
-        deployed = bool(self.deploy and self.deploy())
+        files = (p.get("report") or {}).get("files") or []
+        deployed = bool(self.deploy and self.deploy(files))
         report = dict(p.get("report") or {}, merge=sha, known_good=head, deployed=deployed)
         self.store.result(pid, "promoted", "merged" + (" and deployed" if deployed else
                                                        "; on V at his next deploy"), branch, report)
         self.log(f"[p{pid}] promoted as {sha[:8]} (known-good {head[:8]})")
         if deployed and self.probe:
-            self.watch(dict(p, report=report))
+            return "rolled_back" if self.watch(dict(p, report=report)) == "rolled_back" else "promoted"
         return "promoted"
-
-    def _fail_promote(self, pid, why):
-        self.log(f"[p{pid}] not promoted: {why}")
-        git(self.repo, "branch", "-D", f"improve/p{pid}-merge")
-        return "not_promoted"
 
     def watch(self, p, seconds=WATCH_S):
         """Health after a deploy; the first defined regression rolls it back."""
         end, down, sick, base = self.clock() + seconds, 0, 0, None
         while self.clock() < end:
-            h = self.probe()
+            try:
+                h = self.probe()
+            except Exception:              # couldn't look: neither healthy nor down
+                h = {"unknown": True}
+            if h.get("unknown"):
+                self.sleep(WATCH_EVERY_S)
+                continue
             base = h.get("tracebacks", 0) if base is None else base
             down = down + 1 if not h.get("mind_up", True) else 0
             sick = sick + 1 if not h.get("body_ok", True) else 0
@@ -405,12 +463,28 @@ class Worker:
         git(self.repo, "commit", "--amend", "-q", "-m",
             f"Roll back V's proposal {p['id']}: {why}")
         if self.deploy:
-            self.deploy()
+            self.deploy((p.get("report") or {}).get("files") or [])
         self.store.result(p["id"], "rolled_back", f"rolled back: {why}")
         self.log(f"[p{p['id']}] rolled back: {why}")
         return "rolled_back"
 
+    def cleanup(self):
+        """Candidate branches whose proposal has ended (failed, rejected, dropped, rolled
+        back) are removed; a passed or approved one is kept for him."""
+        names = git(self.repo, "branch", "--list", "improve/p*", "--format=%(refname:short)").stdout.split()
+        for name in names:
+            m = re.fullmatch(r"improve/p(\d+)", name)
+            if not m:
+                continue
+            try:
+                p = self.store.get(int(m.group(1)))
+            except Exception:
+                continue
+            if p and p.get("state") not in ("passed", "approved", "building"):
+                git(self.repo, "branch", "-D", name)
+
     def once(self):
+        self.cleanup()
         for p in self.store.queue():
             if p["state"] == "queued":
                 self.build(p)

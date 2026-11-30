@@ -29,11 +29,11 @@ def prompt_tokens():
         case.setUp()
         try:
             msgs, tools = case.thought([test_mind._calls(("wait", {"minutes": 5}))], spoken)
-            out[name] = case.size(msgs, tools)
+            # Measured here, the size guard's way, not by the candidate's own helper.
+            out[name] = (sum(len(m["content"]) for m in msgs[:2]) + len(json.dumps(tools))) // 4
         finally:
+            case.tearDown()
             case.doCleanups()
-            if hasattr(case, "tearDown"):
-                case.tearDown()
     return out
 
 

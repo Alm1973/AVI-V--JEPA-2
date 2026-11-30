@@ -278,16 +278,86 @@ class Pipeline(unittest.TestCase):
                        {"mind_up": False, "tracebacks": 2}])
         deploys, now = [], [0.0]
         w = self.worker(lambda t: (t / "avi_home" / "recall.py").write_text("def top(rows):\n    return sorted(rows)\n"),
-                        deploy=lambda: deploys.append(1) or True, probe=lambda: next(health),
+                        deploy=lambda files: deploys.append(files) or True, probe=lambda: next(health),
                         clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
         w.build(self.imp.get(pid))
         self.imp.approve(pid)
-        self.assertEqual(w.promote(self.imp.get(pid)), "promoted")
+        self.assertEqual(w.promote(self.imp.get(pid)), "rolled_back")
         p = self.imp.get(pid)
         self.assertEqual(p["state"], "rolled_back")
+        self.assertEqual(deploys[0], ["avi_home/recall.py"])      # what changed is what restarts
         self.assertIn("mind went down twice", p["reason"])
         self.assertEqual(len(deploys), 2)                       # the change, then the rollback
         self.assertEqual(self.files(), "def top(rows):\n    return rows\n")
+
+    def test_a_merge_that_fails_its_tests_ends_it_instead_of_retrying(self):
+        pid = propose(self.imp, "the top rows come back unsorted", "reply_tokens")["id"]
+        w = self.worker(lambda t: (t / "avi_home" / "recall.py").write_text("def top(rows):\n    return sorted(rows)\n"))
+        w.build(self.imp.get(pid))
+        self.imp.approve(pid)
+        w.measure = lambda tree: m(fails=1)              # the merged code breaks
+        self.assertEqual(w.promote(self.imp.get(pid)), "not_promoted")
+        self.assertEqual(self.imp.get(pid)["state"], "failed")
+        self.assertEqual(self.imp.queue(), [])            # not tried again every few minutes
+        self.assertEqual(self.leftovers(), ([], ""))
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), self.start)
+
+    def test_main_in_the_way_waits_an_hour_before_trying_again(self):
+        pid = propose(self.imp, "the top rows come back unsorted", "reply_tokens")["id"]
+        now = [1000.0]
+        w = self.worker(lambda t: (t / "avi_home" / "recall.py").write_text("def top(rows):\n    return sorted(rows)\n"),
+                        clock=lambda: now[0])
+        w.build(self.imp.get(pid))
+        self.imp.approve(pid)
+        (self.repo / "avi_home" / "recall.py").write_text("his unsaved edit\n")
+        self.assertEqual(w.promote(self.imp.get(pid)), "not_promoted")
+        self.assertEqual(w.promote(self.imp.get(pid)), "waiting")
+        now[0] += 3601
+        (self.repo / "avi_home" / "recall.py").write_text("def top(rows):\n    return rows\n")
+        self.assertEqual(w.promote(self.imp.get(pid)), "promoted")
+
+    def test_ended_proposals_lose_their_branches(self):
+        pid = propose(self.imp, "the top rows come back unsorted", "reply_tokens")["id"]
+        w = self.worker(lambda t: (t / "avi_home" / "recall.py").write_text("def top(rows):\n    return sorted(rows)\n"))
+        w.build(self.imp.get(pid))
+        self.assertIn(f"improve/p{pid}", self.leftovers()[1])
+        w.cleanup()
+        self.assertIn(f"improve/p{pid}", self.leftovers()[1])       # passed: kept for him
+        self.imp.reject(pid, "not now")
+        w.cleanup()
+        self.assertEqual(self.leftovers()[1], "")
+
+    def test_a_health_check_that_cant_look_is_not_a_regression(self):
+        now = [0.0]
+        w = self.worker(lambda t: None, probe=lambda: 1 / 0,
+                        clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+        self.assertEqual(w.watch({"id": 1, "report": {"merge": "x"}}, seconds=300), "kept")
+
+    def test_the_sandbox_and_python_are_the_trusted_ones(self):
+        self.assertTrue(str(worker_mod.SANDBOX).startswith(str(ROOT)))
+        self.assertIn(f"Bash({worker_mod.SANDBOX}:*)", worker_mod.TOOLS)
+        self.assertNotIn("Bash(./scripts/sandboxed.sh:*)", worker_mod.TOOLS)
+        pid = propose(self.imp, "the top rows come back unsorted", "reply_tokens")["id"]
+        seen = []
+        w = self.worker(lambda t: seen.append((t / ".venv").exists()))
+        w.build(self.imp.get(pid))
+        self.assertEqual(seen, [False])                    # no link to the real interpreter
+
+    def test_a_report_sent_to_the_msi_fits_a_command_line(self):
+        big = {"files": ["a.py"], "summary": "x" * 5000, "now": m(), "candidate": m(),
+               "reasons": [], "repro": None}
+        big["now"]["suite"]["tail"] = "y" * 20000
+        self.assertLess(len(json.dumps(worker_mod.compact(big))), worker_mod.REPORT_REMOTE + 400)
+        self.assertEqual(worker_mod.compact(big)["files"], ["a.py"])
+
+    def test_an_existing_candidate_branch_is_never_deleted(self):
+        sh(self.repo, "git", "branch", "improve/p1", self.start)      # someone's candidate
+        pid = propose(self.imp, "the top rows come back unsorted", "reply_tokens")["id"]
+        self.assertEqual(pid, 1)
+        w = self.worker(lambda t: (t / "avi_home" / "recall.py").write_text("x = 1\n"))
+        self.assertEqual(w.build(self.imp.get(pid)), "failed")
+        self.assertIn("already exists", self.imp.get(pid)["reason"])
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "improve/p1"), self.start)
 
     def test_healthy_after_deploy_is_kept(self):
         now = [0.0]

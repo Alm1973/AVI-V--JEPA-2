@@ -28,5 +28,7 @@ cat >"$profile" <<EOF
       (literal "$repo/scripts/local.env") (literal "$tree/scripts/local.env"))
 EOF
 cd "$tree"
-exec sandbox-exec -f "$profile" env -i PATH=/usr/bin:/bin HOME="$tree/.home" TMPDIR="${TMPDIR:-/tmp}" \
+mkdir -p "$tree/.home"
+# Not exec: the trap must still remove the profile afterwards.
+sandbox-exec -f "$profile" env -i PATH=/usr/bin:/bin HOME="$tree/.home" TMPDIR="${TMPDIR:-/tmp}" \
     LANG=en_US.UTF-8 "$@"
