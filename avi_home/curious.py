@@ -392,8 +392,7 @@ class Curious:
         rows = self.open(now)
         if rows:
             more = len(rows) - SHOWN
-            out.append("Questions you could look into (`wonder` pursue: id starts one as a task; "
-                       "why: id for the reasons; drop: id if it isn't worth it):\n"
+            out.append("Questions you could look into (`wonder`):\n"
                        + "\n".join("- " + self.line(c) for c in rows[:SHOWN])
                        + (f"\n- and {more} more" if more > 0 else ""))
         going = self.pursuing()

@@ -769,10 +769,20 @@ class Mind:
                 + "\n" + runtime_mod.Runtime.words(self.status or self.assess(now), now))
         did = self.memory.actions(since=now - RECALL_S)
         if did:
+            # The same thing done again in a row, with the same reaction, is one line with
+            # a count, not the same words over and over (2026-11-30).
+            rows = []
+            for a in did[-(TALK_ACTIONS if talking else 10):]:
+                at = time.strftime('%H:%M', time.localtime(a['ts']))
+                what = (f"{self._did(a)} -> "
+                        f"{outcomes_mod.PLAIN.get(a['reaction'], a['reaction'] or 'nothing yet')}")
+                if rows and rows[-1][2] == what:
+                    rows[-1][1], rows[-1][3] = at, rows[-1][3] + 1
+                else:
+                    rows.append([at, at, what, 1])
             lines.append("What you did lately, and how he reacted:\n" + "\n".join(
-                f"- {time.strftime('%H:%M', time.localtime(a['ts']))} {self._did(a)} -> "
-                f"{outcomes_mod.PLAIN.get(a['reaction'], a['reaction'] or 'nothing yet')}"
-                for a in did[-(TALK_ACTIONS if talking else 10):]))
+                f"- {first}" + (f"-{last}" if n > 1 else "") + f" {what}"
+                + (f" ({n} times)" if n > 1 else "") for first, last, what, n in rows))
             if not words:
                 lines.append(self._his_silence(now, did))
         # Shown while the conversation is still going, not only mid-reply: a thought a
@@ -948,12 +958,10 @@ class Mind:
                        "`project` start (question: its id) and tell him what you propose. "
                        "Nothing is also fine.")
         if any(e["kind"] == "curious" for e in self.pending):
+            # How `wonder` works is in its tool description; not said twice (2026-11-30).
             out.append("You have time, and nothing of your own going. If one of these questions "
                        "is worth it, `wonder` pursue: id starts it as a bounded task; or ask one "
-                       "of your own (`wonder` question). Or leave it: that's your call. When you "
-                       "find out, or can't, `wonder` done: id with what you found (found: false "
-                       "if nothing): a question you closed isn't looked into again without new "
-                       "evidence.")
+                       "of your own. Or leave it: that's your call.")
         return [("What you want to find out:\n" if i == 0 else "") + w for i, w in enumerate(out)]
 
     def _seen_words(self, now, talking, words, room=SEEN_TALK):
