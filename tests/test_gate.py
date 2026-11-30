@@ -68,6 +68,19 @@ class Gate(unittest.TestCase):
         self.assertEqual(out["decision"], "refuse")
         self.assertIn("private", out["why"])
 
+    def test_a_click_on_something_risky_is_a_draft_at_the_gate_too(self):
+        self.g.exe._screen = lambda path, data=None: {"lines": [{"text": "Delete all", "x": 100, "y": 200}]}
+        out = self.g.call("screen_act", {"action": "click", "x": 110, "y": 205,
+                                         "intent": "tidy the desktop in Explorer"})
+        self.assertEqual(out["decision"], "draft")
+        self.assertIn("Delete", out["why"])
+        self.assertEqual(self.exe.calls, [])
+
+    def test_him_is_his_address_at_the_gate(self):
+        out = self.g.call("email_send", {"to": "him", "subject": "s", "body": "b"})
+        self.assertEqual(out["decision"], "run")
+        self.assertEqual(self.exe.calls[-1][1]["to"], "him@example.org")
+
     def test_it_does_only_the_outside_tools(self):
         for tool in ("python", "shell", "write_file", "approve"):
             self.assertEqual(self.g.call(tool, {})["decision"], "refuse")
@@ -112,6 +125,8 @@ class MindInGateMode(Base):
         self.assertIn("gate.py approve", out["note"])
         self.assertEqual([b["tool"] for b in sent], ["web_search", "email_send"])
         self.assertEqual(m.memory._all("SELECT count(*) FROM approvals")[0][0], 0)    # not V's to keep
+        rows = m.memory._all("SELECT tool, decision FROM audit ORDER BY id")
+        self.assertEqual(rows, [("web_search", "ran"), ("email_send", "drafted")])  # its own view still counts
 
     def test_with_the_gate_down_nothing_happens(self):
         m = self.mind()
@@ -187,6 +202,19 @@ class PackageProxy(unittest.TestCase):
         s.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
         reply = s.recv(200)
         return s, reply
+
+    def test_bytes_sent_before_the_answer_are_not_lost(self):
+        import socket
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        s.sendall(f"CONNECT 127.0.0.1:{self.echo_port} HTTP/1.1\r\n\r\nearly".encode())
+        got = b""
+        while b"EARLY" not in got:
+            chunk = s.recv(200)
+            if not chunk:
+                break
+            got += chunk
+        self.assertIn(b"EARLY", got)
+        s.close()
 
     def test_an_allowed_host_is_tunnelled(self):
         s, reply = self.ask(f"127.0.0.1:{self.echo_port}")

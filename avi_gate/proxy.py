@@ -58,6 +58,9 @@ def make_server(allow=None, port=PORT, log=print, connect=socket.create_connecti
                 c.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 return
             c.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            early = head.split(b"\r\n\r\n", 1)[1]     # anything sent before our answer
+            if early:
+                up.sendall(early)
             pipe(c, up)
 
     class Server(socketserver.ThreadingTCPServer):

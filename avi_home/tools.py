@@ -498,6 +498,12 @@ class Tools:
             return f"not done: the gate that does this isn't answering ({exc.__class__.__name__}). Try later."
         if name == "email_send" and out.get("decision") == "run":
             self._feed("emailed", f"{args.get('to')}: {args.get('subject')}")
+        # Its own audit keeps a row too, so its daily view and digest still count it.
+        done = {"run": "ran", "draft": "drafted", "refuse": "refused"}.get(out.get("decision"))
+        if done:
+            lv = out.get("level") if isinstance(out.get("level"), int) else permits.level(name, args)
+            self._audit(name, lv, done, "at the gate: " + str(out.get("why") or ""), args,
+                        self._woke(), out.get("draft"))
         if out.get("decision") == "refuse":
             return f"refused: {out.get('why')}"
         if out.get("decision") == "draft":

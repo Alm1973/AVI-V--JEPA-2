@@ -97,10 +97,17 @@ class Gate:
         self.memory = self.m["memory"].Memory(os.path.join(root, "gate.db"), clock=clock)
         if cfg.get("his_email"):
             self.memory.put("his_email", cfg["his_email"])
-        self.permits = self.m["permits"].Gate(self.memory, root, clock=clock,
-                                              his_address=lambda: cfg.get("his_email") or "")
+        self.his_email = cfg.get("his_email") or ""
         self.exe = executor or Executor(root, self.m, cfg.get("screen_token"))
+        # The words under a click come from the screen helper, through the gate's own
+        # token. Without them every click looked safe (review, 2026-11-30).
+        self.permits = self.m["permits"].Gate(self.memory, root, clock=clock,
+                                              his_address=lambda: self.his_email,
+                                              screen_lines=self._screen_lines)
         self.lock = threading.Lock()
+
+    def _screen_lines(self):
+        return (self.exe._screen("/read") or {}).get("lines", [])
 
     def _config(self):
         try:
@@ -111,9 +118,13 @@ class Gate:
 
     def call(self, tool, args, woke=None, personal=False):
         """{decision, level, why, result?, draft?}: the authoritative check, then the call."""
-        args = args if isinstance(args, dict) else {}
+        args = dict(args) if isinstance(args, dict) else {}
         if tool not in GATED:
             return {"decision": "refuse", "level": None, "why": f"the gate doesn't do {tool}"}
+        if tool == "email_send" and str(args.get("to")).strip().lower() in ("him", "me", "shaurya", "his"):
+            if not self.his_email:
+                return {"decision": "refuse", "level": 4, "why": "the gate doesn't know his address"}
+            args["to"] = self.his_email
         with self.lock:
             decision, lv, why = self.permits.check(tool, args, personal=bool(personal))
             if decision == "refuse":
@@ -148,12 +159,14 @@ class Gate:
 
     def done(self, after=0):
         """What approved drafts came to, for the mind (read only)."""
-        rows = self.memory._all("SELECT id, tool, state, result FROM approvals WHERE id > ? AND "
-                                "state IN ('used','denied','expired') ORDER BY id", (int(after),))
+        with self.lock:
+            rows = self.memory._all("SELECT id, tool, state, result FROM approvals WHERE id > ? AND "
+                                    "state IN ('used','denied','expired') ORDER BY id", (int(after),))
         return [{"id": i, "tool": t, "state": s, "result": (r or "")[:300]} for i, t, s, r in rows]
 
     def blocked(self, hours=24):
-        return self.memory._all("SELECT ts, tool, reason FROM audit WHERE decision='refused' AND ts > ? "
+        with self.lock:
+            return self.memory._all("SELECT ts, tool, reason FROM audit WHERE decision='refused' AND ts > ? "
                                 "ORDER BY ts", (self.clock() - hours * 3600,))
 
 
