@@ -85,7 +85,8 @@ def main():
         if head is None:
             say("FAIL: the body's API never answered")
             return 1
-        # The mind runs from its own task, as on any day; the off switch only stops boot starts.
+        # The mind runs from its own task, as on any day. Its enabled state is put back after.
+        was_disabled = "Disabled" in ps('(Get-ScheduledTask -TaskName "AVI mind").State')
         subprocess.run(["schtasks", "/Change", "/TN", "AVI mind", "/ENABLE"], capture_output=True)
         subprocess.run(["schtasks", "/Run", "/TN", "AVI mind"], capture_output=True)
         say("mind started")
@@ -109,7 +110,8 @@ def main():
             time.sleep(0.5)
     finally:
         kill_mind()
-        subprocess.run(["schtasks", "/Change", "/TN", "AVI mind", "/DISABLE"], capture_output=True)
+        if locals().get("was_disabled"):          # only as it was: the watchdog needs it enabled
+            subprocess.run(["schtasks", "/Change", "/TN", "AVI mind", "/DISABLE"], capture_output=True)
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(body.pid)], capture_output=True)
         time.sleep(3)
         if his_stop is not None:

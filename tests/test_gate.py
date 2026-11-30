@@ -14,8 +14,10 @@ from unittest import mock
 from tests.test_mind import Base, Memory, _calls, mind_mod, np, permits_mod, tools_mod
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "assistant"))
-import screen_gate  # noqa: E402
+import importlib.util  # noqa: E402
+_sg = importlib.util.spec_from_file_location("screen_gate_t", ROOT / "assistant" / "screen_gate.py")
+screen_gate = importlib.util.module_from_spec(_sg)
+_sg.loader.exec_module(screen_gate)
 from avi_gate import gate as gate_mod  # noqa: E402
 
 
