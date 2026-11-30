@@ -33,6 +33,7 @@ import digest as digest_mod                           # noqa: E402
 import deferred as deferred_mod                       # noqa: E402
 import google_tool                                    # noqa: E402
 import identity as identity_mod                       # noqa: E402
+import improve as improve_mod                         # noqa: E402
 import projects as projects_mod                       # noqa: E402
 import state as state_mod                             # noqa: E402
 import tasks as tasks_mod                             # noqa: E402
@@ -191,6 +192,7 @@ class Mind:
         self.tasks = tasks_mod.Tasks(memory, clock=clock)
         self.curious = curious_mod.Curious(memory, clock=clock)
         self.projects = projects_mod.Projects(memory, home, clock=clock)
+        self.improve = improve_mod.Improve(memory, clock=clock)
         self.last_gather = 0.0
         self.observed = observed_mod.Observed(memory, clock=clock)
         self.task_saved = set()           # tasks this thought saved a checkpoint for
@@ -853,6 +855,9 @@ class Mind:
                 lines.append("Your goals: " + "; ".join(f"[{g['id']}] {g['text']}" for g in goals))
             lines += self._curious_words(now)
             lines += self.projects.words(now)
+            better = self.improve.words(now)
+            if better:
+                lines.append(better)
             skills = self.skills.words()
             if skills:
                 lines.append("Skills you made:\n" + "\n".join("- " + s for s in skills))

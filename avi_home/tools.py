@@ -122,6 +122,19 @@ SCHEMAS = [
            "outcome": _s("what you found, or what you tried"), "found": {"type": "boolean"},
            "checked": _s("how you checked it: a test that passed, code output, a source"),
            "drop": {"type": "integer"}, "explain": {"type": "integer"}}),
+    _tool("improve", "Propose a change to your own software, from evidence (Phase 7). "
+          "propose: problem + evidence (what you saw: numbers, a log line) + metric (how a "
+          "candidate is judged: reply_tokens, own_tokens, suite_seconds, memory_ms, "
+          "tests_passing, or test: a test that fails now and passes after) + gain + risk "
+          "(+ rollback). Claude builds a candidate on his Mac away from the live you, and it "
+          "is tested against the current version; nothing changes in you unless it passes "
+          "and he approves. list; show: id; drop: id + why. The permission system, safety, "
+          "the off switch, backups, audit and rollback are never yours to change.",
+          {"action": {"type": "string", "enum": ["propose", "list", "show", "drop"]},
+           "problem": _s("the weakness, in a line"), "evidence": _s("what shows it"),
+           "metric": _s("how it's measured"), "gain": _s("what you expect it to improve"),
+           "risk": _s("what could go wrong"), "rollback": _s("how to undo it"),
+           "id": {"type": "integer"}, "why": _s("why you're dropping it")}, ["action"]),
     _tool("project", "A project of your own: a folder in your home where you make something "
           "(notes, code, a test, a report), with a record of every file. start: name + title + "
           "why (+ question: the id it comes from); write: project + path + text; read: project "
@@ -630,6 +643,22 @@ class Tools:
             return json.dumps(curious.drop(drop, why, tasks=tasks))
         return json.dumps(curious.add(question, "you", why=why, evidence=evidence,
                                       next_step=next_step, usefulness=usefulness, steps=steps))
+
+    def t_improve(self, action, problem=None, evidence=None, metric=None, gain=None, risk=None,
+                  rollback=None, id=None, why=None):
+        imp = getattr(self.mind, "improve", None)
+        if imp is None:
+            return "proposals aren't available here"
+        if action == "propose":
+            return json.dumps(imp.propose(problem, evidence, gain, metric, risk, rollback))
+        if action == "show":
+            p = imp.get(id)
+            return json.dumps(p if p else {"error": f"no proposal {id}"}, default=str)[:3000]
+        if action == "drop":
+            return json.dumps(imp.drop(id, why))
+        rows = imp.open()
+        spots = imp.weak_spots()
+        return json.dumps({"open": [imp.line(p) for p in rows], "weak_spots": spots})
 
     def t_project(self, action, project=None, name=None, title=None, why=None, question=None,
                   path=None, text=None, kind=None, note=None, test=None, result=None,

@@ -46,7 +46,7 @@ NEAR_X, NEAR_Y = 220, 45
 READ_LOCAL = {"recall", "look", "read_file", "email_read", "screen_read", "self_check",
               "robot_tools", "workshop"}
 OWN_SPACE = {"remember", "forget", "lesson", "set_goal", "finish_goal", "plan", "defer", "task",
-             "wonder", "project", "write_file", "wait", "say", "ask", "drop_skill", "reflect"}
+             "wonder", "project", "improve", "write_file", "wait", "say", "ask", "drop_skill", "reflect"}
 RUN_CODE = {"python", "shell", "run_skill", "start_job", "stop_job", "set_alarm", "make_skill",
             "restart_self", "ask_claude"}
 NETWORK = {"web_search", "web_fetch"}

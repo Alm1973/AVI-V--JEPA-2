@@ -104,6 +104,12 @@ MIGRATIONS = {
         "CREATE TABLE IF NOT EXISTS approvals (id INTEGER PRIMARY KEY, made REAL NOT NULL, "
         "tool TEXT NOT NULL, args TEXT NOT NULL, why TEXT, state TEXT NOT NULL, "
         "expires REAL NOT NULL, closed REAL, woke TEXT, result TEXT)"]),
+    9: ("V's proposals to improve its own software, and what became of each (Phase 7)", [
+        "CREATE TABLE IF NOT EXISTS proposals (id INTEGER PRIMARY KEY, made REAL NOT NULL, "
+        "updated REAL NOT NULL, problem TEXT NOT NULL, evidence TEXT NOT NULL, gain TEXT, "
+        "metric TEXT NOT NULL, risk TEXT, rollback TEXT, kind TEXT NOT NULL, state TEXT NOT NULL, "
+        "reason TEXT, candidate TEXT, report TEXT, decided_by TEXT)",
+        "CREATE INDEX IF NOT EXISTS proposals_state ON proposals(state)"]),
 }
 SCHEMA_VERSION = max(MIGRATIONS) + 1
 _ADD_COLUMN = re.compile(r"^ALTER TABLE (\w+) ADD COLUMN (\w+)", re.I)
