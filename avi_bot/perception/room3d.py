@@ -59,9 +59,12 @@ def basis(azimuth_deg, elevation_deg):
     """Forward, right and up unit vectors of the camera, in the body model's frame
     (x ahead at base centre, y to the robot's left, z up; +azimuth to the right)."""
     a, e = math.radians(azimuth_deg), math.radians(elevation_deg)
-    f = np.array([math.cos(e) * math.cos(a), -math.cos(e) * math.sin(a), math.sin(e)])
-    r = np.array([-math.sin(a), -math.cos(a), 0.0])
-    u = np.cross(r, f)
+    ca, sa, ce, se = math.cos(a), math.sin(a), math.cos(e), math.sin(e)
+    f = np.array([ce * ca, -ce * sa, se])
+    r = np.array([-sa, -ca, 0.0])
+    # r x f, written out: np.cross on one 3-vector cost ~25 us and was called ~50,000
+    # times per room fit (2026-11-30); the closed form is the same to the last bit or so.
+    u = np.array([-ca * se, sa * se, ce])
     return f, r, u
 
 
@@ -137,12 +140,17 @@ class Voxels:
         pts = np.concatenate([p for p, _ in self.parts])
         cols = np.concatenate([c for _, c in self.parts])
         keys = np.floor(pts / self.size).astype(np.int64)
-        _, inv, counts = np.unique(keys, axis=0, return_inverse=True, return_counts=True)
+        # One integer per cell, x then y then z, so cells come out in the same order as
+        # np.unique(keys, axis=0) gave them; and bincount for the sums. Row-unique and
+        # np.add.at were most of a room build's time (2026-11-30).
+        keys -= keys.min(axis=0)
+        span = keys.max(axis=0) + 1
+        flat = (keys[:, 0] * span[1] + keys[:, 1]) * span[2] + keys[:, 2]
+        _, inv, counts = np.unique(flat, return_inverse=True, return_counts=True)
         inv = inv.ravel()
         n = len(counts)
-        sp, sc = np.zeros((n, 3)), np.zeros((n, 3))
-        np.add.at(sp, inv, pts)
-        np.add.at(sc, inv, cols)
+        sp = np.stack([np.bincount(inv, weights=pts[:, k], minlength=n) for k in range(3)], axis=1)
+        sc = np.stack([np.bincount(inv, weights=cols[:, k], minlength=n) for k in range(3)], axis=1)
         keep = counts >= min_count
         if keep.sum() < 0.4 * n:
             keep = np.ones(n, bool)

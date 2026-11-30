@@ -89,7 +89,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.exe.calls, [])
 
     def test_over_http_there_is_no_way_to_approve(self):
-        server = gate_mod.serve(self.g, port=0, stop=threading.Event())
+        stop = threading.Event()
+        server = gate_mod.serve(self.g, port=0, stop=stop)
         port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -106,6 +107,7 @@ class Gate(unittest.TestCase):
             state = self.g.memory._all("SELECT state FROM approvals WHERE id=?", (out["draft"],))[0][0]
             self.assertEqual(state, "waiting")
         finally:
+            stop.set()                    # its approvals thread ends with the test
             server.shutdown()
             server.server_close()
 

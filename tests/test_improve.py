@@ -295,7 +295,7 @@ class Pipeline(unittest.TestCase):
         w = self.worker(lambda t: (t / "avi_home" / "recall.py").write_text("def top(rows):\n    return sorted(rows)\n"))
         w.build(self.imp.get(pid))
         self.imp.approve(pid)
-        w.measure = lambda tree: m(fails=1)              # the merged code breaks
+        w.check = lambda tree: m(fails=1)["suite"]       # the merged code breaks
         self.assertEqual(w.promote(self.imp.get(pid)), "not_promoted")
         self.assertEqual(self.imp.get(pid)["state"], "failed")
         self.assertEqual(self.imp.queue(), [])            # not tried again every few minutes

@@ -27,7 +27,8 @@ def run_bounded(argv, timeout, cwd=None, stdin=None, env=None):
     output open, and on a timeout it only stops the first process, not what that started."""
     p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else None,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env,
-                         text=True, encoding="utf-8", errors="replace")
+                         text=True, encoding="utf-8", errors="replace",
+                         start_new_session=os.name != "nt")    # its own group, to stop all of it
     try:
         out, err = p.communicate(input=stdin, timeout=float(timeout))
         return p.returncode, out or "", err or ""
@@ -35,7 +36,13 @@ def run_bounded(argv, timeout, cwd=None, stdin=None, env=None):
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
         else:
-            p.kill()
+            # The whole group: killing only the shell left what it started running, holding
+            # the output open for the 5 s below and then orphaned (2026-11-30).
+            import signal
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                p.kill()
         try:
             out, err = p.communicate(timeout=5.0)
         except subprocess.TimeoutExpired:

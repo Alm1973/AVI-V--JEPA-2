@@ -269,6 +269,8 @@ class Worker:
         self.store = store if store is not None else RemoteStore()
         self.make = make
         self.measure = measure or (lambda tree: {"suite": suite(tree), "bench": bench(tree)})
+        # Promotion only needs the tests (the benchmarks were compared at build time).
+        self.check = (lambda tree: suite(tree)) if measure is None else (lambda tree: measure(tree)["suite"])
         self.repro = None              # set in tests; else _repro()
         self.deploy = deploy           # None: deploying is left to him
         self.probe = probe
@@ -396,7 +398,7 @@ class Worker:
                          f"Promote V's proposal {pid} (approved by him)", branch)
             if merged.returncode:
                 why = "it no longer merges cleanly with the newer code"
-            elif not self.measure(tree)["suite"]["ok"]:
+            elif not self.check(tree)["ok"]:
                 why = "the merged code fails its tests"
             else:
                 sha = git(tree, "rev-parse", "HEAD").stdout.strip()

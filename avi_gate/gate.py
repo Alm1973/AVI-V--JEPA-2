@@ -218,7 +218,10 @@ def serve(gate, port=PORT, stop=None):
                 gate.run_approved()
             except Exception as exc:
                 print(f"[gate] approved run failed: {exc!r}", flush=True)
-            time.sleep(RUN_EVERY_S)
+            if stop:
+                stop.wait(RUN_EVERY_S)
+            else:
+                time.sleep(RUN_EVERY_S)
     threading.Thread(target=approvals, daemon=True).start()
     print(f"[gate {time.strftime('%H:%M:%S')}] ready on 127.0.0.1:{port}", flush=True)
     return server

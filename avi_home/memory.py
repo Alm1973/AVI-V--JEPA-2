@@ -110,6 +110,10 @@ MIGRATIONS = {
         "metric TEXT NOT NULL, risk TEXT, rollback TEXT, kind TEXT NOT NULL, state TEXT NOT NULL, "
         "reason TEXT, candidate TEXT, report TEXT, decided_by TEXT)",
         "CREATE INDEX IF NOT EXISTS proposals_state ON proposals(state)"]),
+    10: ("indexes for what a thought reads every time, as the memory grows (2026-11-30)", [
+        "CREATE INDEX IF NOT EXISTS turns_convo ON turns(convo, ts)",
+        "CREATE INDEX IF NOT EXISTS thoughts_ts ON thoughts(ts)",
+        "CREATE INDEX IF NOT EXISTS lessons_ts ON lessons(ts)"]),
 }
 SCHEMA_VERSION = max(MIGRATIONS) + 1
 _ADD_COLUMN = re.compile(r"^ALTER TABLE (\w+) ADD COLUMN (\w+)", re.I)
@@ -310,10 +314,14 @@ class Memory:
         return self._all("SELECT id, ts, kind FROM actions WHERE reaction IS NULL ORDER BY ts")
 
     def actions(self, since=0.0, limit=None):
-        q = ("SELECT id, ts, kind, detail, situation, trigger, reaction, reward "
-             "FROM actions WHERE ts >= ? ORDER BY ts")
-        rows = self._all(q, (float(since),))
-        rows = rows[-limit:] if limit else rows
+        cols = "id, ts, kind, detail, situation, trigger, reaction, reward"
+        if limit:
+            # Only the newest `limit` from the database (it read them all and kept the
+            # last few: 70 ms a thought on two years of memory, and growing; 2026-11-30).
+            rows = self._all(f"SELECT {cols} FROM actions WHERE ts >= ? ORDER BY ts DESC, id DESC "
+                             "LIMIT ?", (float(since), int(limit)))[::-1]
+        else:
+            rows = self._all(f"SELECT {cols} FROM actions WHERE ts >= ? ORDER BY ts", (float(since),))
         return [{"id": r[0], "ts": r[1], "kind": r[2], "detail": r[3],
                  "situation": json.loads(r[4] or "{}"), "trigger": r[5],
                  "reaction": r[6], "reward": r[7]} for r in rows]
