@@ -292,6 +292,11 @@ class Worker:
             summary = self.make(cand, p)
             git(cand, "add", "-A")
             git(cand, "reset", "-q", "--", ".venv", ".home", "scripts/local.env")
+            scratch = [f for f in git(cand, "diff", "--cached", "--name-only",
+                                       "--diff-filter=A").stdout.split() if "/" not in f]
+            for f in scratch:          # new files at the top: Claude's scratch, not the change
+                git(cand, "rm", "-q", "--cached", "-f", f)
+                (Path(cand) / f).unlink(missing_ok=True)
             files = git(cand, "diff", "--cached", "--name-only").stdout.split()
             if not files:
                 return self._end(pid, "failed", f"no change was made: {summary}", cand, branch)
@@ -303,7 +308,7 @@ class Worker:
             repro = self.repro(p, files) if self.repro else (
                 self._repro(base, cand, files) if p["metric"] == "test" else None)
             passed, reasons = gate(p, now, new, repro)
-            report = {"files": files, "summary": summary, "now": now, "candidate": new,
+            report = {"files": files, "scratch_dropped": scratch, "summary": summary, "now": now, "candidate": new,
                       "repro": repro, "reasons": reasons, "low_risk": improve_mod.low_risk(files)}
             if not passed:
                 return self._end(pid, "failed", "; ".join(reasons), cand, branch, report)

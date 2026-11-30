@@ -295,6 +295,20 @@ class Pipeline(unittest.TestCase):
                         clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
         self.assertEqual(w.watch({"id": 1, "report": {"merge": "x"}}, seconds=300), "kept")
 
+    def test_scratch_files_at_the_top_are_dropped_from_the_candidate(self):
+        pid = propose(self.imp, "the top rows come back unsorted", "reply_tokens")["id"]
+
+        def edit(t):
+            (t / "avi_home" / "recall.py").write_text("def top(rows):\n    return sorted(rows)\n")
+            (t / "_dump_tmp.py").write_text("print('scratch')\n")
+        w = self.worker(edit)
+        self.assertEqual(w.build(self.imp.get(pid)), "passed")
+        p = self.imp.get(pid)
+        self.assertEqual(p["report"]["files"], ["avi_home/recall.py"])
+        self.assertEqual(p["report"]["scratch_dropped"], ["_dump_tmp.py"])
+        shown = sh(self.repo, "git", "show", "--name-only", "--format=", f"improve/p{pid}")
+        self.assertNotIn("_dump_tmp.py", shown)
+
     def test_no_change_is_a_failure_and_leaves_nothing(self):
         pid = propose(self.imp, "the top rows come back unsorted", "reply_tokens")["id"]
         w = self.worker(lambda t: None)
