@@ -5,13 +5,13 @@ can't become, on 127.0.0.1:8767.
 Why: V's tools check every outside call (avi_home/permits.py), but that check runs as
 `avi`, beside code `avi` can write, with secrets `avi` can read (bypass audit B1-B6 in
 V_HANDOFF.md). Here the secrets (the email vault, the Google token, the screen helper's
-token, his private list) live in C:\\AVI\\gate, readable by avi-gate and Administrators
+token, his private list) live in C:\\Program Files\\AVI gate, readable by avi-gate and Administrators
 only, and the same permits.py, from a read-only copy of V's code, decides. Drafts,
 approvals and the audit live in this gate's own database, which `avi` can't write, so V
 can't approve its own drafts or rewrite the audit (B5). He approves with
 `gate.py approve <id>`; the gate runs the call once, exactly as drafted.
 
-    gate.py serve [--root C:\\AVI\\gate]      the service (its scheduled task)
+    gate.py serve [--root "C:\\Program Files\\AVI gate"]   the service (its scheduled task)
     gate.py approvals | approve <id> | deny <id> | audit [n] | blocked
 The mind's side (avi_home/tools.py, gate mode) sends GATED calls here and nothing else.
 If the gate is down, those calls fail closed; the mind keeps running.
@@ -30,7 +30,9 @@ MAX_BODY = 256 * 1024
 
 
 def default_root():
-    return os.environ.get("V_GATE_ROOT") or r"C:\AVI\gate"
+    # Not under C:\AVI: avi has full control there and could swap the folder.
+    return os.environ.get("V_GATE_ROOT") or os.path.join(
+        os.environ.get("ProgramFiles") or r"C:\Program Files", "AVI gate")
 
 
 def load_code(code):

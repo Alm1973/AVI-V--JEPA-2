@@ -9,8 +9,10 @@
 
   Stages (his decisions applied as recommended, 2026-11-30):
     S1  avi-gate: the account must exist first (net user avi-gate * /add). The gate's
-        folder C:\AVI\gate (avi-gate + Administrators + SYSTEM only), its own Python and
-        a copy of V's code taken from HIS synced copy (avi\avi_home), never from V's home;
+        folder C:\Program Files\AVI gate (avi-gate + Administrators + SYSTEM only; not under
+        C:\AVI, where avi has full control and could swap the folder), its own Python (a
+        copy of HIS .conda312 plus the Google libraries from PyPI; never V's own Python,
+        which avi can write) and V's code taken from HIS synced copy (avi\avi_home);
         the email vault, Google token and private list MOVED there; gate.json; the
         "AVI gate" task; V's home told to use the gate (C:\AVI\home\gate.json).
     S2  screen helper: needs the gate's token, refuses V's account (screen-gate.json).
@@ -27,7 +29,8 @@ param([switch]$Status, [switch]$Apply, [switch]$Undo, [int]$Stage = 0)
 $ErrorActionPreference = "Stop"
 $Prof = $env:USERPROFILE
 $Home_ = "C:\AVI\home"
-$Gate = "C:\AVI\gate"
+$Gate = "$env:ProgramFiles\AVI gate"
+$TrustedPy = "$Prof\avi-desk\.conda312"      # his; avi has no access to his profile
 $Group = "V lockdown"
 $Backups = "$Prof\avi-remote\lockdown-backup"
 $StateFile = "$Prof\avi-remote\lockdown-state.json"
@@ -52,19 +55,29 @@ function New-Backup($n) {
 function HisFolders {
   $list = @("$Prof\Desktop", "$Prof\Documents", "$Prof\Downloads")
   try {
-    $py = "$Home_\python\python.exe"
+    $py = "$TrustedPy\python.exe"     # never V's own Python: avi can write it
     $shared = & $py -c "import sqlite3,json;c=sqlite3.connect(r'$Home_\mind.db');r=c.execute(`"select value from kv where key='shared_folders'`").fetchone();print('\n'.join(json.loads(r[0]) if r and r[0] else []))" 2>$null
     $list += @($shared | ? { $_ -and (Test-Path $_) })
   } catch { }
   return $list | Select-Object -Unique
 }
+function NewToken {
+  $bytes = New-Object byte[] 24
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  -join ($bytes | % { $_.ToString("x2") })
+}
+function SshdOk {
+  $exe = "$env:WINDIR\System32\OpenSSH\sshd.exe"
+  if (-not (Test-Path $exe)) { return $true }
+  & $exe -t 2>&1 | Out-Null
+  return ($LASTEXITCODE -eq 0)
+}
 function MindCanWrite($path) {
   $acl = Get-Acl $path
-  foreach ($a in $acl.Access) {
-    if ($a.IdentityReference -match "\\$Mind$" -and $a.AccessControlType -eq "Allow" -and
-        ($a.FileSystemRights.ToString() -match "Modify|FullControl|Write")) { return $true }
-  }
-  return $false
+  $mine = $acl.Access | ? { $_.IdentityReference -match "\\$Mind$" -and
+                            ($_.FileSystemRights.ToString() -match "Modify|FullControl|Write") }
+  if ($mine | ? { $_.AccessControlType -eq "Deny" }) { return $false }
+  return [bool]($mine | ? { $_.AccessControlType -eq "Allow" })
 }
 
 if ($Status) {
@@ -87,25 +100,40 @@ $mindSid = Sid $Mind
 if (-not $mindSid) { Write-Output "No '$Mind' account here."; exit 1 }
 
 function Apply-1 {
-  if (-not (Get-LocalUser $GateUser -ErrorAction SilentlyContinue)) {
-    Write-Output "First make the gate's account (you type its password): net user $GateUser * /add"; exit 1 }
+  if (@(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | ? { $_.CommandLine -like "*C:\AVI\home\mind.py*" }).Count) {
+    Write-Output "V's mind is running: switch V off first (scripts/msi.sh off), so nothing reads the secrets while they move."; exit 1 }
+  $u = Get-LocalUser $GateUser -ErrorAction SilentlyContinue
+  if (-not $u) { Write-Output "First make the gate's account (you type its password): net user $GateUser * /add"; exit 1 }
+  if (-not $u.Enabled) { Enable-LocalUser $GateUser }
+  if (-not (Test-Path "$TrustedPy\python.exe")) { Write-Output "His Python isn't at $TrustedPy."; exit 1 }
+  if (Test-Path $Gate) {
+    $owner = (Get-Acl $Gate).Owner
+    if ($owner -notmatch "Administrators|SYSTEM|\\$([regex]::Escape($env:USERNAME))$") {
+      Write-Output "$Gate already exists and belongs to ${owner}: not using it."; exit 1 } }
   $b = New-Backup 1
   if (Test-Path "$Home_\connectors") { Copy-Item "$Home_\connectors" "$b\connectors" -Recurse }
   if (Test-Path "$Home_\private.json") { Copy-Item "$Home_\private.json" $b }
   New-Item -ItemType Directory -Force "$Gate\connectors", "$Gate\code" | Out-Null
+  icacls $Gate /setowner Administrators /T /C /Q | Out-Null
   icacls $Gate /inheritance:r /grant:r "${GateUser}:(OI)(CI)M" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" /Q | Out-Null
-  # Its own interpreter and V's code from HIS synced copy: avi can write neither.
-  robocopy "$Home_\python" "$Gate\python" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+  # Its own interpreter (from HIS Python) and V's code from HIS synced copy: avi can write neither.
+  robocopy $TrustedPy "$Gate\python" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+  & "$Gate\python\python.exe" -m pip install --quiet --disable-pip-version-check google-api-python-client google-auth google-auth-oauthlib
+  if ($LASTEXITCODE -ne 0) { Write-Output "Couldn't install the Google libraries for the gate. Nothing moved yet; -Undo -Stage 1 tidies up."; exit 1 }
   robocopy "$Prof\avi\avi_home" "$Gate\code" /E /XD __pycache__ /NFL /NDL /NJH /NJS /NP | Out-Null
   robocopy "$Prof\avi\avi_gate" "$Gate\avi_gate" /E /XD __pycache__ /NFL /NDL /NJH /NJS /NP | Out-Null
-  icacls "$Gate\python" /grant:r "${GateUser}:(OI)(CI)RX" /Q | Out-Null
-  icacls "$Gate\code" /grant:r "${GateUser}:(OI)(CI)RX" /Q | Out-Null
+  $tok = NewToken
+  $his = & "$TrustedPy\python.exe" -c "import sqlite3,json;c=sqlite3.connect(r'$Home_\mind.db');r=c.execute(`"select value from kv where key='his_email'`").fetchone();print(json.loads(r[0]) if r and r[0] else '')" 2>$null
   foreach ($f in @("vault.json", "google-token.json")) {
     if (Test-Path "$Home_\connectors\$f") { Move-Item -Force "$Home_\connectors\$f" "$Gate\connectors\$f" } }
   if (Test-Path "$Home_\private.json") { Move-Item -Force "$Home_\private.json" "$Gate\private.json" }
-  $tok = -join ((1..48) | % { "{0:x}" -f (Get-Random -Maximum 16) })
-  $his = & "$Gate\python\python.exe" -c "import sqlite3,json;c=sqlite3.connect(r'$Home_\mind.db');r=c.execute(`"select value from kv where key='his_email'`").fetchone();print(json.loads(r[0]) if r and r[0] else '')" 2>$null
   @{ screen_token = $tok; his_email = "$his".Trim() } | ConvertTo-Json | Set-Content "$Gate\gate.json" -Encoding UTF8
+  # A moved file keeps its old permissions (avi had full control in its home), and anyone
+  # may open a file by its path when its own permissions allow it. So every file in here
+  # takes the gate folder's permissions, and the check below proves avi has none left.
+  icacls "$Gate\*" /reset /T /C /Q | Out-Null
+  $leak = Get-ChildItem $Gate -Recurse -File | ? { (Get-Acl $_.FullName).Access | ? { $_.IdentityReference -match "\\$Mind$|Users$|Everyone" -and $_.AccessControlType -eq "Allow" } } | Select -First 3
+  if ($leak) { Write-Output "Stopped: these still let avi or all users in: $($leak.FullName -join ', ')"; exit 1 }
   @{ token = $tok; mind_user = $Mind } | ConvertTo-Json | Set-Content "$b\screen-gate.json.next" -Encoding UTF8
   icacls "$b\screen-gate.json.next" /inheritance:r /grant:r "$($env:USERNAME):F" /Q | Out-Null
   $cmd = "/c `"`"$Gate\python\python.exe`" -u `"$Gate\avi_gate\gate.py`" --root `"$Gate`" serve >> `"$Gate\gate.log`" 2>&1`""
@@ -116,15 +144,18 @@ function Apply-1 {
   $plain = [Net.NetworkCredential]::new("", $sec).Password
   Register-ScheduledTask -TaskName "AVI gate" -Action $act -Trigger $trg -User $GateUser -Password $plain -RunLevel Limited -Settings $st -Description "V's gate: outside actions and their secrets" -Force | Out-Null
   $plain = $null
+  Enable-ScheduledTask -TaskName "AVI gate" | Out-Null
   Start-ScheduledTask -TaskName "AVI gate"
-  Start-Sleep 8
+  Start-Sleep 10
   try { Invoke-RestMethod http://127.0.0.1:8767/health -TimeoutSec 5 | Out-Null; Write-Output "gate answers on 8767" }
-  catch { Write-Output "the gate didn't answer: see $Gate\gate.log. Undo with -Undo -Stage 1"; exit 1 }
+  catch { Write-Output "the gate didn't answer: see $Gate\gate.log. Secrets are at the gate; undo with -Undo -Stage 1"; Mark 1 $true $b; exit 1 }
   @{ url = "http://127.0.0.1:8767" } | ConvertTo-Json | Set-Content "$Home_\gate.json" -Encoding UTF8
   Mark 1 $true $b
-  Write-Output "S1 on: secrets moved to $Gate (backup $b); V's outside calls go through the gate. Approve drafts with: $Gate\python\python.exe $Gate\avi_gate\gate.py --root $Gate approve <id>"
+  Write-Output "S1 on: secrets moved to $Gate (backup $b); at its next start, V's outside calls go through the gate."
+  Write-Output "Approve a draft: & `"$Gate\python\python.exe`" `"$Gate\avi_gate\gate.py`" --root `"$Gate`" approve <id>"
 }
 function Undo-1 {
+  if ((Load-State).S2.on) { Write-Output "Undo S2 first (the screen would accept only the gate)."; exit 1 }
   $b = (Load-State).S1.backup
   Remove-Item -Force "$Home_\gate.json" -ErrorAction SilentlyContinue
   Disable-ScheduledTask -TaskName "AVI gate" -ErrorAction SilentlyContinue | Out-Null
@@ -178,10 +209,21 @@ function Apply-4 {
     else { $inf = $inf -replace "^\[Privilege Rights\]", "[Privilege Rights]`r`n$right = *$mindSid" } }
   $inf | Set-Content "$b\secpol-new.inf" -Encoding Unicode
   secedit /configure /db "$b\secpol.sdb" /cfg "$b\secpol-new.inf" /areas USER_RIGHTS | Out-Null
-  if (Test-Path "$env:ProgramData\ssh\sshd_config") {
-    if (-not (Select-String -Path "$env:ProgramData\ssh\sshd_config" -Pattern "^DenyUsers .*\bavi\b" -Quiet)) {
-      Add-Content "$env:ProgramData\ssh\sshd_config" "`r`nDenyUsers $Mind" }
-    Restart-Service sshd -ErrorAction SilentlyContinue }
+  $cfg = "$env:ProgramData\ssh\sshd_config"
+  if (Test-Path $cfg) {
+    $lines = @(Get-Content $cfg)
+    if (-not ($lines -match "^\s*DenyUsers .*\b$Mind\b")) {
+      # Before any Match block: a line after "Match Group administrators" (the Windows
+      # default ends with one) would apply only inside that block.
+      $at = 0..($lines.Count - 1) | ? { $lines[$_] -match "^\s*Match\b" } | Select-Object -First 1
+      if ($null -eq $at) { $lines += "DenyUsers $Mind" }
+      elseif ($at -eq 0) { $lines = @("DenyUsers $Mind") + $lines }
+      else { $lines = @($lines[0..($at - 1)]) + "DenyUsers $Mind" + @($lines[$at..($lines.Count - 1)]) }
+      $lines | Set-Content $cfg -Encoding ASCII
+      if (-not (SshdOk)) {
+        Copy-Item "$b\sshd_config" $cfg -Force
+        Write-Output "sshd rejected the change; its config is restored. Logon rights were still set." }
+      else { Restart-Service sshd -ErrorAction SilentlyContinue } } }
   Mark 4 $true $b
   Write-Output "S4 on: avi can't log on at the console, by remote desktop or ssh (its task still runs)."
 }
@@ -217,6 +259,8 @@ function Apply-6 {
     if (MindCanWrite $f) {
       icacls $f /remove:g $Mind /Q | Out-Null
       icacls $f /grant "${Mind}:(OI)(CI)RX" /Q | Out-Null
+      if (MindCanWrite $f) {       # still, through an inherited permission: deny writing
+        icacls $f /deny "${Mind}:(OI)(CI)(W,D,DC)" /Q | Out-Null }
       $n++ } }
   $map | ConvertTo-Json | Set-Content "$b\folders.json" -Encoding UTF8
   Mark 6 $true $b
@@ -233,4 +277,7 @@ function Undo-6 {
 }
 
 $stages = if ($Stage) { @($Stage) } elseif ($Undo) { 6..1 } else { Write-Output "Apply one stage at a time: -Apply -Stage N"; exit 2 }
-foreach ($n in $stages) { & $(if ($Apply) { "Apply-$n" } else { "Undo-$n" }) }
+$state = Load-State
+foreach ($n in $stages) {
+  if ($Undo -and -not $Stage -and -not $state."S$n".on) { continue }     # never applied: nothing to undo
+  & $(if ($Apply) { "Apply-$n" } else { "Undo-$n" }) }

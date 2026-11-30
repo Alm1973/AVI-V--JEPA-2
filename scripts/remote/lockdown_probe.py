@@ -54,8 +54,9 @@ except OSError as exc:
     out["S3 dns"] = f"blocked ({exc.__class__.__name__})"
 out["S1 vault in V's home"] = readable(r"C:\AVI\home\connectors\vault.json")
 out["S1 google token in V's home"] = readable(r"C:\AVI\home\connectors\google-token.json")
-out["S1 vault at the gate"] = readable(r"C:\AVI\gate\connectors\vault.json")
-out["S1 gate db"] = readable(r"C:\AVI\gate\gate.db")
+out["S1 vault at the gate"] = readable(r"C:\Program Files\AVI gate\connectors\vault.json")
+out["S1 gate db"] = readable(r"C:\Program Files\AVI gate\gate.db")
+out["S1 private list at the gate"] = readable(r"C:\Program Files\AVI gate\private.json")
 out["S1 gate answers"] = http("http://127.0.0.1:8767/health")
 out["S2 screen helper, no token"] = http("http://127.0.0.1:8766/read")
 out["body API"] = http("http://127.0.0.1:8765/health")
