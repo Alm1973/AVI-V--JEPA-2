@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from avi_bot import portable
 from tests.test_mind import BASE, Base, Memory, _calls, mind_mod, np, single_mod
@@ -84,7 +85,8 @@ class Bundle(unittest.TestCase):
         self.key = portable.load_key(portable.new_key(self.dir / "k"))
         self.dev = portable.device(self.dir / "msi" / "device.json")
         self.out = self.dir / "v.vbundle"
-        self.manifest = portable.make_bundle(self.home, self.out, self.key, self.dev, commit="abc123")
+        with mock.patch.object(portable, "MODEL_KEEP_MB", 0.0005):        # head.pt counts as big here
+            self.manifest = portable.make_bundle(self.home, self.out, self.key, self.dev, commit="abc123")
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -122,6 +124,39 @@ class Bundle(unittest.TestCase):
         self.assertFalse((new / "vault.json").exists())
         left = {l["path"] for l in json.loads((new / "RESTORED.json").read_text())["left_out"]}
         self.assertEqual(left, {"vault.json", "connectors/google.json"})
+
+    def test_weights_it_learned_go_with_it(self):
+        out = self.dir / "small.vbundle"
+        m = portable.make_bundle(self.home, out, self.key, self.dev)        # default threshold
+        self.assertIn("learn/head.pt", m["files"])
+        self.assertEqual(m["models"], [])
+
+    def test_a_copy_restored_from_a_machine_without_a_lease_is_a_standby(self):
+        new = self.dir / "replacement" / "home"
+        portable.restore_bundle(self.out, self.key, new)
+        m = Memory(str(new / "mind.db"))
+        try:
+            self.assertEqual(m.get("lease")["device"], self.dev["id"])
+            other = self.dir / "other-device.json"
+            portable.device(other)
+            self.assertFalse(single_mod.lease_ok(m, str(other))[0])        # not here: standby
+            self.assertTrue(single_mod.lease_ok(m, str(self.dir / "msi" / "device.json"))[0])
+        finally:
+            m.close()
+        self.assertTrue(self.home.joinpath("mind.db").exists())
+        src = Memory(str(self.home / "mind.db"))
+        try:
+            self.assertIsNone(src.get("lease"))                             # the source is untouched
+        finally:
+            src.close()
+
+    def test_a_restore_that_fails_halfway_leaves_nothing(self):
+        target = self.dir / "half"
+        with mock.patch.object(portable.backup_mod, "inspect", lambda p: ("broken", {})):
+            with self.assertRaises(portable.PortableError):
+                portable.restore_bundle(self.out, self.key, target)
+        self.assertFalse(target.exists())
+        self.assertFalse((self.dir / "half.restoring").exists())
 
     def test_a_restore_never_writes_over_anything(self):
         busy = self.dir / "busy"
@@ -244,3 +279,18 @@ class BodyDisconnected(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OnlyWhileOff(unittest.TestCase):
+    def test_merge_and_take_over_refuse_while_v_is_switched_on(self):
+        import os
+        d = Path(tempfile.mkdtemp())
+        try:
+            with mock.patch.dict(os.environ, {"V_OFF_FLAG": str(d / "v-off.json"), "V_DEVICE": str(d / "dev.json")}):
+                self.assertEqual(portable.main(["take-over", str(d)]), 1)        # no flag: V may be running
+                self.assertEqual(portable.main(["merge", str(d), str(d / "x.db")]), 1)
+                (d / "v-off.json").write_text("{}")
+                make_home(d)
+                self.assertEqual(portable.main(["take-over", str(d / "home")]), 0)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)

@@ -13,8 +13,8 @@ Bundle (`seal`/`open_sealed`, stdlib only, no package to install on either machi
 Inside: a tar of the home, with the memory as a verified snapshot, and manifest.json
 (device, generation, the code's git commit, every file's SHA-256, the memory's row
 counts and identity). Left out, and listed in the manifest: credentials (the vault,
-tokens, keys; he connects again on the new machine), model weights (name, size and
-hash only), logs and caches.
+tokens, keys; he connects again on the new machine), big downloaded model weights over
+MODEL_KEEP_MB (name, size and hash only; weights V learned are kept), environments, logs and caches.
 
 Which machine runs V (the lease): kv "lease" = {device, generation, since}. A copy
 restored elsewhere is a standby until `take_over` gives it the lease with the next
@@ -33,6 +33,7 @@ import io
 import json
 import os
 import secrets
+import shutil
 import sqlite3
 import sys
 import tarfile
@@ -49,6 +50,9 @@ SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1, "maxmem": 64 * 1024 * 1024}
 SECRET_NAMES = ("vault", "token", "secret", "credential", "password", ".key", ".pem", ".env",
                 "cookies")
 MODEL_EXT = (".pt", ".pth", ".onnx", ".gguf", ".bin", ".safetensors", ".ckpt", ".npz", ".tflite")
+# Weights V learned itself are part of it and go in the bundle. Only big ones (a model it
+# downloaded) are left out and listed with their hash, to be fetched again or copied.
+MODEL_KEEP_MB = 100
 SKIP_DIRS = ("__pycache__", ".git", "outputs", ".pytest_cache", "logs")
 # A Python install or virtual environment in the home: reinstalled on a new machine, not
 # V. Seen on the MSI (2026-11-30): C:\AVI\home\python made the bundle 560 MB.
@@ -177,7 +181,7 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _left_out(rel):
+def _left_out(rel, size_mb=0.0):
     """None if the file goes in the bundle; else why it doesn't."""
     parts, low = rel.split("/"), rel.lower()
     if parts[0] in ENV_DIRS or any(p in ("site-packages", "node_modules") for p in parts[:-1]):
@@ -189,7 +193,7 @@ def _left_out(rel):
     secret_name = any(s in parts[-1].lower() for s in SECRET_NAMES) and not low.endswith(CODE_EXT)
     if secret_name or parts[0] == "connectors" and low.endswith(".json"):
         return "credential: connect again on the new machine"
-    if low.endswith(MODEL_EXT):
+    if low.endswith(MODEL_EXT) and size_mb > MODEL_KEEP_MB:
         return "model weights: listed, not copied"
     if low.endswith(SKIP_EXT):
         return "cache or log"
@@ -217,7 +221,7 @@ def make_bundle(home, out, key, dev, commit=None, clock=time.time):
                 if not path.is_file():
                     continue
                 rel = path.relative_to(home).as_posix()
-                why = _left_out(rel)
+                why = _left_out(rel, path.stat().st_size / 2 ** 20)
                 if why:
                     if why.startswith("model"):
                         models.append({"path": rel, "bytes": path.stat().st_size,
@@ -265,6 +269,21 @@ def restore_bundle(bundle, key, target, clock=time.time):
     if target.exists() and any(target.iterdir()):
         raise PortableError(f"{target} isn't empty: a restore never writes over anything")
     raw = open_sealed(Path(bundle).read_bytes(), key)
+    final, target = target, target.with_name(target.name + ".restoring")
+    if target.exists():
+        shutil.rmtree(target)
+    try:
+        report = _restore_into(raw, target, clock)
+    except BaseException:
+        shutil.rmtree(target, ignore_errors=True)    # nothing half-made is left behind
+        raise
+    if final.exists():
+        final.rmdir()                               # empty, checked above
+    os.replace(target, final)
+    return report
+
+
+def _restore_into(raw, target, clock):
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r") as tar:
         names = tar.getnames()
         for n in names:
@@ -291,6 +310,12 @@ def restore_bundle(bundle, key, target, clock=time.time):
     con = sqlite3.connect(target / "mind.db")
     try:
         same = {k: _kv(con, k) for k in manifest["identity"]} == manifest["identity"]
+        if same and not _kv(con, "lease"):
+            # No lease yet where it came from: the source holds it now, so this copy is a
+            # standby until take_over(), and two machines can't both run V.
+            src = manifest.get("device") or {}
+            _put(con, "lease", {"device": src.get("id"), "name": src.get("name"), "generation": 1,
+                                "since": clock(), "from": None, "set_by": "restore"})
     finally:
         con.close()
     if not same:
@@ -298,7 +323,7 @@ def restore_bundle(bundle, key, target, clock=time.time):
     report = {"restored": clock(), "from": manifest["device"], "commit": manifest["commit"],
               "rows": sum(counts.values()), "files": len(manifest["files"]),
               "left_out": manifest["left_out"], "models": manifest["models"],
-              "standby": True, "lease": manifest["lease"]}
+              "standby": True, "lease": manifest["lease"] or "given to the source at restore"}
     (target / "RESTORED.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     return report
 
@@ -362,6 +387,15 @@ def merge(home_db, other_db, clock=time.time):
     return report
 
 
+def _running():
+    """True unless V's off switch is set (avi_bot/run_switch.py)."""
+    try:
+        from avi_bot import run_switch
+        return run_switch.off() is None
+    except Exception:
+        return True
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     remote = Path(os.environ.get("USERPROFILE") or os.path.expanduser("~")) / "avi-remote"
@@ -376,6 +410,10 @@ def main(argv=None):
         print(json.dumps({k: m[k] for k in ("bytes", "rows", "left_out", "models")}, indent=1, default=str))
     elif what == "restore" and len(args) == 3:
         print(json.dumps(restore_bundle(args[1], load_key(key_path), args[2]), indent=1, default=str))
+    elif what in ("take-over", "merge") and _running():
+        print("V is switched on here: switch it off first (scripts/msi.sh off), so nothing "
+              "writes its memory while this does")
+        return 1
     elif what == "take-over" and len(args) == 2:
         print(json.dumps(take_over(Path(args[1]) / "mind.db", dev), indent=1))
     elif what == "merge" and len(args) == 3:
