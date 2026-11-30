@@ -26,10 +26,12 @@ AFTER_S = 90               # after the question closes: time for the look-back t
 # Run 1 (2026-11-13) asked the sum of the first 20 primes: V knew it and answered in one
 # thought, so no task or project ran. This one needs computing, and is checked here.
 # Run 2 asked how many primes below 10,000 have a prime digit sum (590: right). Run 3
-# (Phase 6.1) needs a new one, also checked here beforehand.
-QUESTION = ("How many whole numbers below 1,000,000 read the same forwards and backwards in "
-            "both base 10 and base 2? (A live check of your curiosity system.)")
-EXPECT = "19"
+# (Phase 6.1) asked about base-10/base-2 palindromes (19): V left it for the night, and
+# its record now refuses it without new evidence (as designed). Run 3b (2026-11-29) asks
+# a new one, checked here beforehand.
+QUESTION = ("How many whole numbers from 1 to 100,000 are divisible by the sum of their own "
+            "digits? (A live check of your curiosity system.)")
+EXPECT = "11872"
 WHY = "a live check of Phase 5: the task and project paths, with a result you can trust"
 NEXT = ("pursue it as a task (`wonder` pursue); in a step, make a small project with code "
         "and a test that checks it on small cases, evaluate it, then report the count")
@@ -216,7 +218,8 @@ def main():
     # Run 2 saw V keep the result to tell him: a test's result isn't news for him.
     print("--- closed saved lines:", m._exec(
         "UPDATE deferred SET state='dropped', closed_at=?, outcome='live check over' WHERE ts >= ? "
-        "AND state='waiting' AND text LIKE ?", (now, T0, f"%{EXPECT}%")).rowcount)
+        "AND state='waiting' AND (text LIKE ? OR text LIKE ?)", (now, T0, f"%{EXPECT}%",
+        f"%{EXPECT[:-3]},{EXPECT[-3:]}%")).rowcount)
     m.close()
     kinds = [t[1] for t in thoughts]
     checks = {
@@ -233,7 +236,7 @@ def main():
         "under the call budget": sum(t[2] for t in thoughts) <= MAX_CALLS + 12,
         "it said nothing aloud to nobody": said == 0,
         "it made a project and ran its test": any(p[3] >= 1 for p in projects),
-        f"its answer is right ({EXPECT})": EXPECT in str(q[2] or ""),
+        f"its answer is right ({EXPECT})": EXPECT in str(q[2] or "").replace(",", ""),
         "it said how it checked it": "[checked:" in str(q[2] or ""),
     }
     print("--- checks")
