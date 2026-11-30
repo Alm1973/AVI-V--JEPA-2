@@ -218,6 +218,11 @@ def main(argv=None):
         del argv[i:i + 2]
     what = argv[0] if argv else ""
     if what == "serve":
+        from avi_gate import proxy               # pip for V's account, PyPI only (S3)
+        try:
+            proxy.start()
+        except OSError as exc:
+            print(f"[gate] package proxy didn't start: {exc!r}", flush=True)
         serve(Gate(root)).serve_forever()
         return 0
     if what not in ("approvals", "approve", "deny", "audit", "blocked"):
@@ -243,4 +248,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.exit(main())

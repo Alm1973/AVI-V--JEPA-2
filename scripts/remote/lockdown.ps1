@@ -151,10 +151,22 @@ function Apply-3 {
     New-NetFirewallRule -DisplayName "V lockdown: no outbound for avi" -Group $Group -Direction Outbound `
       -Action Block -LocalUser "D:(A;;CC;;;$mindSid)" -Enabled True | Out-Null }
   else { Enable-NetFirewallRule -Group $Group }
+  # pip for avi through the gate's proxy, PyPI only.
+  $pipDir = "C:\Users\$Mind\AppData\Roaming\pip"
+  if (Test-Path "C:\Users\$Mind") {
+    New-Item -ItemType Directory -Force $pipDir | Out-Null
+    if (Test-Path "$pipDir\pip.ini") { Copy-Item "$pipDir\pip.ini" "$pipDir\pip.ini.before-lockdown" -Force }
+    "[global]`r`nproxy = http://127.0.0.1:8768`r`n" | Set-Content "$pipDir\pip.ini" -Encoding ASCII
+    icacls $pipDir /grant "${Mind}:(OI)(CI)M" /Q | Out-Null }
   Mark 3 $true $null
-  Write-Output "S3 on: avi has no network beyond loopback (body API, gate, ollama still reachable)."
+  Write-Output "S3 on: avi has no network beyond loopback (body API, gate, ollama still reachable); pip goes through the gate (PyPI only)."
 }
-function Undo-3 { Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue; Mark 3 $false $null; Write-Output "S3 off" }
+function Undo-3 {
+  Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
+  $pipDir = "C:\Users\$Mind\AppData\Roaming\pip"
+  if (Test-Path "$pipDir\pip.ini.before-lockdown") { Move-Item -Force "$pipDir\pip.ini.before-lockdown" "$pipDir\pip.ini" }
+  elseif (Test-Path "$pipDir\pip.ini") { Remove-Item -Force "$pipDir\pip.ini" }
+  Mark 3 $false $null; Write-Output "S3 off" }
 function Apply-4 {
   $b = New-Backup 4
   secedit /export /cfg "$b\secpol.inf" /areas USER_RIGHTS | Out-Null

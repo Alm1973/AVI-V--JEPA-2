@@ -149,3 +149,60 @@ class ScreenGate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PackageProxy(unittest.TestCase):
+    """Stage S3: pip for V's account through the gate, to the allowlist only."""
+
+    def setUp(self):
+        import socket
+        from avi_gate import proxy
+        self.proxy = proxy
+        self.echo = socket.socket()
+        self.echo.bind(("127.0.0.1", 0))
+        self.echo.listen()
+        self.echo_port = self.echo.getsockname()[1]
+
+        def serve_echo():
+            try:
+                c, _ = self.echo.accept()
+                c.sendall(c.recv(100).upper())
+                c.close()
+            except OSError:
+                pass
+        threading.Thread(target=serve_echo, daemon=True).start()
+        self.logs = []
+        self.srv = proxy.make_server({("127.0.0.1", self.echo_port)}, port=0, log=self.logs.append)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.port = self.srv.server_address[1]
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.echo.close()
+
+    def ask(self, target):
+        import socket
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        s.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+        reply = s.recv(200)
+        return s, reply
+
+    def test_an_allowed_host_is_tunnelled(self):
+        s, reply = self.ask(f"127.0.0.1:{self.echo_port}")
+        self.assertIn(b"200", reply)
+        s.sendall(b"hello")
+        self.assertEqual(s.recv(100), b"HELLO")
+        s.close()
+
+    def test_anything_else_is_refused_and_logged(self):
+        for target in ("example.com:443", f"127.0.0.1:{self.echo_port + 1}", "pypi.org:80"):
+            s, reply = self.ask(target)
+            self.assertIn(b"403", reply, target)
+            s.close()
+        self.assertEqual(len(self.logs), 3)
+
+    def test_only_connect_and_pypi_by_default(self):
+        self.assertIsNone(self.proxy.parse_connect(b"GET http://example.com/ HTTP/1.1\r\n\r\n"))
+        self.assertEqual(self.proxy.parse_connect(b"CONNECT PyPI.org:443 HTTP/1.1\r\n\r\n"), ("pypi.org", 443))
+        self.assertEqual(self.proxy.ALLOW, {("pypi.org", 443), ("files.pythonhosted.org", 443)})
