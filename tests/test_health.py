@@ -118,3 +118,54 @@ class TheDailySelfCheck(unittest.TestCase):
         got = health.check(1000.0, selfcheck={
             "day": "2026-10-09", "joints": {"wrist": {"ok": True}}})
         self.assertEqual(got["joints"]["state"], "ok")
+
+
+class Resources(unittest.TestCase):
+    """plan.md 7.2 (2026-11-30): backup age, free disk and free memory, with thresholds."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def shot(self, name, age_s, now):
+        import os
+        p = self.dir / name
+        p.write_bytes(b"x")
+        os.utime(p, (now - age_s, now - age_s))
+
+    def test_a_fresh_backup_is_ok_and_an_old_one_is_stale(self):
+        import time
+        now = time.time()
+        self.shot("mind-20261129-010000.db", 7200, now)
+        self.assertEqual(health.resources(now, self.dir)["backup"]["state"], "ok")
+        self.assertEqual(health.resources(now + health.BACKUP_STALE_S, self.dir)["backup"]["state"], "stale")
+
+    def test_labelled_copies_dont_count_and_none_at_all_is_stale(self):
+        import time
+        now = time.time()
+        self.shot("mind-20261129-010000-before-merge.db", 60, now)
+        self.assertEqual(health.resources(now, self.dir)["backup"],
+                         {"state": "stale", "why": "no backup yet"})
+
+    def test_a_failed_backup_or_restore_test_is_broken(self):
+        import json, time
+        now = time.time()
+        self.shot("mind-20261129-010000.db", 60, now)
+        (self.dir / "status.json").write_text(json.dumps({"restore_test": {"ok": False, "error": "bad page"}}))
+        self.assertIn("restore test failed", health.resources(now, self.dir)["backup"]["why"])
+        (self.dir / "status.json").write_text(json.dumps({"error": "disk full"}))
+        self.assertEqual(health.resources(now, self.dir)["backup"]["state"], "broken")
+
+    def test_memory_and_disk_have_two_thresholds(self):
+        self.assertEqual(health.resources(0, free_ram_gb=4.0)["ram"]["state"], "ok")
+        self.assertEqual(health.resources(0, free_ram_gb=1.0)["ram"]["state"], "stale")
+        self.assertEqual(health.resources(0, free_ram_gb=0.5)["ram"]["state"], "broken")
+        self.assertIn(health.resources(0, disk=str(self.dir))["disk"]["state"], ("ok", "stale", "broken"))
+
+    def test_they_join_the_summary(self):
+        out = health.check(0, presence_last_ts=0, extra={"disk": {"state": "broken", "free_gb": 1.0}})
+        self.assertIn("disk", out["summary"])

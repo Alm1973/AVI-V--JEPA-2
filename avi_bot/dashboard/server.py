@@ -101,6 +101,22 @@ from avi_bot.perception import roommap as roommap_mod             # noqa: E402
 # while testing fine from the Mac, where the key was exported by hand.
 _LOADED_KEYS = env_mod.load()
 
+def _resources():
+    """Backup age, free disk and free memory for /health (plan.md 7.2). Never raises:
+    a health check that crashes is worse than one that says it couldn't look."""
+    try:
+        try:
+            import psutil
+            ram = psutil.virtual_memory().available / 2 ** 30
+        except Exception:
+            ram = None
+        remote = os.path.join(os.environ.get("USERPROFILE", "."), "avi-remote")
+        return health_mod.resources(time.time(), os.path.join(remote, "backups"),
+                                    os.path.abspath(os.sep), ram)
+    except Exception as exc:
+        return {"resources": {"state": "broken", "why": repr(exc)[:120]}}
+
+
 TAUGHT_PATH = os.path.join(os.environ.get("USERPROFILE", "."),
                            "avi-remote", "taught_poses.json")
 
@@ -3881,7 +3897,8 @@ def make_handler(st):
                            if host is not None and host.speaker is not None
                            else None),
                     hearing=arm.hearing,
-                    arm_link=arm.link_status()))
+                    arm_link=arm.link_status(),
+                    extra=_resources()))
             elif self.path == "/settings":
                 path = settings_mod.path()
                 for key, name in (("voice_speed", "speed"),
