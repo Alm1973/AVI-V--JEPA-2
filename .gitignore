@@ -25,3 +25,4 @@ models/
 
 # This machine's network names and addresses (the repo is public).
 scripts/local.env
+avi_home/private.json

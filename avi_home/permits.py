@@ -67,6 +67,12 @@ RISKY_KEYS = re.compile(r"^(shift\+del(ete)?|alt\+f4|ctrl\+enter|ctrl\+shift\+de
                         r"del(ete)?|win\+l|ctrl\+alt\+del(ete)?)$", re.I)
 DIGEST = re.compile(r"(^# (Digest|Week to) |^## Questions$|Questions still open: \d+|"
                     r"[\\/]digests[\\/])", re.M)
+# Phase 6.3 (2026-11-29): what about him must not leave the machine. His own list lives in
+# private.json in V's home (gitignored; he writes it on the MSI: {"terms": [...]}), plus
+# what memory already holds: his address, and beliefs about him under these keys.
+PRIVATE_FILE = "private.json"
+PRIVATE_KEYS = re.compile(r"(email|phone|address|full_name|surname|birthday|birth_date|school|"
+                          r"street|postcode|zip)", re.I)
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", re.I)
 ABOUT_HIM = ("him", "me", "shaurya", "his")
 
@@ -142,6 +148,11 @@ class Gate:
             over = self.over_budget(name, decision)
             if over:
                 decision, why = "refuse", over
+        if decision != "refuse" and lv >= 3 and not self._to_his_own(name, args):
+            hit = self.private_hit(args)
+            if hit:
+                decision, why = "refuse", (f"that holds something private about him ({hit}): it "
+                                           "doesn't leave this machine. Leave it out, or ask him.")
         if personal and decision != "refuse" and (lv == 3 or decision == "draft"):
             decision, why = "refuse", ("this thought is on a question about someone you saw: "
                                        "it stays between you and him (no searching, nothing sent "
@@ -224,6 +235,41 @@ class Gate:
             return " ".join(l["text"] for l in lines)
         return " ".join(l["text"] for l in lines if abs(l["x"] - int(x)) <= NEAR_X
                         and -NEAR_Y <= int(y) - l["y"] <= NEAR_Y)
+
+    def private_terms(self):
+        """(term, where it came from) for everything private about him, longest first."""
+        out = []
+        try:
+            with open(os.path.join(self.home, PRIVATE_FILE), encoding="utf-8") as f:
+                out += [(str(t).strip(), "his private list") for t in json.load(f).get("terms", [])]
+        except (OSError, ValueError, AttributeError):
+            pass
+        if self.memory.get("his_email"):
+            out.append((str(self.memory.get("his_email")), "his address"))
+        try:
+            for b in self.memory.beliefs(limit=500):
+                if PRIVATE_KEYS.search(b["key"]) and len(str(b["value"])) <= 60:
+                    out.append((str(b["value"]).strip().rstrip("."), b["key"].replace("_", " ")))
+        except Exception:
+            pass
+        return sorted({(t, w) for t, w in out if len(t) >= 4}, key=lambda tw: -len(tw[0]))
+
+    def private_hit(self, args):
+        """Where the first private term in these arguments came from, or None."""
+        text = json.dumps(args or {}, default=str).lower()
+        for term, where in self.private_terms():
+            if term.lower() in text:
+                return where
+        return None
+
+    def _to_his_own(self, name, args):
+        """To him, or kept in his own Drive: private about him is fine there."""
+        if name == "email_send":
+            return self.to_him(args.get("to"))
+        if name == "google":
+            return args.get("action") in ("doc_create", "doc_append", "doc_edit", "folder", "move") \
+                or (args.get("action") == "share" and self.to_him(args.get("to")))
+        return False
 
     def _budget_rows(self, tools, decision):
         day = self.clock() - 86400

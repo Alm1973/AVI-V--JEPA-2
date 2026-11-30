@@ -374,5 +374,42 @@ class Budgets(Base):
         self.assertEqual(seen["t"], permits_mod.TIMEOUTS["shell"])
 
 
+class PrivateData(Base):
+    """Phase 6.3 (2026-11-29): what's private about him doesn't leave the machine (made-up
+    values here; his own list is his to write, on the MSI)."""
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.dir, permits_mod.PRIVATE_FILE), "w") as f:
+            json.dump({"terms": ["Jordan Q. Example", "555-0142", "ab"]}, f)
+        self.m.memory.believe("shaurya_phone", "555-0199", 0.9, "he said")
+
+    def test_a_search_or_page_with_it_is_refused_with_where_it_came_from(self):
+        out = self.run_("web_search", {"query": "jordan q. example robotics team"})
+        self.assertIn("refused: that holds something private about him (his private list)", out)
+        out = self.run_("web_fetch", {"url": "https://x.example/?q=555-0199"})
+        self.assertIn("(shaurya phone)", out)
+        out = self.run_("web_search", {"query": f"who uses {HIM}"})
+        self.assertIn("(his address)", out)
+        self.assertEqual({d for _, _, d in self.audit()}, {"refused"})
+
+    def test_to_others_it_is_refused_not_drafted(self):
+        out = self.run_("email_send", {"to": "a@example.org", "subject": "hi", "body": "call him: 555-0142"})
+        self.assertIn("refused", out)
+        self.assertEqual(self.m.memory._all("SELECT count(*) FROM approvals")[0][0], 0)
+
+    def test_to_him_or_in_his_own_drive_it_goes(self):
+        self.run_("email_send", {"to": "him", "subject": "your number", "body": "555-0142"})
+        self.assertEqual(len(self.mail.sent), 1)
+        self.assertIn("id", self.run_("google", {"action": "doc_create", "title": "notes", "text": "555-0199"}))
+
+    def test_plain_calls_and_short_terms_are_untouched(self):
+        with mock.patch.object(tools_mod, "search", lambda q: "results"):
+            self.assertEqual(self.run_("web_search", {"query": "abacus history"}), "results")
+        self.assertIsNone(self.m.tools.gate.private_hit({"text": "local recall only"}))
+
+    def test_local_tools_never_checked(self):
+        self.assertIn("wrote", self.run_("write_file", {"path": "notes/a.txt", "text": "Jordan Q. Example"}))
+
+
 if __name__ == "__main__":
     unittest.main()
