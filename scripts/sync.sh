@@ -61,6 +61,7 @@ add_dir "avi"
 add_tree "assistant" "assistant"
 add_tree "avi_bot"   "avi_bot"
 add_tree "avi_home"  "avi_home"
+add_tree "avi_gate"  "avi_gate"
 add_tree "config"    "config"
 
 want=$(wc -l < "$MANIFEST" | tr -d ' ')

@@ -24,6 +24,10 @@ from skills import run_bounded
 MAX_OUTPUT = 6000           # past this, the rest goes to a file it can read
 UA = "Mozilla/5.0 (V desk robot; personal project)"
 SCREEN = "http://127.0.0.1:8766"
+# Lockdown stage S1 (2026-11-30): with gate.json in its home ({"url": ...}), these go to
+# avi-gate, which holds the secrets and decides; V's own check is not the last word.
+GATE_TOOLS = ("web_search", "web_fetch", "email_send", "email_read", "google", "screen_read",
+              "screen_act")
 
 
 def _tool(name, description, props=None, required=None):
@@ -344,6 +348,22 @@ def search(query, urlopen=None):
     return "\n".join(out[:10]) or "no results"
 
 
+def gate_url(home):
+    try:
+        with open(os.path.join(home, "gate.json"), encoding="utf-8-sig") as f:
+            url = json.load(f).get("url")
+        return url if str(url).startswith("http://127.0.0.1:") else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def gate_call(url, body, path="/call", urlopen=None, timeout=90):
+    req = urllib.request.Request(url + path, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with (urlopen or urllib.request.urlopen)(req, timeout=timeout) as r:
+        return json.load(r)
+
+
 def screen(path, data=None, urlopen=None):
     req = urllib.request.Request(SCREEN + path,
                                  data=None if data is None else json.dumps(data).encode(),
@@ -412,6 +432,7 @@ class Tools:
         self.outputs = os.path.join(home, "outputs")
         self.mail = email_tool.Mail(email_tool.vault_path(home))
         self.google = google_tool.Google(home)
+        self.gate_url = gate_url(home)
         self.gate = permits.Gate(memory, home, clock=self._clock,
                                  his_address=lambda: self.google.run("me"),
                                  screen_lines=lambda: screen("/read").get("lines", []))
@@ -430,6 +451,8 @@ class Tools:
                 pass
             return f"no tool called {name}"
         args = args or {}
+        if self.gate_url and name in GATE_TOOLS:
+            return clip(self._via_gate(name, args), self.outputs)
         gated = name
         if name == "robot" and str(args.get("name")) in permits.BODY_NETWORK:
             gated = "robot." + str(args.get("name"))
@@ -464,6 +487,26 @@ class Tools:
         except Exception:
             pass
 
+    def _via_gate(self, name, args):
+        """One call through avi-gate. Its answer is final; if it's down, nothing happens."""
+        if name == "email_send" and str(args.get("to")).strip().lower() in ("him", "me", "shaurya", "his"):
+            args = dict(args, to=self.memory.get("his_email") or "him")
+        try:
+            out = gate_call(self.gate_url, {"tool": name, "args": args, "woke": self._woke(),
+                                            "personal": self._personal()})
+        except Exception as exc:
+            return f"not done: the gate that does this isn't answering ({exc.__class__.__name__}). Try later."
+        if name == "email_send" and out.get("decision") == "run":
+            self._feed("emailed", f"{args.get('to')}: {args.get('subject')}")
+        if out.get("decision") == "refuse":
+            return f"refused: {out.get('why')}"
+        if out.get("decision") == "draft":
+            return json.dumps({"waiting_for_his_approval": out.get("draft"), "why": out.get("why"),
+                               "note": "nothing was done yet. He approves it with gate.py approve "
+                                       "<id>; then it runs once, exactly as written, and you hear "
+                                       "how it went. Don't try it another way."})
+        return out.get("result") if isinstance(out.get("result"), str) else json.dumps(out.get("result"))
+
     def _woke(self):
         mind = self.mind
         return ", ".join(sorted({e.get("kind", "") for e in getattr(mind, "thinking_about", None) or []}))
@@ -484,6 +527,16 @@ class Tools:
 
     def run_approved(self):
         """Drafts he approved: each runs once, exactly as written. Returns what happened."""
+        if self.gate_url:                 # the gate ran them; only hear how it went
+            try:
+                after = int(self.memory.get("gate_done_after") or 0)
+                done = gate_call(self.gate_url, None, f"/done?after={after}").get("done") or []
+            except Exception:
+                return []
+            if done:
+                self.memory.put("gate_done_after", max(d["id"] for d in done))
+            return [{"id": d["id"], "tool": d["tool"], "result": d["result"] if d["state"] == "used"
+                     else f"he didn't approve it ({d['state']})"} for d in done]
         out = []
         for d in self.gate.approved():
             fn = getattr(self, "t_" + d["tool"], None)

@@ -12,6 +12,9 @@ import time
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+import screen_gate  # noqa: E402
+
 PORT = 8766
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
@@ -132,7 +135,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _refused(self):
+        cfg = screen_gate.load()
+        if not cfg:
+            return False
+        try:
+            import psutil
+            why = screen_gate.refusal(cfg, self.headers.get("X-Gate-Token"), self.client_address,
+                                      lambda: psutil.net_connections(kind="tcp"),
+                                      lambda pid: psutil.Process(pid).username())
+        except ImportError:
+            why = screen_gate.refusal(cfg, self.headers.get("X-Gate-Token"), self.client_address)
+        if why:
+            print(f"[screen {time.strftime('%H:%M:%S')}] refused {self.client_address[0]}: {why}", flush=True)
+            self._send({"error": why}, 403)
+            return True
+        return False
+
     def do_GET(self):
+        if self._refused():
+            return
         if self.path != "/read":
             return self._send({"error": "no such thing"}, 404)
         try:
@@ -141,6 +163,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send({"error": repr(exc)[:300]}, 500)
 
     def do_POST(self):
+        if self._refused():
+            return
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
         try:
