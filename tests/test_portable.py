@@ -105,7 +105,7 @@ class Bundle(unittest.TestCase):
         self.assertEqual(self.manifest["models"][0]["path"], "learn/head.pt")
         self.assertEqual(self.manifest["commit"], "abc123")
         self.assertNotIn("home/python/Lib/secrets.py", names)               # an environment
-        self.assertIn("python", self.manifest["environments"])
+        self.assertEqual(self.manifest["environments"], ["python"])
         self.assertIn("home/learn/token_counts.py", names)                 # code, not a credential
 
     def test_restored_on_a_replacement_machine_with_identity_and_memory_intact(self):

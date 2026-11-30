@@ -217,9 +217,7 @@ def make_bundle(home, out, key, dev, commit=None, clock=time.time):
         files, left, models, envs = {}, [], [], {}
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tar:
-            for path in sorted(home.rglob("*")):
-                if not path.is_file():
-                    continue
+            for path in _walk(home, envs):
                 rel = path.relative_to(home).as_posix()
                 why = _left_out(rel, path.stat().st_size / 2 ** 20)
                 if why:
@@ -227,7 +225,7 @@ def make_bundle(home, out, key, dev, commit=None, clock=time.time):
                         models.append({"path": rel, "bytes": path.stat().st_size,
                                        "sha256": backup_mod._sha256(path)})
                     elif why.startswith("environment"):
-                        envs[parts0(rel)] = envs.get(parts0(rel), 0) + path.stat().st_size
+                        envs.setdefault(parts0(rel), 0)
                     elif not why.startswith(("memory", "cache")):
                         left.append({"path": rel, "why": why})
                     continue
@@ -240,7 +238,7 @@ def make_bundle(home, out, key, dev, commit=None, clock=time.time):
             manifest = {"format": 1, "made": clock(), "device": dev, "lease": held,
                         "commit": commit, "files": files, "rows": snap["rows"],
                         "identity": ident, "left_out": left, "models": models,
-                        "environments": {k: round(v / 2 ** 20, 1) for k, v in envs.items()}}
+                        "environments": sorted(envs)}
             text = json.dumps(manifest, indent=1, default=str).encode()
             tar.addfile(_info("manifest.json", len(text)), io.BytesIO(text))
     blob = seal(buf.getvalue(), key)
@@ -250,6 +248,25 @@ def make_bundle(home, out, key, dev, commit=None, clock=time.time):
     os.replace(part, out)
     manifest["bytes"] = len(blob)
     return manifest
+
+
+def _walk(home, envs):
+    """The home's files, sorted, without descending into environments, caches or logs
+    (V's own Python is ~8,000 files: walking it was most of a bundle's time, 2026-11-30).
+    An environment is noted by name in `envs`."""
+    out = []
+    for root, dirs, names in os.walk(home):
+        here = Path(root)
+        keep = []
+        for d in dirs:
+            rel = (here / d).relative_to(home).as_posix()
+            if here == home and d in ENV_DIRS or d in ("site-packages", "node_modules"):
+                envs.setdefault(rel.split("/")[0], 0)
+            elif d not in SKIP_DIRS:
+                keep.append(d)
+        dirs[:] = keep
+        out += [here / n for n in names]
+    return sorted(p for p in out if p.is_file())
 
 
 def parts0(rel):

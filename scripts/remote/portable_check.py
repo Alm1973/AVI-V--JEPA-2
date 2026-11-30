@@ -11,6 +11,8 @@ def tree_hash(root):
     h = {}
     for d, _, fs in os.walk(root):
         for f in fs:
+            if f in ("mind.db-wal", "mind.db-shm"):   # SQLite's own, while the snapshot reads it
+                continue
             p = os.path.join(d, f)
             try:
                 h[os.path.relpath(p, root)] = os.path.getsize(p)
